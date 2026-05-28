@@ -50,6 +50,7 @@ class DetectionFineTuner:
             self.device = fallback_device
         
         self.model_save_dir = self.config.get("storage.model_dir", "data/models")
+        self.disk_expansion_prevention = bool(self.config.get("training.disk_expansion_prevention", True))
         os.makedirs(self.model_save_dir, exist_ok=True)
         
         # 临时 YOLO 训练集保存路径
@@ -309,30 +310,54 @@ names:
             )
             
             # 保存并拷贝微调完的权重到 models 目录下
-            timestamp = int(time.time())
             best_pt_output = os.path.join(results.save_dir, "weights", "best.pt")
-            
+            last_pt_output = os.path.join(results.save_dir, "weights", "last.pt")
             prefix = "finetuned_seg" if task_type == "segmentation" else "finetuned_detect"
-            save_filename = f"{prefix}_{timestamp}.pt"
-            save_path = os.path.join(self.model_save_dir, save_filename)
             
-            if os.path.exists(best_pt_output):
-                shutil.copy2(best_pt_output, save_path)
-            else:
-                last_pt = os.path.join(results.save_dir, "weights", "last.pt")
-                if os.path.exists(last_pt):
-                    shutil.copy2(last_pt, save_path)
-                else:
-                    model.save(save_path)
-                    
-            # 自动进行 ONNX 在轨导出及量化
-            try:
-                self.export_yolo_to_onnx(save_path)
-            except Exception as export_err:
-                print(f"Warning: YOLO ONNX export failed: {export_err}")
+            if self.disk_expansion_prevention:
+                best_save_path = os.path.join(self.model_save_dir, f"{prefix}_best.pt")
+                last_save_path = os.path.join(self.model_save_dir, f"{prefix}_last.pt")
                 
-            # 触发历史冗余模型自动垃圾回收机制，保持 storage.model_dir 清洁
-            self._cleanup_old_models(prefix=prefix, keep=3)
+                if os.path.exists(best_pt_output):
+                    shutil.copy2(best_pt_output, best_save_path)
+                else:
+                    model.save(best_save_path)
+                    
+                if os.path.exists(last_pt_output):
+                    shutil.copy2(last_pt_output, last_save_path)
+                
+                save_path = best_save_path
+                
+                # 自动进行 ONNX 在轨导出及量化
+                try:
+                    self.export_yolo_to_onnx(best_save_path)
+                except Exception as export_err:
+                    print(f"Warning: YOLO ONNX best export failed: {export_err}")
+                try:
+                    if os.path.exists(last_save_path):
+                        self.export_yolo_to_onnx(last_save_path)
+                except Exception as export_err:
+                    print(f"Warning: YOLO ONNX last export failed: {export_err}")
+            else:
+                timestamp = int(time.time())
+                save_filename = f"{prefix}_{timestamp}.pt"
+                save_path = os.path.join(self.model_save_dir, save_filename)
+                
+                if os.path.exists(best_pt_output):
+                    shutil.copy2(best_pt_output, save_path)
+                else:
+                    if os.path.exists(last_pt_output):
+                        shutil.copy2(last_pt_output, save_path)
+                    else:
+                        model.save(save_path)
+                        
+                # 自动进行 ONNX 在轨导出及量化
+                try:
+                    self.export_yolo_to_onnx(save_path)
+                except Exception as export_err:
+                    print(f"Warning: YOLO ONNX export failed: {export_err}")
+                    
+                self._cleanup_old_models(prefix=prefix, keep=3)
             
             # 物理清理 YOLO 产生的庞大 runs 训练运行目录，杜绝 G 级磁盘垃圾残留
             if results and hasattr(results, 'save_dir') and os.path.exists(results.save_dir):

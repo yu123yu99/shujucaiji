@@ -16,17 +16,43 @@ def is_redis_available(broker_url: str) -> bool:
     except Exception:
         return False
 
-class TrainingTaskDispatcher:
-    """
-    模型训练任务分发器。
-    支持自动探测 Redis 状态并进行分布式 Celery 任务或本地降级常驻线程池分发，
-    保障系统在有无外置 Redis 队列下均具备 100% 的可用容错性。
-    符合 SOLID 依赖倒置与单一职责原则。
-    """
-    def __init__(self, config_manager: ConfigManager):
-        self.config = config_manager
-        self.broker_url = self.config.get("celery.broker_url", "redis://127.0.0.1:6379/0")
-        
+    @staticmethod
+    def select_optimal_gpu(config: ConfigManager) -> str:
+        """
+        根据全局配置中可调度的显卡列表以及显存已分配状况，自动选举出最优（最空闲）的 GPU。
+        CUDA 不可用或列表为空时自动退化至默认设备（CPU）。
+        """
+        fallback_dev = config.get("training.default_device", "cpu")
+        try:
+            import torch
+            if not torch.cuda.is_available():
+                return fallback_dev
+                
+            gpus = config.get("training.gpus", [])
+            if not gpus:
+                return fallback_dev
+                
+            optimal_device = gpus[0]
+            min_allocated = float("inf")
+            
+            for device_name in gpus:
+                try:
+                    if ":" in device_name:
+                        idx = int(device_name.split(":")[-1])
+                    else:
+                        idx = 0
+                    
+                    # 获取 PyTorch 已分配显存负载进行比较
+                    allocated = torch.cuda.memory_allocated(idx)
+                    if allocated < min_allocated:
+                        min_allocated = allocated
+                        optimal_device = device_name
+                except Exception:
+                    pass
+            return optimal_device
+        except Exception:
+            return fallback_dev
+
     def dispatch(self, db_manager: Any, req: Any) -> str:
         """
         分发微调训练任务。
@@ -38,6 +64,11 @@ class TrainingTaskDispatcher:
         Returns:
             str: "celery" 代表通过 Celery 分布式队列派发，"local" 代表本地降级线程派发
         """
+        # 动态多 GPU 调度分配，避免硬编码
+        if not getattr(req, "device", None):
+            req.device = self.select_optimal_gpu(self.config)
+            print(f"[GPU Scheduler] Automatically allocated optimal device: {req.device}")
+            
         use_celery = is_redis_available(self.broker_url)
         
         if use_celery:

@@ -35,3 +35,6 @@ dist/
 .env
 logs/
 *.log
+
+# 敏感的 API 配置文件，禁止提交
+data/api_keys.yaml

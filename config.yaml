@@ -108,6 +108,7 @@ processors:
     async_acceleration: true
     queue_size: 128
     output_prefix: "proc_"
+    max_workers: 2                  # 本地线程池降级模式下的最大并发视频处理任务数
   perspective_transform:
     default_width: 640
     default_height: 480
@@ -181,6 +182,10 @@ training:
   yolo_imgsz: 640
   auto_prelabel_batch_size: 20
   onnx_quantization: true
+  disk_expansion_prevention: true  # 磁盘零膨胀防护：仅保留最佳 (best) 与最新 (last) 权重，防止膨胀
+  gpu_lock_file: "data/locks/finetune.lock"  # 核心微调与硬件互斥锁定句柄路径
+  prelabel_lock_file: "data/locks/prelabel.lock" # 批量预标注互斥锁定句柄路径
+  gpus: ["cuda:0"]  # 可选动态调度的 GPU 设备列表，为空或显卡不可用时自适应退化至默认设备
 
 data_augmentation:
   brightness_min: 0.8

@@ -1,10 +1,12 @@
 import os
 import yaml
+import threading
 from typing import Any, Dict
 
 class ConfigManager:
     _instance = None
     _config: Dict[str, Any] = {}
+    _lock = threading.Lock()
 
     def __new__(cls, *args, **kwargs):
         if not cls._instance:
@@ -65,13 +67,14 @@ class ConfigManager:
         """
         通过以点分隔的路径设置配置项，例如: set("models.api.openai.api_key", "sk-xxx")
         """
-        keys = key_path.split(".")
-        target = self._config
-        for key in keys[:-1]:
-            if key not in target or not isinstance(target[key], dict):
-                target[key] = {}
-            target = target[key]
-        target[keys[-1]] = value
+        with self._lock:
+            keys = key_path.split(".")
+            target = self._config
+            for key in keys[:-1]:
+                if key not in target or not isinstance(target[key], dict):
+                    target[key] = {}
+                target = target[key]
+            target[keys[-1]] = value
 
     def save_config(self, config_path: str = "config.yaml") -> None:
         """
@@ -85,10 +88,11 @@ class ConfigManager:
         专门持久化保存敏感 API 密钥和连接配置至独立的 data/api_keys.yaml 中，
         使得主 config.yaml 始终为只读状态，其注释和格式永不丢失。
         """
-        api_config = self.get("models.api", {})
-        if not api_config:
-            return
-            
-        os.makedirs(os.path.dirname(self.api_keys_path), exist_ok=True)
-        with open(self.api_keys_path, "w", encoding="utf-8") as f:
-            yaml.safe_dump({"models": {"api": api_config}}, f, default_flow_style=False, allow_unicode=True)
+        with self._lock:
+            api_config = self.get("models.api", {})
+            if not api_config:
+                return
+                
+            os.makedirs(os.path.dirname(self.api_keys_path), exist_ok=True)
+            with open(self.api_keys_path, "w", encoding="utf-8") as f:
+                yaml.safe_dump({"models": {"api": api_config}}, f, default_flow_style=False, allow_unicode=True)

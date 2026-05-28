@@ -103,7 +103,10 @@ export const apiService = {
         augment_factor: augmentFactor
       })
     });
-    if (!response.ok) throw new Error('Failed to start fine-tuning');
+    if (!response.ok) {
+      const err = await response.json();
+      throw new Error(err.detail || 'Failed to start fine-tuning');
+    }
     return response.json();
   },
 
@@ -303,6 +306,17 @@ export const apiService = {
       method: 'DELETE'
     });
     if (!response.ok) throw new Error('Failed to delete video task');
+    return response.json();
+  },
+ 
+  /**
+   * 智能主动学习（Active Learning）推荐未标注图像
+   */
+  async getActiveLearningRecommendations() {
+    const response = await fetch(`${BASE_URL}/images/active-learning-recommend`, {
+      method: 'POST'
+    });
+    if (!response.ok) throw new Error('Failed to fetch active learning recommendations');
     return response.json();
   }
 };

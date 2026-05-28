@@ -85,6 +85,7 @@ class ClassificationFineTuner:
         self.random_seed = int(self.config.get("training.random_seed", 42))
         
         self.model_save_dir = self.config.get("storage.model_dir", "data/models")
+        self.disk_expansion_prevention = bool(self.config.get("training.disk_expansion_prevention", True))
         os.makedirs(self.model_save_dir, exist_ok=True)
 
         # 3. 参数化数据归一化与裁剪尺寸
@@ -197,6 +198,10 @@ class ClassificationFineTuner:
         if torch.cuda.is_available():
             torch.cuda.manual_seed_all(self.random_seed)
             
+        best_val_acc = -1.0
+        best_path = os.path.join(self.model_save_dir, "finetuned_model_best.pth")
+        last_path = os.path.join(self.model_save_dir, "finetuned_model_last.pth")
+            
         for epoch in range(self.epochs):
             # --- 训练循环 ---
             self.model.train()
@@ -254,24 +259,45 @@ class ClassificationFineTuner:
                     float(val_acc)
                 )
                 
-        # 5. 保存模型权重
-        timestamp = int(time.time())
-        save_filename = f"finetuned_model_{timestamp}.pth"
-        save_path = os.path.join(self.model_save_dir, save_filename)
-        
-        torch.save(self.model.state_dict(), save_path)
-        print(f"Fine-tuning complete. Model weights saved to: {save_path}")
-        
-        # 自动触发 ONNX 转换与在轨量化
-        try:
-            self.export_to_onnx(save_path)
-        except Exception as export_err:
-            print(f"Warning: Automatic ONNX export failed: {export_err}")
+            # 磁盘零膨胀防护：在 Epoch 中保存最佳和最终模型
+            if self.disk_expansion_prevention:
+                torch.save(self.model.state_dict(), last_path)
+                if val_acc > best_val_acc:
+                    best_val_acc = val_acc
+                    torch.save(self.model.state_dict(), best_path)
+                    print(f"Epoch {epoch+1}: New best validation accuracy {val_acc:.2f}%! Saved best model.")
+                
+        # 5. 保存与导出最终权重
+        if self.disk_expansion_prevention:
+            print(f"Fine-tuning complete. Best validation accuracy: {best_val_acc:.2f}%")
+            # 分别触发 best 和 last 模型的 ONNX 转换
+            if os.path.exists(best_path):
+                try:
+                    self.export_to_onnx(best_path)
+                except Exception as export_err:
+                    print(f"Warning: Best model ONNX export failed: {export_err}")
+            if os.path.exists(last_path):
+                try:
+                    self.export_to_onnx(last_path)
+                except Exception as export_err:
+                    print(f"Warning: Last model ONNX export failed: {export_err}")
+            return best_path
+        else:
+            timestamp = int(time.time())
+            save_filename = f"finetuned_model_{timestamp}.pth"
+            save_path = os.path.join(self.model_save_dir, save_filename)
             
-        # 触发历史冗余模型自动垃圾回收机制
-        self._cleanup_old_models(prefix="finetuned_model", keep=3)
-        
-        return save_path
+            torch.save(self.model.state_dict(), save_path)
+            print(f"Fine-tuning complete. Model weights saved to: {save_path}")
+            
+            try:
+                self.export_to_onnx(save_path)
+            except Exception as export_err:
+                print(f"Warning: Automatic ONNX export failed: {export_err}")
+                
+            self._cleanup_old_models(prefix="finetuned_model", keep=3)
+            
+            return save_path
 
     def export_to_onnx(self, pth_path: str) -> str:
         """

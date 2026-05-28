@@ -140,9 +140,13 @@ async def start_finetuning(req: FineTuneRequest, request: Request):
     if status_info.get("status") == "training":
         raise HTTPException(status_code=400, detail="Another fine-tuning task is already running or scheduled. Please wait for it to complete.")
         
-    # 2. 瞬间加锁尝试，确保排他锁未被其他本地进程独占
+    # 2. 瞬间加锁尝试，确保排他锁未被其他本地进程或预标注任务独占
     acquired = _training_lock.acquire()
     if not acquired:
+        # 判断是否被预标注进程独占
+        prelabel_status = get_prelabel_status_dict()
+        if prelabel_status.get("status") == "processing":
+            raise HTTPException(status_code=400, detail="GPU is currently busy running a bulk auto-labeling task. Please wait for it to complete.")
         raise HTTPException(status_code=400, detail="Another fine-tuning task is already running or scheduled. Please wait for it to complete.")
     _training_lock.release()
     

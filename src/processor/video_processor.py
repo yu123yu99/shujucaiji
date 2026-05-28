@@ -180,7 +180,23 @@ class VideoProcessor:
                     
                 output_queue.put(processed_frame)
         finally:
-            output_queue.put(sentinel)
+            # 物理级解阻防卡死机制：清除可能被塞满的 input_queue 从而强制解开 fetch_thread 的 put 阻塞
+            try:
+                while not input_queue.empty():
+                    input_queue.get_nowait()
+            except Exception:
+                pass
+                
+            # 发送哨兵告知 write_thread 退出，若输出队列已满则进行快速冲刷
+            try:
+                output_queue.put(sentinel, timeout=1.0)
+            except Exception:
+                try:
+                    while not output_queue.empty():
+                        output_queue.get_nowait()
+                    output_queue.put_nowait(sentinel)
+                except Exception:
+                    pass
             
         fetch_thread.join()
         write_thread.join()

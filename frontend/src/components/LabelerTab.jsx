@@ -27,6 +27,24 @@ export default function LabelerTab({
   const [bboxes, setBboxes] = useState([]);
   const [activeBoxLabel, setActiveBoxLabel] = useState('');   // 当前画好的框填写的标签
   const [polygonPoints, setPolygonPoints] = useState([]);     // 实例分割绘制中的多边形顶点 [{x, y}]
+
+  // 高级画布视图变焦与拖拽状态管理器
+  const [zoom, setZoom] = useState(1.0);
+  const [panOffset, setPanOffset] = useState({ x: 0, y: 0 });
+  const [isPanning, setIsPanning] = useState(false);
+  const [lastPanPos, setLastPanPos] = useState({ x: 0, y: 0 });
+
+  // 视口空间到物理图像空间的逆坐标转换，用于在任意缩放平移下保持高精度锚定
+  const getUntransformedPos = (x, y) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return { x, y };
+    const cx = canvas.width / 2;
+    const cy = canvas.height / 2;
+    return {
+      x: (x - panOffset.x - cx) / zoom + cx,
+      y: (y - panOffset.y - cy) / zoom + cy
+    };
+  };
   
   // 弹窗状态与各提供商的密钥配置状态
   const [showConfigModal, setShowConfigModal] = useState(false);
@@ -132,6 +150,9 @@ export default function LabelerTab({
     setBboxes([]);
     setClassLabel('');
     setPolygonPoints([]);
+    setZoom(1.0);
+    setPanOffset({ x: 0, y: 0 });
+    setIsPanning(false);
     
     const fetchDetails = async () => {
       try {
@@ -171,6 +192,30 @@ export default function LabelerTab({
     // 清屏
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     
+    // 填充极具暗黑科技感的底色，作为视口背景
+    ctx.fillStyle = '#06080d';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    
+    // 绘制淡淡的赛博示波器网格线，增加高级工艺质感
+    ctx.strokeStyle = 'rgba(16, 185, 129, 0.03)';
+    ctx.lineWidth = 1;
+    for (let i = 0; i < canvas.width; i += 30) {
+      ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, canvas.height); ctx.stroke();
+    }
+    for (let j = 0; j < canvas.height; j += 30) {
+      ctx.beginPath(); ctx.moveTo(0, j); ctx.lineTo(canvas.width, j); ctx.stroke();
+    }
+
+    ctx.save();
+    
+    // 实施以 Canvas 中心为轴的缩放与平移变换
+    const cx = canvas.width / 2;
+    const cy = canvas.height / 2;
+    ctx.translate(panOffset.x, panOffset.y);
+    ctx.translate(cx, cy);
+    ctx.scale(zoom, zoom);
+    ctx.translate(-cx, -cy);
+    
     // 计算适应度
     const scale = Math.min(canvas.width / img.naturalWidth, canvas.height / img.naturalHeight);
     const xOffset = (canvas.width - img.naturalWidth * scale) / 2;
@@ -203,7 +248,7 @@ export default function LabelerTab({
         ctx.closePath();
         
         ctx.strokeStyle = bbox.is_ai ? 'rgba(239, 68, 68, 0.8)' : 'rgba(168, 85, 247, 0.8)';
-        ctx.lineWidth = 2;
+        ctx.lineWidth = 2.0 / zoom; // 自适应线宽，防止放大时边线过粗
         ctx.stroke();
         
         ctx.fillStyle = bbox.is_ai ? 'rgba(239, 68, 68, 0.15)' : 'rgba(168, 85, 247, 0.15)';
@@ -213,19 +258,19 @@ export default function LabelerTab({
         const labelY = Math.min(...bbox.polygon.map(pt => pt[1] * (img.naturalHeight * scale) + yOffset));
         
         ctx.fillStyle = bbox.is_ai ? '#ef4444' : '#a855f7';
-        ctx.font = 'bold 12px sans-serif';
+        ctx.font = `bold ${Math.max(10, 12 / zoom)}px sans-serif`; // 标签大小自适应
         ctx.fillText(`${bbox.label} [${idx + 1}]`, labelX + 5, labelY + 16);
       } else {
         // 矩形框
         ctx.strokeStyle = bbox.is_ai ? '#ef4444' : '#6366f1';
-        ctx.lineWidth = 2;
+        ctx.lineWidth = 2.0 / zoom; // 自适应线宽
         ctx.strokeRect(bx, by, bw, bh);
         
         ctx.fillStyle = bbox.is_ai ? 'rgba(239, 68, 68, 0.1)' : 'rgba(99, 102, 241, 0.1)';
         ctx.fillRect(bx, by, bw, bh);
         
         ctx.fillStyle = bbox.is_ai ? '#ef4444' : '#6366f1';
-        ctx.font = 'bold 12px sans-serif';
+        ctx.font = `bold ${Math.max(10, 12 / zoom)}px sans-serif`; // 自适应
         ctx.fillText(`${bbox.label} [${idx + 1}]`, bx + 5, by + 16);
       }
     });
@@ -233,7 +278,7 @@ export default function LabelerTab({
     // 绘制正在拖拽的临时框
     if (taskType === 'detection' && isDrawing) {
       ctx.strokeStyle = '#a855f7';
-      ctx.lineWidth = 1;
+      ctx.lineWidth = 1.5 / zoom;
       ctx.setLineDash([4, 4]);
       ctx.strokeRect(startPos.x, startPos.y, currentPos.x - startPos.x, currentPos.y - startPos.y);
       ctx.setLineDash([]);
@@ -241,9 +286,6 @@ export default function LabelerTab({
     
     // 绘制正在描点的临时多边形
     if (taskType === 'segmentation' && polygonPoints.length > 0) {
-      const tempPts = [...polygonPoints, currentPos];
-      const isCurrentSelfIntersecting = checkSelfIntersection(tempPts);
-      
       ctx.beginPath();
       polygonPoints.forEach((pt, i) => {
         if (i === 0) {
@@ -256,8 +298,10 @@ export default function LabelerTab({
       // 绘制悬浮指向鼠标的虚线
       ctx.lineTo(currentPos.x, currentPos.y);
       
+      const tempPts = [...polygonPoints, currentPos];
+      const isCurrentSelfIntersecting = checkSelfIntersection(tempPts);
       ctx.strokeStyle = isCurrentSelfIntersecting ? '#ef4444' : '#a855f7';
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 1.5 / zoom;
       ctx.setLineDash([4, 4]);
       ctx.stroke();
       ctx.setLineDash([]);
@@ -265,24 +309,30 @@ export default function LabelerTab({
       // 顶点绘制
       polygonPoints.forEach((pt, i) => {
         ctx.beginPath();
-        ctx.arc(pt.x, pt.y, 4, 0, 2 * Math.PI);
+        ctx.arc(pt.x, pt.y, 4 / zoom, 0, 2 * Math.PI); // 自适应大小
         ctx.fillStyle = isCurrentSelfIntersecting ? '#ef4444' : (i === 0 ? '#ef4444' : '#a855f7');
         ctx.fill();
         ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 1;
+        ctx.lineWidth = 1 / zoom;
         ctx.stroke();
         
         // 针对起点首点渲染科技感的呼吸涟漪
         if (i === 0) {
           ctx.beginPath();
-          ctx.arc(pt.x, pt.y, 4 + rippleAnimVal * 12, 0, 2 * Math.PI);
+          ctx.arc(pt.x, pt.y, (4 + rippleAnimVal * 12) / zoom, 0, 2 * Math.PI);
           ctx.strokeStyle = isCurrentSelfIntersecting ? `rgba(239,68,68,${1 - rippleAnimVal})` : `rgba(168,85,247,${1 - rippleAnimVal})`;
-          ctx.lineWidth = 1.5;
+          ctx.lineWidth = 1.5 / zoom;
           ctx.stroke();
         }
       });
+    }
 
-      // 实时自相交警告标语绘制在 Canvas 顶部
+    ctx.restore(); // 恢复变换，确保绝对 HUD 标语不被缩放变形
+
+    // 绘制顶层绝对定位的自相交警告标语
+    if (taskType === 'segmentation' && polygonPoints.length > 0) {
+      const tempPts = [...polygonPoints, currentPos];
+      const isCurrentSelfIntersecting = checkSelfIntersection(tempPts);
       if (isCurrentSelfIntersecting) {
         ctx.fillStyle = 'rgba(239, 68, 68, 0.9)';
         ctx.fillRect(10, 10, canvas.width - 20, 28);
@@ -403,6 +453,47 @@ export default function LabelerTab({
     };
   }, [polygonPoints, bboxes, taskType]);
 
+  // 鼠标滚轮缩放事件处理器 (支持以当前鼠标指针为轴的完美无缝缩放)
+  const handleWheel = (e) => {
+    if (taskType === 'classification') return;
+    e.preventDefault();
+    
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const mouseX = e.clientX - rect.left;
+    const mouseY = e.clientY - rect.top;
+    
+    const zoomFactor = 1.1;
+    let newZoom = zoom;
+    if (e.deltaY < 0) {
+      newZoom = Math.min(newZoom * zoomFactor, 10.0); // 最大放大 10 倍
+    } else {
+      newZoom = Math.max(newZoom / zoomFactor, 0.5);  // 最小缩小 0.5 倍
+    }
+    
+    if (newZoom === zoom) return;
+    
+    const cx = canvas.width / 2;
+    const cy = canvas.height / 2;
+    
+    // 滚轮缩放坐标补偿平移偏置算法，保证缩放前后鼠标指针钉在同一个图像空间像素点上
+    setPanOffset(prev => ({
+      x: mouseX - cx - (mouseX - cx - prev.x) * (newZoom / zoom),
+      y: mouseY - cy - (mouseY - cy - prev.y) * (newZoom / zoom)
+    }));
+    
+    setZoom(newZoom);
+  };
+
+  // 一键重置视图
+  const resetView = () => {
+    setZoom(1.0);
+    setPanOffset({ x: 0, y: 0 });
+    setIsPanning(false);
+    showToast("画布缩放与平移视图已成功还原", "info");
+  };
+
   const handleMouseDown = (e) => {
     if (taskType === 'classification') return;
     
@@ -411,17 +502,27 @@ export default function LabelerTab({
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
     
+    // 鼠标右键按下：进入画布平移拖拽模式 (button === 2)
+    if (e.button === 2) {
+      setIsPanning(true);
+      setLastPanPos({ x, y });
+      return;
+    }
+    
+    // 鼠标左键按下：执行描点/框选交互，对物理点击点执行反向逆坐标矩阵变换
+    const { x: tx, y: ty } = getUntransformedPos(x, y);
+    
     if (taskType === 'detection') {
       setIsDrawing(true);
-      setStartPos({ x, y });
-      setCurrentPos({ x, y });
+      setStartPos({ x: tx, y: ty });
+      setCurrentPos({ x: tx, y: ty });
     } else if (taskType === 'segmentation') {
       if (e.detail === 2) {
         handleClosePolygon();
         return;
       }
-      setPolygonPoints(prev => [...prev, { x, y }]);
-      setCurrentPos({ x, y });
+      setPolygonPoints(prev => [...prev, { x: tx, y: ty }]);
+      setCurrentPos({ x: tx, y: ty });
     }
   };
 
@@ -432,33 +533,55 @@ export default function LabelerTab({
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
     
+    // 赛博十字线依然紧跟物理鼠标，保留绝对物理相对坐标
     setHoverPos({ x, y });
     
+    // 如果处于画布平移拖拽状态，动态计算偏移量
+    if (isPanning) {
+      const dx = x - lastPanPos.x;
+      const dy = y - lastPanPos.y;
+      setPanOffset(prev => ({ x: prev.x + dx, y: prev.y + dy }));
+      setLastPanPos({ x, y });
+      return;
+    }
+    
+    // 绘图交互应用逆坐标变换，使其钉在图片原像素坐标上
+    const { x: tx, y: ty } = getUntransformedPos(x, y);
+    
     if (taskType === 'detection' && isDrawing) {
-      setCurrentPos({ x, y });
+      setCurrentPos({ x: tx, y: ty });
     } else if (taskType === 'segmentation' && polygonPoints.length > 0) {
-      setCurrentPos({ x, y });
+      setCurrentPos({ x: tx, y: ty });
     }
   };
 
   const handleMouseUp = (e) => {
+    // 鼠标右键弹起，结束平移拖拽
+    if (e.button === 2) {
+      setIsPanning(false);
+      return;
+    }
+    
     if (taskType !== 'detection' || !isDrawing) return;
     setIsDrawing(false);
     
     const canvas = canvasRef.current;
     const img = imageRef.current;
     const rect = canvas.getBoundingClientRect();
-    const endX = e.clientX - rect.left;
-    const endY = e.clientY - rect.top;
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    
+    // 应用逆坐标变换获取终点坐标
+    const { x: tx, y: ty } = getUntransformedPos(x, y);
     
     const scale = Math.min(canvas.width / img.naturalWidth, canvas.height / img.naturalHeight);
     const xOffset = (canvas.width - img.naturalWidth * scale) / 2;
     const yOffset = (canvas.height - img.naturalHeight * scale) / 2;
     
-    const x1 = Math.min(startPos.x, endX);
-    const y1 = Math.min(startPos.y, endY);
-    const x2 = Math.max(startPos.x, endX);
-    const y2 = Math.max(startPos.y, endY);
+    const x1 = Math.min(startPos.x, tx);
+    const y1 = Math.min(startPos.y, ty);
+    const x2 = Math.max(startPos.x, tx);
+    const y2 = Math.max(startPos.y, ty);
     
     if (x2 - x1 < 8 || y2 - y1 < 8) return;
     
@@ -741,6 +864,11 @@ export default function LabelerTab({
         handlePrevImage={handlePrevImage}
         handleNextImage={handleNextImage}
         handleSave={handleSave}
+        // 高性能滚轮缩放与平移状态/事件传递
+        zoom={zoom}
+        panOffset={panOffset}
+        handleWheel={handleWheel}
+        resetView={resetView}
       />
 
       {/* 右侧面板：已存标注与导出 (已抽取高聚合子组件) */}

@@ -118,3 +118,100 @@ def test_bktree_redis_sync(db):
         results = db.bk_tree.search(mock_hash, tolerance=0)
         assert len(results) > 0
         assert results[0][1] == img_id
+
+def test_config_manager_concurrent_writes(config):
+    """
+    测试在高并发多线程写入场景下，ConfigManager 基于 threading.Lock 的线程安全防崩防护。
+    """
+    import threading
+    import random
+    
+    errors = []
+    
+    def worker(worker_id):
+        try:
+            for _ in range(50):
+                path = f"server.test_thread_{worker_id}_{random.randint(0, 10)}"
+                config.set(path, random.randint(100, 999))
+                config.get("server.port")
+        except Exception as e:
+            errors.append(e)
+            
+    threads = []
+    for i in range(20):
+        t = threading.Thread(target=worker, args=(i,))
+        threads.append(t)
+        t.start()
+        
+    for t in threads:
+        t.join()
+        
+    assert len(errors) == 0, f"ConfigManager concurrent writes raised exceptions: {errors}"
+
+def test_video_task_dispatcher_concurrency_cap(config):
+    """
+    测试本地降级模式下 VideoTaskDispatcher 线程池的最大并发数限制 (max_workers) 是否正确读取。
+    """
+    from src.processor.video_dispatcher import VideoTaskDispatcher
+    
+    # 动态将最大工作线程数设为 2 
+    config.set("processors.video_processing.max_workers", 2)
+    
+    dispatcher = VideoTaskDispatcher(config)
+    executor = dispatcher.get_executor(config)
+    
+    # 校验线程池最大工作数限制确实生效
+    assert executor._max_workers == 2
+
+def test_disk_expansion_prevention_classification(config):
+    """
+    测试在 ClassificationFineTuner 开启 disk_expansion_prevention 时，其成员变量是否被正确初始化。
+    """
+    from src.trainer.fine_tuner import ClassificationFineTuner
+    
+    config.set("training.disk_expansion_prevention", True)
+    
+    # 我们用一个 Mock Model 实例化它
+    class MockModel:
+        pass
+        
+    tuner = ClassificationFineTuner(config, model=MockModel())
+    assert tuner.disk_expansion_prevention is True
+
+def test_prelabel_finetune_mutual_exclusion(config, db):
+    """
+    测试当微调任务占用 GPU 时，批量自动标注任务会因为 GPU 互斥锁定而无法启动并返回错误。
+    """
+    from src.config.file_lock import CrossPlatformFileLock
+    from src.trainer.prelabel_dispatcher import start_auto_prelabel_dispatcher, AutoPrelabelRequest
+    
+    # 1. 模拟微调任务抢占 GPU 物理文件锁
+    gpu_lock_path = config.get("training.gpu_lock_file", "data/locks/finetune.lock")
+    gpu_lock = CrossPlatformFileLock(gpu_lock_path)
+    
+    # 强制在测试前释放它以确保环境干净
+    gpu_lock.release()
+    
+    acquired = gpu_lock.acquire()
+    assert acquired is True, "Failed to acquire gpu lock for testing exclusion"
+    
+    # 2. 模拟请求批量自动标注
+    req = AutoPrelabelRequest(
+        model_source="api",
+        task_type="classification",
+        api_provider="openai"
+    )
+    
+    class DummyBackgroundTasks:
+        def add_task(self, *args, **kwargs):
+            pass
+            
+    # 3. 调用分发器并验证是否因为 GPU 被微调独占而拦截
+    res = start_auto_prelabel_dispatcher(config, db, req, DummyBackgroundTasks())
+    
+    assert res["status"] == "error"
+    assert "GPU is currently busy" in res["message"]
+    
+    # 4. 释放测试持有的锁
+    gpu_lock.release()
+

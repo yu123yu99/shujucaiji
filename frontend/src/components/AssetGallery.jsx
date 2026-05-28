@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { apiService } from '../services/api';
 
 /**
  * 抓取多媒体资产展示面板
@@ -19,6 +20,29 @@ export default function AssetGallery({
   handleDeleteImage,
   actionLoading
 }) {
+  const [alMode, setAlMode] = useState(false);
+  const [alLoading, setAlLoading] = useState(false);
+  const [alRecommendations, setAlRecommendations] = useState([]);
+
+  const handleActiveLearningClick = async () => {
+    if (alMode) {
+      setAlMode(false);
+      return;
+    }
+    setAlLoading(true);
+    try {
+      const res = await apiService.getActiveLearningRecommendations();
+      if (res.status === 'success' && res.recommendations) {
+        setAlRecommendations(res.recommendations);
+        setAlMode(true);
+      }
+    } catch (err) {
+      console.error("主动学习推荐获取失败:", err);
+    } finally {
+      setAlLoading(false);
+    }
+  };
+
   return (
     <div className="double-bezel-outer">
       <div className="double-bezel-inner main-display-panel">
@@ -50,33 +74,56 @@ export default function AssetGallery({
               </div>
             )}
           </div>
-          <button 
-            onClick={crawlMode === 'image' ? loadImages : loadVideos} 
-            className="btn-secondary" 
-            style={{ padding: '6px 12px', fontSize: '12px' }}
-          >
-            刷新数据
-          </button>
+          <div className="flex-row gap-10">
+            {crawlMode === 'image' && imgSubTab === 'library' && (
+              <button
+                type="button"
+                onClick={handleActiveLearningClick}
+                className={`btn-secondary ${alMode ? 'active' : ''}`}
+                style={{ 
+                  padding: '6px 12px', 
+                  fontSize: '12px', 
+                  borderColor: alMode ? 'var(--accent-color)' : '',
+                  color: alMode ? 'var(--accent-color)' : '',
+                  boxShadow: alMode ? '0 0 8px rgba(16, 185, 129, 0.2)' : ''
+                }}
+                disabled={alLoading}
+              >
+                {alLoading ? '⚡ 正在计算熵值...' : alMode ? '✨ 全量图库' : '💡 主动学习推荐'}
+              </button>
+            )}
+            <button 
+              onClick={crawlMode === 'image' ? loadImages : loadVideos} 
+              className="btn-secondary" 
+              style={{ padding: '6px 12px', fontSize: '12px' }}
+            >
+              刷新数据
+            </button>
+          </div>
         </div>
 
         {crawlMode === 'image' ? (
           imgSubTab === 'library' ? (
-            activeImages.length === 0 ? (
+            (alMode ? alRecommendations : activeImages).length === 0 ? (
               <div className="crawler-empty-panel">
                 <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1" className="crawler-empty-icon">
                   <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
                   <circle cx="8.5" cy="8.5" r="1.5"/>
                   <polyline points="21 15 16 10 5 21"/>
                 </svg>
-                暂无抓取数据，请在左侧输入网址开始采集
+                {alMode ? '暂无急需标注的图像建议。系统对当前所有未标注样本的把握度较高！' : '暂无抓取数据，请在左侧输入网址开始采集'}
               </div>
             ) : (
               <div className="resource-grid">
-                {activeImages.map((img) => (
+                {(alMode ? alRecommendations : activeImages).map((img) => (
                   <div 
                     key={img.id} 
-                    className="image-card transition-item"
+                    className={`image-card transition-item ${alMode ? 'al-recommended-card' : ''}`}
                     onClick={() => onImageSelected(img)}
+                    style={{
+                      border: alMode ? '1px solid rgba(245, 158, 11, 0.4)' : '',
+                      boxShadow: alMode ? '0 0 10px rgba(245, 158, 11, 0.15)' : ''
+                    }}
                   >
                     <img
                       src={`/api/images/${img.id}/binary`}
@@ -97,8 +144,8 @@ export default function AssetGallery({
                       <span>{img.filename.substring(0, 10)}...</span>
                     </div>
 
-                    <span className={`image-badge ${img.status === 'labeled' ? 'badge-labeled' : 'badge-unlabeled'}`}>
-                      {img.status === 'labeled' ? '已标注' : '未标注'}
+                    <span className={`image-badge ${alMode ? 'badge-unlabeled' : (img.status === 'labeled' ? 'badge-labeled' : 'badge-unlabeled')}`} style={{ background: alMode ? '#f59e0b' : '' }}>
+                      {alMode ? '⚠️ 优先标注' : (img.status === 'labeled' ? '已标注' : '未标注')}
                     </span>
                   </div>
                 ))}

@@ -2,6 +2,7 @@ import os
 import json
 import socket
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlparse
 from typing import Any, Dict, List
 
@@ -196,9 +197,26 @@ class VideoTaskDispatcher:
     结合 Celery 异步队列及本地线程池的双通道降级分发，消除对 Redis 服务的单一强依赖。
     符合开闭原则（OCP）与依赖倒置原则（DIP）。
     """
+    _executor = None
+    _executor_lock = threading.Lock()
+
     def __init__(self, config_manager: ConfigManager):
         self.config = config_manager
         self.broker_url = self.config.get("celery.broker_url", "redis://127.0.0.1:6379/0")
+
+    @classmethod
+    def get_executor(cls, config: ConfigManager) -> ThreadPoolExecutor:
+        """懒加载并共享全局唯一的本地降级任务线程池"""
+        if cls._executor is not None:
+            return cls._executor
+        with cls._executor_lock:
+            if cls._executor is None:
+                max_workers = int(config.get("processors.video_processing.max_workers", 2))
+                cls._executor = ThreadPoolExecutor(
+                    max_workers=max_workers,
+                    thread_name_prefix="LocalVideoWorker"
+                )
+            return cls._executor
         
     def dispatch(self, video_path: str, pipeline_configs: list, task_id: str) -> str:
         """
@@ -241,12 +259,13 @@ class VideoTaskDispatcher:
             except Exception as e:
                 print(f"Warning: Failed to dispatch video task to Celery ({e}). Falling back to local thread...")
                 
-        # 降级分发，以守护线程本地拉起异步视频预处理
-        t = threading.Thread(
-            target=run_video_processing_logic,
-            args=(video_path, pipeline_configs, task_id),
-            daemon=True
+        # 降级分发，以线程池本地拉起异步视频预处理
+        executor = self.get_executor(self.config)
+        executor.submit(
+            run_video_processing_logic,
+            video_path,
+            pipeline_configs,
+            task_id
         )
-        t.start()
-        print(f"Video task {task_id} dispatched to local backend thread.")
+        print(f"Video task {task_id} dispatched to local backend thread pool.")
         return "local"

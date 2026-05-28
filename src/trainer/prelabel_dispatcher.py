@@ -27,7 +27,7 @@ _auto_prelabel_status = {
     "error_count": 0
 }
 
-def run_auto_prelabel_task(config: ConfigManager, db: DBManager, req: AutoPrelabelRequest, lock: CrossPlatformFileLock):
+def run_auto_prelabel_task(config: ConfigManager, db: DBManager, req: AutoPrelabelRequest, lock: CrossPlatformFileLock, gpu_lock: Optional[CrossPlatformFileLock] = None):
     global _auto_prelabel_status
     
     # 获取所有的未标注图片
@@ -42,6 +42,8 @@ def run_auto_prelabel_task(config: ConfigManager, db: DBManager, req: AutoPrelab
             "processed_images": 0
         })
         lock.release()
+        if gpu_lock is not None:
+            gpu_lock.release()
         return
         
     _auto_prelabel_status.update({
@@ -143,14 +145,30 @@ def run_auto_prelabel_task(config: ConfigManager, db: DBManager, req: AutoPrelab
         })
     finally:
         lock.release()
+        if gpu_lock is not None:
+            gpu_lock.release()
 
 def start_auto_prelabel_dispatcher(config: ConfigManager, db: DBManager, req: AutoPrelabelRequest, background_tasks) -> Dict[str, str]:
     """ API 接口分发器入口 """
+    # 1. 检查当前是否在进行微调 (通过微调状态判定)
+    from src.trainer.celery_app import read_training_status
+    status_info = read_training_status()
+    if status_info.get("status") == "training":
+        return {"status": "error", "message": "GPU is currently busy running a fine-tuning task. Please wait for it to complete."}
+        
+    # 2. 尝试抢占 GPU 微调文件锁，保证独占硬件
+    gpu_lock_path = config.get("training.gpu_lock_file", "data/locks/finetune.lock")
+    gpu_lock = CrossPlatformFileLock(gpu_lock_path)
+    if not gpu_lock.acquire():
+        return {"status": "error", "message": "GPU is currently busy running a fine-tuning task. Please wait for it to complete."}
+        
+    # 3. 抢占预标注任务本锁
     acquired = _auto_prelabel_lock.acquire()
     if not acquired:
+        gpu_lock.release()
         return {"status": "error", "message": "Another auto pre-labeling task is already running. Please wait for it to complete."}
         
-    background_tasks.add_task(run_auto_prelabel_task, config, db, req, _auto_prelabel_lock)
+    background_tasks.add_task(run_auto_prelabel_task, config, db, req, _auto_prelabel_lock, gpu_lock)
     return {"status": "success", "message": "Bulk pseudo-labeling task scheduled in background."}
 
 def get_prelabel_status_dict() -> dict:

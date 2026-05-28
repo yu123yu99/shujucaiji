@@ -164,3 +164,81 @@ async def delete_image_endpoint(image_id: int, request: Request):
     if not success:
         raise HTTPException(status_code=404, detail="Image not found or deletion failed")
     return {"status": "success", "message": "Image deleted permanently."}
+
+
+@router.post("/images/active-learning-recommend")
+async def active_learning_recommend(request: Request):
+    """
+    智能主动学习（Active Learning）推荐接口。
+    基于已有的微调分类模型对所有未标注（unlabeled）图片执行预测，
+    根据预测置信度的“最不确定度”（越接近 0.5 最迷惑）进行排序，
+    优先推荐最需要人工标注的图片，提高数据反哺训练效率。
+    """
+    config = get_config(request)
+    db = get_db(request)
+    
+    # 1. 查找全部未标注图片
+    all_imgs = db.get_all_images()
+    unlabeled_imgs = [img for img in all_imgs if img["status"] == "unlabeled"]
+    
+    if not unlabeled_imgs:
+        return {"status": "success", "recommendations": [], "message": "No unlabeled images left."}
+        
+    # 2. 定位微调模型路径，优先载入 best 分类模型，若无可载入底座默认权重
+    model_dir = config.get("storage.model_dir", "data/models")
+    best_pth = os.path.join(model_dir, "finetuned_model_best.pth")
+    
+    # 默认回退（若未微调过或模型不存在，则直接按顺序返回，平滑兜底）
+    if not os.path.exists(best_pth):
+        return {
+            "status": "success", 
+            "recommendations": unlabeled_imgs[:10], 
+            "message": "No fine-tuned model found. Reverted to default database sequence."
+        }
+        
+    try:
+        from src.inference.pytorch_adapter import PyTorchModelAdapter
+        # 实例化 PyTorch 推理器
+        adapter = PyTorchModelAdapter(
+            config, 
+            model_path=best_pth, 
+            backbone=config.get("models.local.pytorch.default_backbone", "resnet50"), 
+            model_type="classification"
+        )
+        
+        recommend_list = []
+        for img in unlabeled_imgs:
+            try:
+                pred = adapter.predict_classification(img["local_path"])
+                score = pred.get("confidence", 0.5)
+                # 计算最迷惑值：越接近 0.5 越模糊
+                uncertainty = 1.0 - abs(score - 0.5) * 2.0
+                
+                recommend_list.append({
+                    "image": img,
+                    "uncertainty": round(uncertainty, 4),
+                    "label_suggest": pred.get("label", "")
+                })
+            except Exception:
+                recommend_list.append({
+                    "image": img,
+                    "uncertainty": 0.5,
+                    "label_suggest": ""
+                })
+                
+        # 3. 按不确定度从高到低排序，返回前 10 张最急需标注的图像
+        recommend_list.sort(key=lambda x: x["uncertainty"], reverse=True)
+        return {
+            "status": "success", 
+            "recommendations": [item["image"] for item in recommend_list[:10]],
+            "uncertainties": [item["uncertainty"] for item in recommend_list[:10]],
+            "message": "Successfully generated suggestions using active learning uncertainty sampling."
+        }
+    except Exception as e:
+        # 万一推理器载入失败，平滑降级，保障接口绝对不报错
+        print(f"Active learning dynamic inference failed: {e}")
+        return {
+            "status": "success", 
+            "recommendations": unlabeled_imgs[:10], 
+            "message": f"Active learning degraded fallback: {str(e)}"
+        }

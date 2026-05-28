@@ -2,7 +2,7 @@ import React from 'react';
 
 /**
  * 标定画布面板组件
- * 符合 SOLID 单一职责原则，将图片挂载、Canvas手绘交互、赛博HUD瞄准准星以及画布底部保存操作整合封装
+ * 符合 SOLID 单一职责原则，支持滚轮缩放、右键平移画布以及一键重置视图
  */
 export default function LabelerCanvas({
   selectedImage,
@@ -19,7 +19,12 @@ export default function LabelerCanvas({
   handleMouseUp,
   handlePrevImage,
   handleNextImage,
-  handleSave
+  handleSave,
+  // 注入的高级视图控制器 props
+  zoom,
+  panOffset,
+  handleWheel,
+  resetView
 }) {
   if (!selectedImage) {
     return (
@@ -34,6 +39,7 @@ export default function LabelerCanvas({
   }
 
   const currentIndex = images.findIndex(img => img.id === selectedImage.id);
+  const hasTransformed = zoom !== 1.0 || panOffset.x !== 0 || panOffset.y !== 0;
 
   return (
     <div className="double-bezel-outer">
@@ -66,7 +72,11 @@ export default function LabelerCanvas({
         </div>
 
         {/* Canvas 绘图区域 */}
-        <div className="canvas-wrapper">
+        <div 
+          className="canvas-wrapper"
+          onWheel={handleWheel}
+          onContextMenu={(e) => e.preventDefault()} // 彻底屏蔽 Canvas 的右键菜单，确保右键平移极其顺滑
+        >
           <div className="scanning-overlay"></div>
           <img 
             ref={imageRef}
@@ -77,10 +87,11 @@ export default function LabelerCanvas({
           />
           <canvas 
             ref={canvasRef}
-            onMouseDown={handleMouseDown}
-            onMouseMove={handleMouseMove}
-            onMouseUp={handleMouseUp}
-            onMouseLeave={() => setHoverPos(null)}
+            onPointerDown={handleMouseDown}
+            onPointerMove={handleMouseMove}
+            onPointerUp={handleMouseUp}
+            onPointerLeave={() => setHoverPos(null)}
+            style={{ touchAction: 'none' }}
             className={`canvas-element ${(taskType === 'detection' || taskType === 'segmentation') ? 'labeler-canvas-element' : 'labeler-canvas-element-default'}`}
           />
 
@@ -146,13 +157,49 @@ export default function LabelerCanvas({
               </div>
             </>
           )}
+
+          {/* 实时视图缩放浮窗 HUD */}
+          {hasTransformed && (
+            <div style={{
+              position: 'absolute',
+              top: '12px',
+              right: '12px',
+              background: 'rgba(5, 7, 12, 0.85)',
+              border: '1px solid rgba(16, 185, 129, 0.35)',
+              color: 'var(--accent-color)',
+              fontSize: '10px',
+              fontFamily: 'monospace',
+              padding: '4px 10px',
+              borderRadius: '4px',
+              pointerEvents: 'none',
+              zIndex: 10,
+              boxShadow: '0 0 10px rgba(16, 185, 129, 0.15)'
+            }}>
+              ZOOM: {Math.round(zoom * 100)}% | PAN: X:{Math.round(panOffset.x)} Y:{Math.round(panOffset.y)}
+            </div>
+          )}
         </div>
 
         {/* 下部控制工具栏 */}
         <div className="labeler-bottom-bar">
-          <span className="labeler-bottom-hint">
-            {taskType === 'segmentation' ? '💡 双击画布或按 Enter/Esc 可快速闭合多边形' : '💡 鼠标左键拖拽可完成矩形选区'}
-          </span>
+          <div className="flex-row align-center gap-10">
+            <span className="labeler-bottom-hint">
+              {taskType === 'segmentation' 
+                ? '💡 鼠标左击连续描点，Enter闭合；滚轮缩放，鼠标右键按下拖拽平移画布' 
+                : '💡 鼠标左键拖拽框选；滚轮缩放，鼠标右键按下拖拽平移画布'}
+            </span>
+            {hasTransformed && (
+              <button 
+                onClick={resetView}
+                className="btn-secondary"
+                style={{ padding: '2px 8px', fontSize: '10px', height: '22px', border: '1px solid rgba(16, 185, 129, 0.45)', color: 'var(--accent-color)' }}
+                title="一键将缩放和平移还原为初始居中状态"
+              >
+                🔍 重置视图
+              </button>
+            )}
+          </div>
+          
           <button 
             onClick={handleSave} 
             className="btn-premium-action labeler-save-btn" 
@@ -169,3 +216,4 @@ export default function LabelerCanvas({
     </div>
   );
 }
+

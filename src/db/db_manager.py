@@ -206,7 +206,7 @@ class DBManager:
         session = self.Session()
         try:
             from src.db.models import ImageModel
-            r = session.query(ImageModel).get(image_id)
+            r = session.get(ImageModel, image_id)
             if r:
                 return {
                     "id": r.id,
@@ -281,7 +281,7 @@ class DBManager:
             # 3. 更新图片状态为已标注
             cnt = session.query(AnnotationModel).filter_by(image_id=image_id).count()
             status = "labeled" if cnt > 0 else "unlabeled"
-            img = session.query(ImageModel).get(image_id)
+            img = session.get(ImageModel, image_id)
             if img:
                 img.status = status
             session.commit()
@@ -297,7 +297,7 @@ class DBManager:
         session = self.Session()
         try:
             from src.db.models import ImageModel
-            img = session.query(ImageModel).get(image_id)
+            img = session.get(ImageModel, image_id)
             if img:
                 img.status = status
                 session.commit()
@@ -313,7 +313,7 @@ class DBManager:
         session = self.Session()
         try:
             from src.db.models import ImageModel
-            img = session.query(ImageModel).get(image_id)
+            img = session.get(ImageModel, image_id)
             if not img:
                 return False
                 
@@ -372,7 +372,7 @@ class DBManager:
         session = self.Session()
         try:
             from src.db.models import ImageModel
-            img = session.query(ImageModel).get(image_id)
+            img = session.get(ImageModel, image_id)
             if img:
                 img.image_hash = image_hash
                 session.commit()
@@ -455,7 +455,7 @@ class DBManager:
                 session.flush()  # 刷入内存以统计 count
                 cnt = session.query(AnnotationModel).filter_by(image_id=image_id).count()
                 status = "labeled" if cnt > 0 else "unlabeled"
-                img = session.query(ImageModel).get(image_id)
+                img = session.get(ImageModel, image_id)
                 if img:
                     img.status = status
                     

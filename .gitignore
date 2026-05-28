@@ -1,0 +1,37 @@
+# Python 预编译文件
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# 本地 IDE 临时配置文件
+.idea/
+.vscode/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.swp
+
+# SQLite 运行时产生的缓存及日志
+*.db-shm
+*.db-wal
+data/*.db
+data/locks/
+
+# 数据资产与数据集目录（排除参考图 reference.jpg 以免误删）
+data/raw/*
+data/processed/*
+data/exports/*
+data/runs/*
+data/models/*
+data/temp_yolo_train/
+!data/reference.jpg
+
+# 外部二进制链接库及环境
+bin/
+node_modules/
+dist/
+.env
+logs/
+*.log

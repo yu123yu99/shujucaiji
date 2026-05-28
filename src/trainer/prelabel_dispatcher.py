@@ -1,0 +1,159 @@
+import os
+import threading
+from typing import Dict, Any, List, Optional
+from pydantic import BaseModel
+from src.config.config_manager import ConfigManager
+from src.db.db_manager import DBManager
+from src.config.file_lock import CrossPlatformFileLock
+from src.inference.api_adapter import APIModelAdapter
+from src.inference.onnx_adapter import ONNXModelAdapter
+from src.inference.pytorch_adapter import PyTorchModelAdapter
+
+# Pydantic 校验模型，移至此解耦，方便 API 层直接导入
+class AutoPrelabelRequest(BaseModel):
+    model_source: str
+    task_type: str
+    model_path: Optional[str] = None
+    backbone: Optional[str] = None
+    api_provider: Optional[str] = None
+    confidence_threshold: Optional[float] = 0.25  # 伪标签筛选置信度阈值
+
+_auto_prelabel_lock = CrossPlatformFileLock("data/locks/prelabel.lock")
+_auto_prelabel_status = {
+    "status": "idle",
+    "total_images": 0,
+    "processed_images": 0,
+    "message": "System is idle.",
+    "error_count": 0
+}
+
+def run_auto_prelabel_task(config: ConfigManager, db: DBManager, req: AutoPrelabelRequest, lock: CrossPlatformFileLock):
+    global _auto_prelabel_status
+    
+    # 获取所有的未标注图片
+    all_images = db.get_all_images()
+    unlabeled_images = [img for img in all_images if img["status"] == "unlabeled"]
+    
+    if not unlabeled_images:
+        _auto_prelabel_status.update({
+            "status": "completed",
+            "message": "No unlabeled images found. Auto pre-labeling completed immediately.",
+            "total_images": 0,
+            "processed_images": 0
+        })
+        lock.release()
+        return
+        
+    _auto_prelabel_status.update({
+        "status": "processing",
+        "total_images": len(unlabeled_images),
+        "processed_images": 0,
+        "message": "Initializing model adapter for bulk pre-labeling...",
+        "error_count": 0
+    })
+    
+    try:
+        # 1. 动态构造适配器
+        if req.model_source == 'api':
+            adapter = APIModelAdapter(config, provider=req.api_provider)
+        elif req.model_source == 'onnx':
+            if not req.model_path:
+                raise ValueError("model_path is required for ONNX inference.")
+            adapter = ONNXModelAdapter(config, req.model_path, model_type=req.task_type)
+        elif req.model_source == 'pytorch':
+            if not req.model_path:
+                raise ValueError("model_path is required for PyTorch inference.")
+            adapter = PyTorchModelAdapter(
+                config, 
+                model_path=req.model_path, 
+                backbone=req.backbone, 
+                model_type=req.task_type
+            )
+        else:
+            raise ValueError(f"Unknown model source: {req.model_source}")
+            
+        # 2. 循环处理并使用批量事务写入 (极大缩减频繁磁盘提交带来的锁争用)
+        processed_count = 0
+        err_count = 0
+        
+        batch_size = int(config.get("training.auto_prelabel_batch_size", 20))
+        batch_annotations = []
+        
+        for idx, img_info in enumerate(unlabeled_images):
+            img_id = img_info["id"]
+            img_path = img_info["local_path"]
+            
+            _auto_prelabel_status.update({
+                "status": "processing",
+                "processed_images": processed_count,
+                "error_count": err_count,
+                "message": f"Processing image {idx+1}/{len(unlabeled_images)}: {img_info['filename']}"
+            })
+            
+            try:
+                if req.task_type == 'classification':
+                    pred = adapter.predict_classification(img_path)
+                    batch_annotations.append({
+                        "image_id": img_id,
+                        "annotation_type": 'classification',
+                        "annotations": [{"label": pred["label"], "is_ai": True}]
+                    })
+                elif req.task_type == 'detection':
+                    pred_list = adapter.predict_detection(img_path)
+                    filtered = []
+                    for det in pred_list:
+                        if det.get("confidence", 0.0) >= req.confidence_threshold:
+                            filtered.append({
+                                "label": det["label"],
+                                "box": det["box"],
+                                "is_ai": True
+                            })
+                    batch_annotations.append({
+                        "image_id": img_id,
+                        "annotation_type": 'detection',
+                        "annotations": filtered
+                    })
+                    
+                processed_count += 1
+                
+                # 满一包或到达最后一张时，执行合并大事务保存
+                if len(batch_annotations) >= batch_size or idx == len(unlabeled_images) - 1:
+                    db.save_annotations_batch(batch_annotations)
+                    batch_annotations.clear()
+                    
+            except Exception as e:
+                err_count += 1
+                print(f"Error auto prelabeling image ID {img_id}: {e}")
+                # 即使本张图预测或数据库写入单项出错，依然清空缓存中已处理合规的数据，防止漏提交
+                if len(batch_annotations) > 0 and (len(batch_annotations) >= batch_size or idx == len(unlabeled_images) - 1):
+                    db.save_annotations_batch(batch_annotations)
+                    batch_annotations.clear()
+                
+        _auto_prelabel_status.update({
+            "status": "completed",
+            "processed_images": processed_count,
+            "error_count": err_count,
+            "message": f"Pseudo-labeling completed. Successfully processed: {processed_count}, Failed: {err_count}"
+        })
+        
+    except Exception as e:
+        _auto_prelabel_status.update({
+            "status": "failed",
+            "message": f"Pre-labeling aborted due to error: {str(e)}"
+        })
+    finally:
+        lock.release()
+
+def start_auto_prelabel_dispatcher(config: ConfigManager, db: DBManager, req: AutoPrelabelRequest, background_tasks) -> Dict[str, str]:
+    """ API 接口分发器入口 """
+    acquired = _auto_prelabel_lock.acquire()
+    if not acquired:
+        return {"status": "error", "message": "Another auto pre-labeling task is already running. Please wait for it to complete."}
+        
+    background_tasks.add_task(run_auto_prelabel_task, config, db, req, _auto_prelabel_lock)
+    return {"status": "success", "message": "Bulk pseudo-labeling task scheduled in background."}
+
+def get_prelabel_status_dict() -> dict:
+    """ 获取当前的伪标注执行进度与状态 """
+    global _auto_prelabel_status
+    return _auto_prelabel_status

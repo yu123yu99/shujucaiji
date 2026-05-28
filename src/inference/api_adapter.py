@@ -1,0 +1,166 @@
+import base64
+import json
+import time
+import re
+import httpx
+import threading
+from typing import List, Dict, Any
+from src.config.config_manager import ConfigManager
+from src.inference.base_adapter import BaseModelAdapter
+
+class APIModelAdapter(BaseModelAdapter):
+    """
+    大模型 API 推理适配器。
+    支持调用 OpenAI, Claude 或国内多模态大模型进行图像分类与目标检测预标注。
+    所有 API 密匙、URL、模型名称等均从 ConfigManager 中动态读取，严禁硬编码。
+    """
+    
+    def __init__(self, config_manager: ConfigManager, provider: str = None):
+        self.config = config_manager
+        # 获取首选的API提供商，默认为配置中的 default_provider
+        self.provider = provider or self.config.get("models.api.default_provider", "openai")
+        
+        # 读取对应提供商的配置
+        self.base_url = self.config.get(f"models.api.{self.provider}.base_url")
+        self.api_key = self.config.get(f"models.api.{self.provider}.api_key")
+        self.model_name = self.config.get(f"models.api.{self.provider}.model_name")
+        
+        # 从配置中加载限流和指数退避参数，严禁硬编码
+        self.max_retries = int(self.config.get("models.api.rate_limit.max_retries", 4))
+        self.backoff_factor = float(self.config.get("models.api.rate_limit.backoff_factor", 2.0))
+        self.initial_delay_seconds = float(self.config.get("models.api.rate_limit.initial_delay_seconds", 1.5))
+        self.request_delay_seconds = float(self.config.get("models.api.rate_limit.request_delay_seconds", 0.8))
+        
+        # 记录上一次请求的时间戳，用于限流强制间隔
+        self._last_request_time = 0.0
+        # 限流同步锁，规避高频多进程/多线程预标注场景下的限流穿透竞态条件
+        self._limiter_lock = threading.Lock()
+        
+        if not self.api_key or self.api_key.startswith("YOUR_"):
+            # 仅作警告，如果用户未配置则在调用时抛出
+            print(f"Warning: API Key for {self.provider} is not configured or using placeholders.")
+
+    def _image_to_base64(self, image_path: str) -> str:
+        with open(image_path, "rb") as image_file:
+            return base64.b64encode(image_file.read()).decode('utf-8')
+
+    def _call_multimodal_api(self, prompt: str, image_base64: str) -> str:
+        if not self.api_key:
+            raise ValueError(f"API Key for {self.provider} is not set in config.")
+            
+        # 1. 速率限制：强制请求之间的最小时间间隔，采用同步锁，防止多线程瞬时暴击 TPM/RPM 限制
+        with self._limiter_lock:
+            now = time.time()
+            elapsed = now - self._last_request_time
+            if elapsed < self.request_delay_seconds:
+                sleep_time = self.request_delay_seconds - elapsed
+                time.sleep(sleep_time)
+            self._last_request_time = time.time()
+            
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json"
+        }
+        
+        payload = {
+            "model": self.model_name,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": prompt},
+                        {
+                            "type": "image_url",
+                            "image_url": {
+                                "url": f"data:image/jpeg;base64,{image_base64}"
+                            }
+                        }
+                    ]
+                }
+            ],
+            "temperature": 0.1  # 降低随机性以获取稳定的 JSON 输出
+        }
+        
+        # 2. 带指数退避的自动重试机制
+        current_delay = self.initial_delay_seconds
+        last_exception = None
+        
+        for attempt in range(self.max_retries + 1):
+            try:
+                self._last_request_time = time.time()
+                with httpx.Client(timeout=30.0) as client:
+                    response = client.post(f"{self.base_url}/chat/completions", headers=headers, json=payload)
+                    response.raise_for_status()
+                    res_data = response.json()
+                    return res_data["choices"][0]["message"]["content"]
+            except Exception as e:
+                last_exception = e
+                if attempt < self.max_retries:
+                    print(f"[API WARN] Call failed ({self.provider}), retrying ({attempt + 1}/{self.max_retries})... Delay: {current_delay}s. Error: {e}")
+                    time.sleep(current_delay)
+                    current_delay *= self.backoff_factor
+                else:
+                    break
+                    
+        raise RuntimeError(f"Failed to query multimodal LLM API ({self.provider}) after {self.max_retries} retries: {last_exception}")
+
+    def predict_classification(self, image_path: str) -> Dict[str, Any]:
+        """
+        利用大模型对图像进行分类
+        """
+        image_base64 = self._image_to_base64(image_path)
+        prompt = (
+            "请分析这张图片，识别出它主要展示了什么物体。然后以 JSON 格式输出，"
+            "结构为: {\"label\": \"物体类别名\", \"confidence\": 0.95}。只需返回 JSON 本身，不要带 markdown 代码块或其他修饰。"
+        )
+        
+        response_text = self._call_multimodal_api(prompt, image_base64)
+        
+        try:
+            # 引入正则健壮抽取，规避大模型输出噪点文本引发的 loads 崩溃
+            cleaned_text = self._extract_json_block(response_text, is_array=False)
+            result = json.loads(cleaned_text)
+            return {
+                "label": result.get("label", "unknown"),
+                "confidence": float(result.get("confidence", 0.9))
+            }
+        except Exception as e:
+            # 降级返回
+            print(f"Error parsing API response: {e}. Raw response: {response_text}")
+            return {"label": "error_parsing", "confidence": 0.0}
+
+    def predict_detection(self, image_path: str) -> List[Dict[str, Any]]:
+        """
+        利用大模型提取目标框 (画框)
+        """
+        image_base64 = self._image_to_base64(image_path)
+        prompt = (
+            "请检测这张图片中所有的主要物体。找出它们并返回它们在图中的归一化边界框 (Bounding Box)。"
+            "坐标格式为 [ymin, xmin, ymax, xmax]，范围在 0.0 到 1.0 之间，分别代表左上角和右下角的相对比例。"
+            "请以纯 JSON 数组格式输出，不要包含 markdown 代码块。格式示例:\n"
+            "[\n"
+            "  {\"label\": \"cat\", \"confidence\": 0.95, \"box\": [0.12, 0.34, 0.56, 0.78]}\n"
+            "]"
+        )
+        
+        response_text = self._call_multimodal_api(prompt, image_base64)
+        
+        try:
+            # 引入正则健壮抽取，规避大模型输出噪点文本引发的 loads 崩溃
+            cleaned_text = self._extract_json_block(response_text, is_array=True)
+            results = json.loads(cleaned_text)
+            
+            validated_results = []
+            for item in results:
+                # 校验格式
+                if "label" in item and "box" in item and len(item["box"]) == 4:
+                    validated_results.append({
+                        "label": str(item["label"]),
+                        "confidence": float(item.get("confidence", 0.85)),
+                        # 确保是浮点数列表
+                        "box": [float(c) for c in item["box"]]
+                    })
+            return validated_results
+        except Exception as e:
+            print(f"Error parsing API object detection response: {e}. Raw response: {response_text}")
+            return []

@@ -148,7 +148,28 @@ def run_video_processing_logic(video_path: str, pipeline_configs: list, task_id:
         filename = os.path.basename(video_path)
         output_path = os.path.join(processed_dir, f"{output_prefix}{filename}")
         
-        # 3. 定义进度更新回调
+        # 3. 本地降级运行模式下的视频规格防御性校验
+        max_pixels = int(config.get("processors.video_processing.local_max_total_pixels", 500000000))
+        adaptive_fps_step = 1
+        
+        try:
+            import cv2
+            cap = cv2.VideoCapture(video_path)
+            if cap.isOpened():
+                w = cap.get(cv2.CAP_PROP_FRAME_WIDTH)
+                h = cap.get(cv2.CAP_PROP_FRAME_HEIGHT)
+                frames = cap.get(cv2.CAP_PROP_FRAME_COUNT)
+                total_px = w * h * frames
+                cap.release()
+                
+                # 若视频超限，则自适应设置跳帧抽稀步长以降低本地 CPU 与 IO 瓶颈，防系统饥饿
+                if total_px > max_pixels:
+                    adaptive_fps_step = int(config.get("processors.video_processing.local_adaptive_fps_step", 3))
+                    print(f"[VideoDispatcher Warning] Video total pixels ({total_px:.0f}) exceeds local limit ({max_pixels}). Applying local adaptive FPS skipping step: {adaptive_fps_step} to avoid thread starvation.")
+        except Exception as cv_err:
+            print(f"Warning: Failed to pre-verify video dimensions: {cv_err}")
+
+        # 4. 定义进度更新回调
         def on_progress(current: int, total: int):
             # 将进度转化为百分比形式
             progress = round((current / total) * 100, 2) if total > 0 else 0.0
@@ -157,13 +178,13 @@ def run_video_processing_logic(video_path: str, pipeline_configs: list, task_id:
                 "progress": progress,
                 "processed_frames": current,
                 "total_frames": total,
-                "message": f"Processing frame {current}/{total} ({progress}%)",
+                "message": f"Processing frame {current}/{total} ({progress}%)" + (f" [Skipping Step: {adaptive_fps_step}]" if adaptive_fps_step > 1 else ""),
                 "processed_video_path": ""
             })
             
-        # 4. 执行视频处理
+        # 5. 执行视频处理
         video_proc = VideoProcessor(config)
-        video_proc.process_video(video_path, pipeline, output_path, on_progress=on_progress)
+        video_proc.process_video(video_path, pipeline, output_path, on_progress=on_progress, adaptive_fps_step=adaptive_fps_step)
         
         # 5. 更新成功状态
         write_video_status(task_id, {

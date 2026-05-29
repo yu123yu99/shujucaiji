@@ -40,11 +40,11 @@ export default function CrawlerTab({
   const [prelabelStatus, setPrelabelStatus] = useState(null);
   const [prelabelLoading, setPrelabelLoading] = useState(false);
 
-  // 1. 卡片列表刷新、Tab切换时的交错 stagger 入场动画
+  // 1. 卡片列表刷新、Tab切换时的交错 stagger 入场动画 (引入更高端的回弹机械感)
   useGSAP(() => {
     gsap.fromTo(".image-card, .video-card", 
-      { opacity: 0, y: 15, scale: 0.95 },
-      { opacity: 1, y: 0, scale: 1, stagger: 0.03, duration: 0.35, ease: "power2.out" }
+      { opacity: 0, y: 22, scale: 0.92 },
+      { opacity: 1, y: 0, scale: 1, stagger: 0.025, duration: 0.45, ease: "back.out(1.5)" }
     );
   }, { dependencies: [images, videos, imgSubTab, crawlMode], scope: containerRef });
 

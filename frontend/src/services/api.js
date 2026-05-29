@@ -1,6 +1,89 @@
 const BASE_URL = '/api';
 
 export const apiService = {
+  // 快速计算文件伪 MD5 校验码（前 10MB SHA-256 检查）
+  async _calculateFileHash(file) {
+    try {
+      const slice = file.slice(0, 10 * 1024 * 1024);
+      const buffer = await slice.arrayBuffer();
+      const hashBuffer = await crypto.subtle.digest('SHA-256', buffer);
+      const hashArray = Array.from(new Uint8Array(hashBuffer));
+      const hashHex = hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+      return `${hashHex}_${file.size}`;
+    } catch (e) {
+      return `${file.name}_${file.size}_${file.lastModified}`;
+    }
+  },
+
+  // 核心分片上传与秒传调度控制机
+  async _uploadFileChunks(file, fileType, onProgress = () => {}) {
+    const fileHash = await this._calculateFileHash(file);
+    
+    // 1. 初始化上传会话与秒传碰撞
+    const initRes = await fetch(`${BASE_URL}/upload/init`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        filename: file.name,
+        total_size: file.size,
+        file_md5: fileHash,
+        file_type: fileType
+      })
+    });
+    if (!initRes.ok) throw new Error('初始化上传会话失败');
+    const initData = await initRes.json();
+    
+    // 命中秒传直接返回完成
+    if (initData.status === 'completed') {
+      onProgress(100);
+      return initData;
+    }
+    
+    const { upload_id, chunk_size, uploaded_chunks = [] } = initData;
+    const totalChunks = Math.ceil(file.size / chunk_size);
+    const uploadedSet = new Set(uploaded_chunks);
+    
+    // 2. 依次传输各个分片并回显百分比进度
+    for (let idx = 0; idx < totalChunks; idx++) {
+      // 命中已有分片，直接跳过并更新进度
+      if (uploadedSet.has(idx)) {
+        onProgress(Math.round(((idx + 1) / totalChunks) * 100));
+        continue;
+      }
+      
+      const start = idx * chunk_size;
+      const end = Math.min(start + chunk_size, file.size);
+      const chunkBlob = file.slice(start, end);
+      
+      const formData = new FormData();
+      formData.append('file', chunkBlob);
+      
+      const chunkRes = await fetch(`${BASE_URL}/upload/chunk?upload_id=${upload_id}&chunk_index=${idx}`, {
+        method: 'POST',
+        body: formData
+      });
+      
+      if (!chunkRes.ok) {
+        throw new Error(`分片 [${idx + 1}/${totalChunks}] 上传失败`);
+      }
+      
+      onProgress(Math.round(((idx + 1) / totalChunks) * 100));
+    }
+    
+    // 3. 全部分片上传完成后，通知服务端拼接合并
+    const completeRes = await fetch(`${BASE_URL}/upload/complete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        upload_id,
+        filename: file.name,
+        file_type: fileType
+      })
+    });
+    if (!completeRes.ok) throw new Error('合并文件分片失败');
+    return completeRes.json();
+  },
+
   /**
    * 即时爬取图片
    */
@@ -31,6 +114,23 @@ export const apiService = {
     if (!response.ok) throw new Error('Failed to load image details');
     return response.json();
   },
+
+  /**
+   * 获取多版本标注共识比对报告
+   */
+  async getImageConsensus(id, v1 = null, v2 = null) {
+    let url = `${BASE_URL}/images/${id}/consensus`;
+    const params = [];
+    if (v1 !== null) params.push(`v1=${v1}`);
+    if (v2 !== null) params.push(`v2=${v2}`);
+    if (params.length > 0) {
+      url += `?${params.join('&')}`;
+    }
+    const response = await fetch(url);
+    if (!response.ok) throw new Error('Failed to compute annotation consensus');
+    return response.json();
+  },
+
 
   /**
    * 图像预处理
@@ -73,17 +173,72 @@ export const apiService = {
   /**
    * 保存标注数据
    */
-  async saveAnnotations(imageId, annotationType, annotations) {
+  async saveAnnotations(imageId, annotationType, annotations, username = null) {
     const response = await fetch(`${BASE_URL}/annotate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         image_id: imageId,
         annotation_type: annotationType,
-        annotations
+        annotations,
+        username
       })
     });
-    if (!response.ok) throw new Error('Failed to save annotations');
+    if (!response.ok) {
+      const err = await response.json();
+      throw new Error(err.detail || 'Failed to save annotations');
+    }
+    return response.json();
+  },
+
+  /**
+   * 锁定单张图片以防多人标注冲突（自适应支持细粒度或整图锁）
+   */
+  async lockImage(imageId, username, annotationType = null) {
+    const payload = { username };
+    if (annotationType) payload.annotation_type = annotationType;
+
+    const response = await fetch(`${BASE_URL}/images/${imageId}/lock`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (!response.ok) {
+      const err = await response.json();
+      throw new Error(err.detail || 'Failed to lock image');
+    }
+    return response.json();
+  },
+
+  /**
+   * 解锁单张图片（自适应支持细粒度或整图锁）
+   */
+  async unlockImage(imageId, username, annotationType = null) {
+    const payload = { username };
+    if (annotationType) payload.annotation_type = annotationType;
+
+    const response = await fetch(`${BASE_URL}/images/${imageId}/unlock`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (!response.ok) {
+      const err = await response.json();
+      throw new Error(err.detail || 'Failed to unlock image');
+    }
+    return response.json();
+  },
+
+  /**
+   * 查询单张图片的占用锁定状态（支持可选细粒度类型查询）
+   */
+  async getImageLockStatus(imageId, annotationType = null) {
+    let url = `${BASE_URL}/images/${imageId}/lock-status`;
+    if (annotationType) {
+      url += `?annotation_type=${encodeURIComponent(annotationType)}`;
+    }
+    const response = await fetch(url);
+    if (!response.ok) throw new Error('Failed to check image lock status');
     return response.json();
   },
 
@@ -113,18 +268,8 @@ export const apiService = {
   /**
    * 视频上传接口
    */
-  async uploadVideo(file) {
-    const formData = new FormData();
-    formData.append('file', file);
-    const response = await fetch(`${BASE_URL}/upload-video`, {
-      method: 'POST',
-      body: formData
-    });
-    if (!response.ok) {
-      const err = await response.json();
-      throw new Error(err.detail || 'Upload failed');
-    }
-    return response.json();
+  async uploadVideo(file, onProgress = () => {}) {
+    return this._uploadFileChunks(file, 'video', onProgress);
   },
 
   /**
@@ -180,18 +325,8 @@ export const apiService = {
   /**
    * 上传本地模型权重
    */
-  async uploadModel(file) {
-    const formData = new FormData();
-    formData.append('file', file);
-    const response = await fetch(`${BASE_URL}/upload-model`, {
-      method: 'POST',
-      body: formData
-    });
-    if (!response.ok) {
-      const err = await response.json();
-      throw new Error(err.detail || 'Model upload failed');
-    }
-    return response.json();
+  async uploadModel(file, onProgress = () => {}) {
+    return this._uploadFileChunks(file, 'model', onProgress);
   },
 
   /**
@@ -299,6 +434,15 @@ export const apiService = {
   },
 
   /**
+   * 获取模型微调实时进度与日志
+   */
+  async getFineTuneLogs(lines = 50) {
+    const response = await fetch(`${BASE_URL}/finetune/logs?lines=${lines}`);
+    if (!response.ok) throw new Error('Failed to load fine-tuning logs');
+    return response.json();
+  },
+
+  /**
    * 物理删除视频处理任务记录及对应 MP4 物理导出文件
    */
   async deleteVideoTask(taskId) {
@@ -306,6 +450,15 @@ export const apiService = {
       method: 'DELETE'
     });
     if (!response.ok) throw new Error('Failed to delete video task');
+    return response.json();
+  },
+
+  /**
+   * 获取异步视频处理的状态
+   */
+  async getVideoStatus(taskId) {
+    const response = await fetch(`${BASE_URL}/process-video/status?task_id=${taskId}`);
+    if (!response.ok) throw new Error('Failed to load video process status');
     return response.json();
   },
  
@@ -317,6 +470,185 @@ export const apiService = {
       method: 'POST'
     });
     if (!response.ok) throw new Error('Failed to fetch active learning recommendations');
+    return response.json();
+  },
+
+  /**
+   * 一键清除衍生算子预览缓存
+   */
+  async cleanupPreviewCache() {
+    const response = await fetch(`${BASE_URL}/config/cleanup-preview`, {
+      method: 'POST'
+    });
+    if (!response.ok) throw new Error('Failed to clean preview cache');
+    return response.json();
+  },
+
+  /**
+   * 交互式 GrabCut 分割，提取多边形顶点
+   */
+  async grabcutInteract(imageId, bbox = null, clicks = null) {
+    const response = await fetch(`${BASE_URL}/images/${imageId}/grabcut`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bbox, clicks })
+    });
+    if (!response.ok) {
+      const err = await response.json();
+      throw new Error(err.detail || 'GrabCut interaction failed');
+    }
+    return response.json();
+  },
+
+  /**
+   * 视频抽帧导入数据大盘
+   */
+  async importVideoFrames(videoPath, sampleRate = 1.0, method = 'fps', motionThreshold = 5.0) {
+    const response = await fetch(`${BASE_URL}/import-frames`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ video_path: videoPath, sample_rate: sampleRate, method, motion_threshold: motionThreshold })
+    });
+    if (!response.ok) {
+      const err = await response.json();
+      throw new Error(err.detail || 'Failed to import video frames');
+    }
+    return response.json();
+  },
+
+  /**
+   * 获取相机标定参数
+   */
+  async getCalibrationSettings() {
+    const response = await fetch(`${BASE_URL}/config/calibration`);
+    if (!response.ok) throw new Error('Failed to load calibration settings');
+    return response.json();
+  },
+
+  /**
+   * 保存相机标定参数
+   */
+  async saveCalibrationSettings(settings) {
+    const response = await fetch(`${BASE_URL}/config/calibration`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(settings)
+    });
+    if (!response.ok) throw new Error('Failed to save calibration settings');
+    return response.json();
+  },
+
+  /**
+   * 获取分布式 Celery Worker 计算节点列表
+   */
+  async getCeleryWorkers() {
+    const response = await fetch(`${BASE_URL}/celery/workers`);
+    if (!response.ok) throw new Error('Failed to fetch Celery workers');
+    return response.json();
+  },
+
+  /**
+   * 清除不活跃离线 Worker
+   */
+  async cleanupOfflineWorkers() {
+    const response = await fetch(`${BASE_URL}/celery/workers/cleanup`, {
+      method: 'POST'
+    });
+    if (!response.ok) throw new Error('Failed to cleanup offline workers');
+    return response.json();
+  },
+
+  /**
+   * 一键启动数据归档清洗与健康审计 Pipeline
+   */
+  async startAuditPipeline(path = "", retentionDays = 30, blurThreshold = null, duplicateThreshold = null) {
+    const response = await fetch(`${BASE_URL}/archive/audit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        path,
+        retention_days: retentionDays,
+        blur_threshold: blurThreshold,
+        duplicate_threshold: duplicateThreshold
+      })
+    });
+    if (!response.ok) {
+      const err = await response.json();
+      throw new Error(err.detail || 'Failed to start archive audit pipeline');
+    }
+    return response.json();
+  },
+
+  /**
+   * 获取归档审计任务的实时进度与状态
+   */
+  async getAuditStatus(taskId) {
+    const response = await fetch(`${BASE_URL}/archive/audit/status?task_id=${encodeURIComponent(taskId)}`);
+    if (!response.ok) throw new Error('Failed to load audit status');
+    return response.json();
+  },
+
+  /**
+   * 获取最近一次成功的归档健康审计可视化数据报表
+   */
+  async getLatestAuditReport() {
+    const response = await fetch(`${BASE_URL}/archive/audit/report`);
+    if (!response.ok) throw new Error('Failed to load latest audit report');
+    return response.json();
+  },
+
+  /**
+   * 激光雷达点云高性能直通滤波与体素下采样处理接口
+   */
+  async processLidarPoints(points, voxelSize = null, xRange = null, yRange = null, zRange = null) {
+    const payload = { points };
+    if (voxelSize !== null) payload.voxel_size = parseFloat(voxelSize);
+    if (xRange !== null) payload.x_range = xRange;
+    if (yRange !== null) payload.y_range = yRange;
+    if (zRange !== null) payload.z_range = zRange;
+
+    const response = await fetch(`${BASE_URL}/lidar/process`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (!response.ok) {
+      const err = await response.json();
+      throw new Error(err.detail || 'Lidar processing failed');
+    }
+    return response.json();
+  },
+
+  /**
+   * 保存跨模态 3D 激光雷达立体边界框标注
+   */
+  async saveLidarAnnotation(imageId, label, boxPos, boxSize, boxYaw, version = 1) {
+    const payload = {
+      image_id: parseInt(imageId),
+      label,
+      box_pos: boxPos,
+      box_size: boxSize,
+      box_yaw: parseFloat(boxYaw),
+      version: parseInt(version)
+    };
+    const response = await fetch(`${BASE_URL}/lidar/annotate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (!response.ok) {
+      const err = await response.json();
+      throw new Error(err.detail || 'Failed to save 3D annotations');
+    }
+    return response.json();
+  },
+
+  /**
+   * 获取指定图片的跨模态 3D 激光雷达标注数据
+   */
+  async getLidarAnnotations(imageId) {
+    const response = await fetch(`${BASE_URL}/lidar/annotations/${imageId}`);
+    if (!response.ok) throw new Error('Failed to load 3D annotations');
     return response.json();
   }
 };

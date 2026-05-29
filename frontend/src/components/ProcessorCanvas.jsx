@@ -1,4 +1,5 @@
 import React from 'react';
+import HlsVideoPlayer from './HlsVideoPlayer';
 
 /**
  * 图像/视频效果对比画布视口组件
@@ -16,7 +17,9 @@ export default function ProcessorCanvas({
   setLivePreviewActive,
   selectedYoloModel,
   setSelectedYoloModel,
-  processedVideoPath
+  processedVideoPath,
+  processedVideoHlsPath,
+  videoProgress
 }) {
   return (
     <div className="double-bezel-outer">
@@ -215,9 +218,9 @@ export default function ProcessorCanvas({
                 ) : (
                   // 常规原视频
                   <div className="viewport-frame">
-                    <video 
+                    <HlsVideoPlayer 
                       src={`/api/video-stream?path=${encodeURIComponent(selectedVideo.local_path)}`}
-                      controls
+                      hlsSrc={selectedVideo.hls_path}
                       className="processor-video-element"
                     />
                   </div>
@@ -232,13 +235,15 @@ export default function ProcessorCanvas({
                   {loading && (
                     <div className="processor-loading-overlay">
                       <span className="processor-loading-spinner-img" style={{ borderTopColor: 'var(--accent-color)' }}></span>
-                      <span className="processor-loading-text">后台视频多帧重建转码中...</span>
+                      <span className="processor-loading-text">
+                        后台视频多帧重建转码中... {videoProgress > 0 ? `${videoProgress}%` : ''}
+                      </span>
                     </div>
                   )}
                   {processedVideoPath ? (
-                    <video 
+                    <HlsVideoPlayer 
                       src={processedVideoPath} 
-                      controls
+                      hlsSrc={processedVideoHlsPath}
                       className="processor-video-element"
                     />
                   ) : (

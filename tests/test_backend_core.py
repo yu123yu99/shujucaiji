@@ -28,7 +28,11 @@ def db(config):
     # 清理测试生成的数据库
     try:
         db_mgr.Session.remove()
+        if hasattr(db_mgr, "shm_syncer") and db_mgr.shm_syncer:
+            db_mgr.shm_syncer.close()
         db_mgr.engine.dispose()
+        import gc
+        gc.collect()
         shutil.rmtree(TEST_DATA_DIR, ignore_errors=True)
     except Exception:
         pass

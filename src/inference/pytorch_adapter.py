@@ -20,8 +20,6 @@ class PyTorchModelAdapter(BaseModelAdapter):
     从本地加载 .pth 权重文件，并映射到 torchvision 预设网络模型或自定义模型中进行推理。
     所有使用的硬件设备 (CPU/CUDA) 均通过 ConfigManager 动态配置。
     """
-    # 类级别共享的模型加载缓存，避免高频点击推理时重复读盘与重载权重
-    _model_cache = {}
     
     def __init__(self, config_manager: ConfigManager, model_path: str, backbone: str = None, model_type: str = "classification"):
         self.config = config_manager
@@ -41,17 +39,11 @@ class PyTorchModelAdapter(BaseModelAdapter):
         # 2. 确定模型骨架类型 (例如 resnet50)
         self.backbone = backbone or self.config.get("models.local.pytorch.default_backbone", "resnet50")
         
-        cache_key = (self.model_path, self.backbone, str(self.device), self.model_type)
-        if cache_key in PyTorchModelAdapter._model_cache:
-            # 命中缓存
-            self.model = PyTorchModelAdapter._model_cache[cache_key]
-        else:
-            # 未命中缓存，进行实例化加载并归入缓存
-            self.model = self._build_model_structure()
-            self._load_weights()
-            self.model.to(self.device)
-            self.model.eval()
-            PyTorchModelAdapter._model_cache[cache_key] = self.model
+        # 实例化加载
+        self.model = self._build_model_structure()
+        self._load_weights()
+        self.model.to(self.device)
+        self.model.eval()
 
         # 4. 初始化图像预处理，参数从 config 动态读取，消除硬编码
         img_size = int(self.config.get("training.classification_img_size", 224))
@@ -151,39 +143,41 @@ class PyTorchModelAdapter(BaseModelAdapter):
         if self.model_type != "classification":
             raise ValueError("Model is not set to classification mode.")
             
-        # 读取图片
-        img = cv2.imread(image_path)
-        if img is None:
-            raise ValueError(f"Failed to read image from {image_path}")
+        with self.inference_lock:
+            # 读取图片
+            img = cv2.imread(image_path)
+            if img is None:
+                raise ValueError(f"Failed to read image from {image_path}")
+                
+            img_rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
             
-        img_rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
-        
-        # 预处理并转换为 Tensor 并送入设备
-        input_tensor = self.transform(img_rgb).unsqueeze(0).to(self.device)
-        
-        # 推理
-        with torch.no_grad():
-            outputs = self.model(input_tensor)
-            probabilities = torch.nn.functional.softmax(outputs[0], dim=0)
+            # 预处理并转换为 Tensor 并送入设备
+            input_tensor = self.transform(img_rgb).unsqueeze(0).to(self.device)
             
-        best_class_idx = int(torch.argmax(probabilities).cpu().item())
-        confidence = float(probabilities[best_class_idx].cpu().item())
-        
-        return {
-            "label": f"class_{best_class_idx}",
-            "confidence": confidence
-        }
+            # 推理
+            with torch.no_grad():
+                outputs = self.model(input_tensor)
+                probabilities = torch.nn.functional.softmax(outputs[0], dim=0)
+                
+            best_class_idx = int(torch.argmax(probabilities).cpu().item())
+            confidence = float(probabilities[best_class_idx].cpu().item())
+            
+            return {
+                "label": f"class_{best_class_idx}",
+                "confidence": confidence
+            }
 
     def predict_detection(self, image_path: str) -> List[Dict[str, Any]]:
         """
         PyTorch 目标检测预留接口。
         实际由于 YOLO 系列通常自带 PyTorch 加载方式（如 Ultralytics YOLO），
         本地 PyTorch 目标检测在真实环境中更推荐采用集成 ultralytics 库。
-        此处作为符合接口规范的备用，如果需要支持 torchvision 的 Faster R-CNN，可以做类似的前后处理。
+        此处作为符合接口规范 of the 备用，如果需要支持 torchvision 的 Faster R-CNN，可以做类似的前后处理。
         """
         if self.model_type != "detection":
             raise ValueError("Model is not set to detection mode.")
             
-        # 简易提示：在后续训练微调模块中我们会看到 YOLOv8 PyTorch 的集成
-        print("For PyTorch Detection, please deploy ONNX format or use ultralytics wrapper.")
-        return []
+        with self.inference_lock:
+            # 简易提示：在后续训练微调模块中我们会看到 YOLOv8 PyTorch 的集成
+            print("For PyTorch Detection, please deploy ONNX format or use ultralytics wrapper.")
+            return []

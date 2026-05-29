@@ -14,6 +14,11 @@ class APIModelAdapter(BaseModelAdapter):
     支持调用 OpenAI, Claude 或国内多模态大模型进行图像分类与目标检测预标注。
     所有 API 密匙、URL、模型名称等均从 ConfigManager 中动态读取，严禁硬编码。
     """
+    # 共享的全局熔断状态机变量，防并发请求雪崩堆积工作线程
+    _failure_count = 0
+    _circuit_state = "closed"   # closed, open, half-open
+    _last_state_change = 0.0
+    _circuit_lock = threading.Lock()
     
     def __init__(self, config_manager: ConfigManager, provider: str = None):
         self.config = config_manager
@@ -31,6 +36,10 @@ class APIModelAdapter(BaseModelAdapter):
         self.initial_delay_seconds = float(self.config.get("models.api.rate_limit.initial_delay_seconds", 1.5))
         self.request_delay_seconds = float(self.config.get("models.api.rate_limit.request_delay_seconds", 0.8))
         
+        # 从配置中加载熔断机制参数，严禁硬编码
+        self.circuit_threshold = int(self.config.get("models.api.rate_limit.circuit_threshold", 5))
+        self.circuit_timeout = float(self.config.get("models.api.rate_limit.circuit_timeout", 60.0))
+        
         # 记录上一次请求的时间戳，用于限流强制间隔
         self._last_request_time = 0.0
         # 限流同步锁，规避高频多进程/多线程预标注场景下的限流穿透竞态条件
@@ -44,11 +53,50 @@ class APIModelAdapter(BaseModelAdapter):
         with open(image_path, "rb") as image_file:
             return base64.b64encode(image_file.read()).decode('utf-8')
 
+    def _extract_json_block(self, text: str, is_array: bool = False) -> str:
+        """
+        健壮地从大模型返回的带有噪点的文本中提取 JSON 块。
+        支持 markdown 代码块标记，或者根据 { } [ ] 的边界提取。
+        """
+        # 尝试匹配 ```json ... ``` 或 ``` ... ``` 结构
+        markdown_pattern = r"```(?:json)?\s*([\s\S]*?)```"
+        match = re.search(markdown_pattern, text)
+        if match:
+            return match.group(1).strip()
+            
+        # 如果没有 markdown 代码块标记，尝试根据 is_array 寻找最外层边界
+        if is_array:
+            start = text.find('[')
+            end = text.rfind(']')
+            if start != -1 and end != -1 and end > start:
+                return text[start:end+1].strip()
+        else:
+            start = text.find('{')
+            end = text.rfind('}')
+            if start != -1 and end != -1 and end > start:
+                return text[start:end+1].strip()
+                
+        # 降级：如果实在找不出，原样返回，交给 loads 处理（由外层捕获并回退）
+        return text.strip()
+
     def _call_multimodal_api(self, prompt: str, image_base64: str) -> str:
         if not self.api_key:
             raise ValueError(f"API Key for {self.provider} is not set in config.")
             
-        # 1. 速率限制：强制请求之间的最小时间间隔，采用同步锁，防止多线程瞬时暴击 TPM/RPM 限制
+        # 1. 熔断判定（受类级 _circuit_lock 锁保护）
+        with self._circuit_lock:
+            now = time.time()
+            if APIModelAdapter._circuit_state == "open":
+                # 检查是否冷却超时，如果是则切换为 half-open 试探状态
+                if now - APIModelAdapter._last_state_change >= self.circuit_timeout:
+                    APIModelAdapter._circuit_state = "half-open"
+                    APIModelAdapter._last_state_change = now
+                    print(f"[API INFO] Circuit breaker entered HALF-OPEN state for provider {self.provider}. Trying a single test request.")
+                else:
+                    remaining = self.circuit_timeout - (now - APIModelAdapter._last_state_change)
+                    raise RuntimeError(f"Circuit breaker is OPEN. API requests for {self.provider} are blocked. Remaining block time: {remaining:.1f}s.")
+            
+        # 2. 速率限制：强制请求之间的最小时间间隔，采用同步锁，防止多线程瞬间触发 TPM/RPM 限制
         with self._limiter_lock:
             now = time.time()
             elapsed = now - self._last_request_time
@@ -81,9 +129,11 @@ class APIModelAdapter(BaseModelAdapter):
             "temperature": 0.1  # 降低随机性以获取稳定的 JSON 输出
         }
         
-        # 2. 带指数退避的自动重试机制
+        # 3. 带指数退避的自动重试机制
         current_delay = self.initial_delay_seconds
         last_exception = None
+        success = False
+        response_content = ""
         
         for attempt in range(self.max_retries + 1):
             try:
@@ -92,7 +142,9 @@ class APIModelAdapter(BaseModelAdapter):
                     response = client.post(f"{self.base_url}/chat/completions", headers=headers, json=payload)
                     response.raise_for_status()
                     res_data = response.json()
-                    return res_data["choices"][0]["message"]["content"]
+                    response_content = res_data["choices"][0]["message"]["content"]
+                    success = True
+                    break
             except Exception as e:
                 last_exception = e
                 if attempt < self.max_retries:
@@ -102,7 +154,29 @@ class APIModelAdapter(BaseModelAdapter):
                 else:
                     break
                     
-        raise RuntimeError(f"Failed to query multimodal LLM API ({self.provider}) after {self.max_retries} retries: {last_exception}")
+        # 4. 更新熔断状态机状态
+        with self._circuit_lock:
+            now = time.time()
+            if success:
+                # 调用成功，重置失败次数
+                APIModelAdapter._failure_count = 0
+                if APIModelAdapter._circuit_state == "half-open":
+                    APIModelAdapter._circuit_state = "closed"
+                    APIModelAdapter._last_state_change = now
+                    print(f"[API INFO] Circuit breaker recovered to CLOSED state for provider {self.provider} (Successful call).")
+            else:
+                # 调用失败，连续失败次数累加
+                APIModelAdapter._failure_count += 1
+                # 如果失败次数达到阈值，或者当前本就处于 half-open 状态（试探失败），立即熔断
+                if APIModelAdapter._failure_count >= self.circuit_threshold or APIModelAdapter._circuit_state == "half-open":
+                    APIModelAdapter._circuit_state = "open"
+                    APIModelAdapter._last_state_change = now
+                    print(f"[API ERROR] Circuit breaker tripped to OPEN state for provider {self.provider}. Failure count: {APIModelAdapter._failure_count}. Block duration: {self.circuit_timeout}s.")
+                    
+        if not success:
+            raise RuntimeError(f"Failed to query multimodal LLM API ({self.provider}) after {self.max_retries} retries: {last_exception}")
+            
+        return response_content
 
     def predict_classification(self, image_path: str) -> Dict[str, Any]:
         """

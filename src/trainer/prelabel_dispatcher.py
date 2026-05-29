@@ -30,9 +30,16 @@ _auto_prelabel_status = {
 def run_auto_prelabel_task(config: ConfigManager, db: DBManager, req: AutoPrelabelRequest, lock: CrossPlatformFileLock, gpu_lock: Optional[CrossPlatformFileLock] = None):
     global _auto_prelabel_status
     
-    # 获取所有的未标注图片
+    # 1. 过滤已标注图片，并增加断点续传偏移判断（自动跳过已包含 AI 伪标签的图片）
     all_images = db.get_all_images()
-    unlabeled_images = [img for img in all_images if img["status"] == "unlabeled"]
+    unlabeled_images = []
+    for img in all_images:
+        if img["status"] != "unlabeled":
+            continue
+        anns = db.get_annotations_for_image(img["id"])
+        if any(ann.get("is_ai_prelabeled") for ann in anns):
+            continue
+        unlabeled_images.append(img)
     
     if not unlabeled_images:
         _auto_prelabel_status.update({
@@ -51,11 +58,12 @@ def run_auto_prelabel_task(config: ConfigManager, db: DBManager, req: AutoPrelab
         "total_images": len(unlabeled_images),
         "processed_images": 0,
         "message": "Initializing model adapter for bulk pre-labeling...",
-        "error_count": 0
+        "error_count": 0,
+        "last_active_time": time.time()
     })
     
     try:
-        # 1. 动态构造适配器
+        # 2. 动态构造适配器
         if req.model_source == 'api':
             adapter = APIModelAdapter(config, provider=req.api_provider)
         elif req.model_source == 'onnx':
@@ -74,47 +82,70 @@ def run_auto_prelabel_task(config: ConfigManager, db: DBManager, req: AutoPrelab
         else:
             raise ValueError(f"Unknown model source: {req.model_source}")
             
-        # 2. 循环处理并使用批量事务写入 (极大缩减频繁磁盘提交带来的锁争用)
+        # 3. 循环处理并使用批量事务写入
         processed_count = 0
         err_count = 0
         
         batch_size = int(config.get("training.auto_prelabel_batch_size", 20))
         batch_annotations = []
         
+        import time
         for idx, img_info in enumerate(unlabeled_images):
             img_id = img_info["id"]
             img_path = img_info["local_path"]
             
+            # API 速率自适应保护限速器：在连续处理大模型 API 请求时，进行防 TPM/RPM 撞墙的自适应延迟睡眠
+            if idx > 0 and req.model_source == 'api':
+                rate_limit_delay = float(config.get("models.api.rate_limit.request_delay_seconds", 0.8))
+                time.sleep(rate_limit_delay)
+                
             _auto_prelabel_status.update({
                 "status": "processing",
                 "processed_images": processed_count,
                 "error_count": err_count,
-                "message": f"Processing image {idx+1}/{len(unlabeled_images)}: {img_info['filename']}"
+                "message": f"Processing image {idx+1}/{len(unlabeled_images)}: {img_info['filename']}",
+                "last_active_time": time.time()
             })
             
             try:
+                import math
+                uncertainty = 0.0
+                
                 if req.task_type == 'classification':
                     pred = adapter.predict_classification(img_path)
+                    conf = pred.get("confidence", 0.0)
+                    # 临界置信度高斯不确定性测度 (在 0.5 左右取得最大值 1.0)
+                    uncertainty = math.exp(-((conf - 0.5) ** 2) / (2 * 0.15 ** 2))
+                    
                     batch_annotations.append({
                         "image_id": img_id,
                         "annotation_type": 'classification',
-                        "annotations": [{"label": pred["label"], "is_ai": True}]
+                        "annotations": [{"label": pred["label"], "is_ai": True, "confidence": conf}]
                     })
                 elif req.task_type == 'detection':
                     pred_list = adapter.predict_detection(img_path)
+                    if pred_list:
+                        # 寻找最逼近决策边界 0.5 临界值的框置信度，评估不确定度边界值
+                        closest_conf = min([det.get("confidence", 0.0) for det in pred_list], key=lambda c: abs(c - 0.5))
+                        uncertainty = math.exp(-((closest_conf - 0.5) ** 2) / (2 * 0.15 ** 2))
+                    
                     filtered = []
                     for det in pred_list:
                         if det.get("confidence", 0.0) >= req.confidence_threshold:
                             filtered.append({
                                 "label": det["label"],
                                 "box": det["box"],
-                                "is_ai": True
+                                "is_ai": True,
+                                "confidence": float(det.get("confidence", 1.0))
                             })
                     batch_annotations.append({
                         "image_id": img_id,
                         "annotation_type": 'detection',
                         "annotations": filtered
                     })
+                
+                # 将主动学习评估得分即时入库
+                db.update_image_uncertainty(img_id, uncertainty)
                     
                 processed_count += 1
                 
@@ -172,6 +203,25 @@ def start_auto_prelabel_dispatcher(config: ConfigManager, db: DBManager, req: Au
     return {"status": "success", "message": "Bulk pseudo-labeling task scheduled in background."}
 
 def get_prelabel_status_dict() -> dict:
-    """ 获取当前的伪标注执行进度与状态 """
+    """ 获取当前的伪标注执行进度与状态，引入看门狗检测机制 """
     global _auto_prelabel_status
+    if _auto_prelabel_status.get("status") == "processing":
+        last_active = _auto_prelabel_status.get("last_active_time")
+        if last_active and (time.time() - last_active) >= 45.0:
+            _auto_prelabel_status.update({
+                "status": "failed",
+                "message": "Detection watch-dog reset: bulk pre-labeling task crashed or timed out."
+            })
+            # 自动释放互斥物理锁
+            try:
+                _auto_prelabel_lock.release()
+            except Exception:
+                pass
+            try:
+                from src.config.config_manager import ConfigManager
+                gpu_lock_path = ConfigManager().get("training.gpu_lock_file", "data/locks/finetune.lock")
+                from src.config.file_lock import CrossPlatformFileLock
+                CrossPlatformFileLock(gpu_lock_path).release()
+            except Exception:
+                pass
     return _auto_prelabel_status

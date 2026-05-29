@@ -56,9 +56,40 @@ async def crawl_videos(req: CrawlVideoRequest, request: Request):
     网页视频爬虫接口
     """
     config = get_config(request)
+    db = get_db(request)
     crawler = GeneralVideoCrawler(config)
     try:
         saved_paths = crawler.crawl(req.url)
-        return {"status": "success", "crawled_count": len(saved_paths), "saved_paths": saved_paths}
+        
+        # 将已成功爬取下载的视频持久化至数据库中
+        imported_count = 0
+        for path in saved_paths:
+            import uuid
+            # 用随机 UUID 作为任务识别 ID
+            task_id = f"crawl_{uuid.uuid4().hex[:16]}"
+            session = db.Session()
+            try:
+                from src.db.models import VideoTaskModel
+                # 查重，以防路径重复录入
+                existing = session.query(VideoTaskModel).filter_by(video_path=path).first()
+                if not existing:
+                    new_task = VideoTaskModel(
+                        task_id=task_id,
+                        video_path=path,
+                        status='completed',
+                        progress=100,
+                        message=f"Downloaded from crawler: {req.url}"
+                    )
+                    session.add(new_task)
+                    session.commit()
+                    imported_count += 1
+            except Exception as db_err:
+                session.rollback()
+                print(f"Error persisting crawled video to database: {db_err}")
+            finally:
+                db.Session.remove()
+                
+        return {"status": "success", "crawled_count": len(saved_paths), "imported_count": imported_count, "saved_paths": saved_paths}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Crawl video task failed: {str(e)}")
+

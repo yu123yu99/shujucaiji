@@ -108,23 +108,10 @@ class ClassificationFineTuner:
         if self.model is None:
             raise ValueError("No model provided for fine-tuning.")
             
-        # 针对常见网络模型进行最后一层修改
-        if hasattr(self.model, 'fc'):  # ResNet 系列
-            in_features = self.model.fc.in_features
-            self.model.fc = nn.Linear(in_features, num_classes)
-        elif hasattr(self.model, 'classifier'):  # MobileNet / EfficientNet 系列
-            if isinstance(self.model.classifier, nn.Sequential):
-                # 寻找最后一层 Linear
-                for i, layer in reversed(list(enumerate(self.model.classifier))):
-                    if isinstance(layer, nn.Linear):
-                        in_features = layer.in_features
-                        self.model.classifier[i] = nn.Linear(in_features, num_classes)
-                        break
-            elif isinstance(self.model.classifier, nn.Linear):
-                in_features = self.model.classifier.in_features
-                self.model.classifier = nn.Linear(in_features, num_classes)
-        else:
-            raise NotImplementedError("This backbone architecture output layer modification is not implemented. Please check model class.")
+        # 调用 Model Head Remapper 策略模式，解耦模型骨架修改，彻底满足 OCP 与 SRP 原则
+        from src.trainer.head_remapper import HeadRemapperFactory
+        remapper = HeadRemapperFactory.get_remapper(self.model)
+        self.model = remapper.remap(self.model, num_classes)
             
         self.model.to(self.device)
 
@@ -143,6 +130,29 @@ class ClassificationFineTuner:
         if not all_data:
             raise ValueError("Train dataset is empty.")
             
+        # 小样本前置拦截防御，防止由于数据量过少导致微调不收敛或严重过拟合
+        min_samples = int(self.config.get("training.min_fine_tune_samples", 10))
+        
+        # 坏样本与损坏图前置过滤防御，防止运行时 PIL 损坏图读取导致训练中断
+        valid_data = []
+        for item in all_data:
+            img_path = item.get("image_path")
+            if not img_path or not os.path.exists(img_path):
+                print(f"[Warning] Image file not found, skipping: {img_path}")
+                continue
+            try:
+                # 尝试用 PIL 打开并校验图像完整性
+                with Image.open(img_path) as img:
+                    img.verify()
+                valid_data.append(item)
+            except Exception as img_err:
+                print(f"[Warning] Image verification failed for {img_path}: {img_err}. Skipping this sample.")
+
+        if len(valid_data) < min_samples:
+            raise ValueError(f"Fine-tuning failed: Valid labeled sample size after filtering ({len(valid_data)}) is less than the required minimum threshold ({min_samples}). Please verify image data integrity.")
+            
+        all_data = valid_data
+
         # 1. 自动划分为训练集和验证集 (8:2)
         if not validation_data:
             data_copy = list(all_data)
@@ -216,6 +226,9 @@ class ClassificationFineTuner:
                 outputs = self.model(inputs)
                 loss = criterion(outputs, labels)
                 loss.backward()
+                
+                # 注入自适应梯度裁剪，防御 NaN 崩塌与梯度爆炸
+                torch.nn.utils.clip_grad_norm_(self.model.parameters(), max_norm=10.0)
                 optimizer.step()
                 
                 running_loss += loss.item() * inputs.size(0)

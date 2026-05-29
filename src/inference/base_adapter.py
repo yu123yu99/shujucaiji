@@ -7,6 +7,13 @@ class BaseModelAdapter(ABC):
     用于屏蔽API、ONNX、PyTorch等各种底层模型的差异，提供统一的分类与目标检测接口。
     """
     
+    @property
+    def inference_lock(self):
+        if not hasattr(self, '_inference_lock_internal'):
+            import threading
+            self._inference_lock_internal = threading.Lock()
+        return self._inference_lock_internal
+    
     @abstractmethod
     def predict_classification(self, image_path: str) -> Dict[str, Any]:
         """

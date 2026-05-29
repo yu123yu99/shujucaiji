@@ -82,7 +82,8 @@ def is_redis_available(broker_url: str) -> bool:
                     task_type=req.task_type,
                     augment=req.augment,
                     augment_factor=req.augment_factor,
-                    device=getattr(req, "device", None)
+                    device=getattr(req, "device", None),
+                    task_id=getattr(req, "task_id", None)
                 )
                 print(f"Task successfully dispatched to Celery worker. Celery Task ID: {task.id}")
                 return "celery"
@@ -97,6 +98,8 @@ def is_redis_available(broker_url: str) -> bool:
         """本地守护线程异步微调降级机制"""
         from src.trainer.celery_app import write_training_status
         
+        task_id = getattr(req, "task_id", None)
+        
         # 写入初始状态
         write_training_status({
             "status": "training",
@@ -108,7 +111,7 @@ def is_redis_available(broker_url: str) -> bool:
             "val_accuracy": 0.0,
             "message": "Task scheduled in local background thread. Initializing environment...",
             "save_path": ""
-        })
+        }, task_id=task_id)
         
         def run_local_task():
             from src.config.file_lock import CrossPlatformFileLock
@@ -122,7 +125,7 @@ def is_redis_available(broker_url: str) -> bool:
                 write_training_status({
                     "status": "failed",
                     "message": "Local training failed: Lock already acquired by another process."
-                })
+                }, task_id=task_id)
                 return
                 
             try:
@@ -137,7 +140,7 @@ def is_redis_available(broker_url: str) -> bool:
                         "val_loss": round(val_loss, 4),
                         "val_accuracy": round(val_acc, 2),
                         "message": f"Local Training ({req.task_type}) Epoch {epoch}/{total_epochs}"
-                    })
+                    }, task_id=task_id)
                     
                 if req.task_type in ["detection", "segmentation"]:
                     tuner = DetectionFineTuner(self.config, device=getattr(req, "device", None))
@@ -151,12 +154,12 @@ def is_redis_available(broker_url: str) -> bool:
                     "status": "completed",
                     "message": f"Local training ({req.task_type}) completed successfully.",
                     "save_path": save_path
-                })
+                }, task_id=task_id)
             except Exception as e:
                 write_training_status({
                     "status": "failed",
                     "message": f"Local training failed: {str(e)}"
-                })
+                }, task_id=task_id)
             finally:
                 lock.release()
                 try:

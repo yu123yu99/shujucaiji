@@ -24,8 +24,21 @@ export default function LabelerCanvas({
   zoom,
   panOffset,
   handleWheel,
-  resetView
+  resetView,
+  isReadOnly = false
 }) {
+  const [isSmallScreen, setIsSmallScreen] = React.useState(
+    typeof window !== 'undefined' ? window.innerWidth < 1200 : false
+  );
+
+  React.useEffect(() => {
+    const handleResize = () => {
+      setIsSmallScreen(window.innerWidth < 1200);
+    };
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
+
   if (!selectedImage) {
     return (
       <div className="double-bezel-outer">
@@ -58,7 +71,7 @@ export default function LabelerCanvas({
               正在标注: {selectedImage.filename.substring(0, 20)}{selectedImage.filename.length > 20 ? '...' : ''}
             </span>
             <span className="labeler-header-subtitle">
-              当前模式: {taskType === 'classification' ? '图像分类' : taskType === 'detection' ? '目标检测' : '实例分割'} | 进度: {currentIndex + 1} / {images.length}
+              当前模式: {taskType === 'classification' ? '图像分类' : taskType === 'detection' ? '目标检测' : taskType === 'segmentation' ? '实例分割' : '3D点云联合标定'} | 进度: {currentIndex + 1} / {images.length}
             </span>
           </div>
           
@@ -77,6 +90,12 @@ export default function LabelerCanvas({
           onWheel={handleWheel}
           onContextMenu={(e) => e.preventDefault()} // 彻底屏蔽 Canvas 的右键菜单，确保右键平移极其顺滑
         >
+          {isSmallScreen && (
+            <div className="small-screen-warning-hud">
+              <span className="small-screen-warning-icon">⚠️</span>
+              <span>屏幕较窄 (低于1200px)，建议在宽屏设备上标定以保障高精度</span>
+            </div>
+          )}
           <div className="scanning-overlay"></div>
           <img 
             ref={imageRef}
@@ -92,33 +111,31 @@ export default function LabelerCanvas({
             onPointerUp={handleMouseUp}
             onPointerLeave={() => setHoverPos(null)}
             style={{ touchAction: 'none' }}
-            className={`canvas-element ${(taskType === 'detection' || taskType === 'segmentation') ? 'labeler-canvas-element' : 'labeler-canvas-element-default'}`}
+            className={`canvas-element ${(taskType === 'detection' || taskType === 'segmentation' || taskType === '3d_lidar') ? 'labeler-canvas-element' : 'labeler-canvas-element-default'}`}
           />
 
           {/* 赛博 HUD 激光十字瞄准线与动态刻度反馈 */}
-          {hoverPos && (taskType === 'detection' || taskType === 'segmentation') && (
+          {hoverPos && (taskType === 'detection' || taskType === 'segmentation' || taskType === '3d_lidar') && (
             <>
-              {/* 水平瞄准线 */}
+              {/* 水平高精对齐瞄准虚线 */}
               <div style={{
                 position: 'absolute',
                 left: 0,
                 width: '100%',
                 top: `${hoverPos.y}px`,
-                height: '1px',
-                background: 'rgba(16, 185, 129, 0.45)',
-                boxShadow: '0 0 5px var(--accent-color)',
+                height: 0,
+                borderTop: '1px dashed rgba(16, 185, 129, 0.55)',
                 pointerEvents: 'none',
                 zIndex: 10
               }}></div>
-              {/* 垂直瞄准线 */}
+              {/* 垂直高精对齐瞄准虚线 */}
               <div style={{
                 position: 'absolute',
                 top: 0,
                 height: '100%',
                 left: `${hoverPos.x}px`,
-                width: '1px',
-                background: 'rgba(16, 185, 129, 0.45)',
-                boxShadow: '0 0 5px var(--accent-color)',
+                width: 0,
+                borderLeft: '1px dashed rgba(16, 185, 129, 0.55)',
                 pointerEvents: 'none',
                 zIndex: 10
               }}></div>
@@ -184,9 +201,11 @@ export default function LabelerCanvas({
         <div className="labeler-bottom-bar">
           <div className="flex-row align-center gap-10">
             <span className="labeler-bottom-hint">
-              {taskType === 'segmentation' 
-                ? '💡 鼠标左击连续描点，Enter闭合；滚轮缩放，鼠标右键按下拖拽平移画布' 
-                : '💡 鼠标左键拖拽框选；滚轮缩放，鼠标右键按下拖拽平移画布'}
+              {taskType === '3d_lidar'
+                ? '💡 按住 Alt 键左击图片任一点，3D BBox 将自动向地面反投影重定位到该点'
+                : taskType === 'segmentation' 
+                  ? '💡 鼠标左击连续描点，Enter闭合；滚轮缩放，鼠标右键按下拖拽平移画布' 
+                  : '💡 鼠标左键拖拽框选；滚轮缩放，鼠标右键按下拖拽平移画布'}
             </span>
             {hasTransformed && (
               <button 
@@ -202,14 +221,18 @@ export default function LabelerCanvas({
           
           <button 
             onClick={handleSave} 
-            className="btn-premium-action labeler-save-btn" 
+            className={`btn-premium-action labeler-save-btn ${isReadOnly ? 'btn-disabled' : ''}`}
+            disabled={isReadOnly}
+            style={isReadOnly ? { opacity: 0.5, cursor: 'not-allowed', background: '#1c1b22', border: '1px solid rgba(255,255,255,0.08)' } : {}}
           >
-            <span>💾 保存当前图片标注</span>
-            <span className="btn-icon-circle">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                <polyline points="20 6 9 17 4 12"/>
-              </svg>
-            </span>
+            <span>{isReadOnly ? '🔒 图像正被他人编辑 (只读)' : '💾 保存当前图片标注'}</span>
+            {!isReadOnly && (
+              <span className="btn-icon-circle">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                  <polyline points="20 6 9 17 4 12"/>
+                </svg>
+              </span>
+            )}
           </button>
         </div>
       </div>

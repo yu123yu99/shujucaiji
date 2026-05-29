@@ -215,41 +215,60 @@ class DuplicateDetectionProcessor(BaseImageProcessor):
         
         # 1. 优先使用全局共享 BK-Tree 检索指纹库进行匹配
         if self.bk_tree is not None:
-            # 解决 Uvicorn 多 Worker 进程数据不一致的核心机制：
-            # 在执行搜索前，主动触发对 BKTree 内存缓存的增量同步
-            if self.db is not None:
-                try:
-                    self.db.sync_bk_tree()
-                except Exception as ex:
-                    print(f"Warning: Failed to sync BK-Tree dynamically in process step: {ex}")
+            # 引入 Redis 可用性判定以实施双通道查重锁控制
+            from src.config.redis_client import get_redis_client
+            r = get_redis_client()
+            redis_available = r is not None
             
-            matches = self.bk_tree.search(curr_hash, self.threshold)
-            
-            # 过滤掉已经被物理删除的或者状态被置为废弃（discarded）的失效重复图片，提升查重一致性
-            valid_matches = []
-            for match_hash, match_id, match_dist in matches:
+            lock = None
+            if not redis_available:
+                # 降级单机模式下，采用跨平台文件锁以保证多进程强一致性排重
+                from src.config.file_lock import CrossPlatformFileLock
+                lock_path = self.config.get("database.bktree_lock_file", "data/locks/bktree.lock")
+                os.makedirs(os.path.dirname(os.path.abspath(lock_path)), exist_ok=True)
+                lock = CrossPlatformFileLock(lock_path)
+                lock.acquire()  # 阻塞等待独占锁，排他性临界区开始
+                
+            try:
+                # 解决 Uvicorn 多 Worker 进程数据不一致的核心机制：
+                # 在执行搜索前，主动触发对 BKTree 内存缓存的增量同步。若无 Redis，force=True 强刷数据库。
                 if self.db is not None:
                     try:
-                        img_info = self.db.get_image_by_id(match_id)
-                        # 仅保留在库中状态正常、未被丢弃的图像作为有效的重复排重源
-                        if img_info and img_info.get("status") != "discarded":
-                            valid_matches.append((match_hash, match_id, match_dist))
+                        self.db.sync_bk_tree(force=not redis_available)
+                    except Exception as ex:
+                        print(f"Warning: Failed to sync BK-Tree dynamically in process step: {ex}")
+                
+                matches = self.bk_tree.search(curr_hash, self.threshold)
+                
+                # 过滤掉已经被物理删除的或者状态被置为废弃（discarded）的失效重复图片，提升查重一致性
+                valid_matches = []
+                for match_hash, match_id, match_dist in matches:
+                    if self.db is not None:
+                        try:
+                            img_info = self.db.get_image_by_id(match_id)
+                            # 仅保留在库中状态正常、未被丢弃的图像作为有效的重复排重源
+                            if img_info and img_info.get("status") != "discarded":
+                                valid_matches.append((match_hash, match_id, match_dist))
+                        except Exception:
+                            pass
+                    else:
+                        valid_matches.append((match_hash, match_id, match_dist))
+                
+                if len(valid_matches) > 0:
+                    is_duplicate = True
+                    # 寻找距离最近的有效重复节点
+                    best_match = min(valid_matches, key=lambda x: x[2])
+                    dist = best_match[2]
+                else:
+                    # 若全局不重复，且当前不是视频流逐帧写入阶段（由 pipeline 执行层单张图控制），则动态追加记录入内存共享树中
+                    try:
+                        self.bk_tree.insert(curr_hash)
                     except Exception:
                         pass
-                else:
-                    valid_matches.append((match_hash, match_id, match_dist))
-            
-            if len(valid_matches) > 0:
-                is_duplicate = True
-                # 寻找距离最近的有效重复节点
-                best_match = min(valid_matches, key=lambda x: x[2])
-                dist = best_match[2]
-            else:
-                # 若全局不重复，且当前不是视频流逐帧写入阶段（由 pipeline 执行层单张图控制），则动态追加记录入内存共享树中
-                try:
-                    self.bk_tree.insert(curr_hash)
-                except Exception:
-                    pass
+            finally:
+                if lock is not None:
+                    lock.release()  # 临界区结束，安全释放锁
+
         
         # 2. 降级模式：若全局检索未启用，仅做前后帧滑动对比（如视频流极速计算场景）
         else:

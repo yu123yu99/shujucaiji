@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { useRef, useEffect } from 'react';
+import { gsap } from 'gsap';
 
 /**
  * 图像/视频处理 Pipeline 算子参数表单配置组件
- * 符合 SOLID 单一职责原则 (SRP)，将繁杂的 18 种图像处理器算法表单独立封装，提升代码整洁度与模块化水准
+ * 符合 SOLID 单一职责原则 (SRP)，将繁杂 of 18 种图像处理器算法表单独立封装，提升代码整洁度与模块化水准
  */
 export default function AlgorithmParamsForm({
   activeOperator,
@@ -40,8 +41,22 @@ export default function AlgorithmParamsForm({
   ocrGridSize, setOcrGridSize,
   ocrSharpenStrength, setOcrSharpenStrength
 }) {
+  const containerRef = useRef(null);
+
+  useEffect(() => {
+    if (containerRef.current) {
+      const targets = containerRef.current.querySelectorAll('.processor-param-group, .processor-param-info-text');
+      if (targets.length > 0) {
+        gsap.fromTo(targets,
+          { height: 0, opacity: 0, transformOrigin: 'top', scaleY: 0.8 },
+          { height: 'auto', opacity: 1, scaleY: 1, duration: 0.4, ease: 'power3.inOut', stagger: 0.04 }
+        );
+      }
+    }
+  }, [activeOperator]);
+
   return (
-    <div className="processor-param-panel">
+    <div ref={containerRef} className="processor-param-panel">
       <span className="processor-param-title">参数设置</span>
       
       {(activeOperator === 'mean_filter' || activeOperator === 'median_filter' || activeOperator === 'gaussian_blur') && (

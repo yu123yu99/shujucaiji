@@ -53,8 +53,9 @@ class DetectionFineTuner:
         self.disk_expansion_prevention = bool(self.config.get("training.disk_expansion_prevention", True))
         os.makedirs(self.model_save_dir, exist_ok=True)
         
-        # 临时 YOLO 训练集保存路径
-        self.temp_dataset_dir = os.path.abspath("data/temp_yolo_train")
+        # 临时 YOLO 训练集保存路径，从配置中读取，杜绝硬编码
+        temp_yolo_dir = self.config.get("storage.temp_yolo_train_dir", "data/temp_yolo_train")
+        self.temp_dataset_dir = os.path.abspath(temp_yolo_dir)
         self.augmenter = DataAugmenter(config_manager)
 
     def _is_polygon_self_intersecting(self, pts: List[List[float]]) -> bool:
@@ -99,6 +100,23 @@ class DetectionFineTuner:
             except Exception:
                 pass
             
+        # 1. 统计类别分布以自适应识别极少数类进行分类均衡化处理
+        from collections import defaultdict
+        class_counts = defaultdict(int)
+        for item in labeled_data:
+            for bbox in item["bboxes"]:
+                lbl = bbox["label"]
+                class_counts[lbl] += 1
+                
+        all_counts = list(class_counts.values())
+        avg_count = sum(all_counts) / len(all_counts) if all_counts else 0
+        minority_classes = set()
+        for lbl, count in class_counts.items():
+            # 样本数低于平均值的 50% 且绝对值低于 10 个被定义为少数类进行加权自适应增强
+            if count < max(5, avg_count * 0.5):
+                minority_classes.add(lbl)
+                print(f"[Class Balance] Identified minority class: '{lbl}' (count: {count})")
+
         # 创建目录结构
         subdirs = [
             "images/train", "images/val",
@@ -152,17 +170,6 @@ class DetectionFineTuner:
                                         py = max(0.0, min(1.0, pt[1]))
                                         pts.append(f"{px:.6f} {py:.6f}")
                                     f.write(f"{class_id} " + " ".join(pts) + "\n")
-                                elif bbox.get("box"):
-                                    # 自适应降级机制：如果只提供了矩形框，或者多边形几何非法自相交，则降级为4个顶点的八元点集多边形，防止 YOLO 训练崩溃
-                                    ymin, xmin, ymax, xmax = bbox["box"]
-                                    # 四角顺时针顶点：左上、右上、右下、左下
-                                    pts = [
-                                        f"{xmin:.6f} {ymin:.6f}",
-                                        f"{xmax:.6f} {ymin:.6f}",
-                                        f"{xmax:.6f} {ymax:.6f}",
-                                        f"{xmin:.6f} {ymax:.6f}"
-                                    ]
-                                    f.write(f"{class_id} " + " ".join(pts) + "\n")
                                     
                             # B. 目标检测模式 (detection)
                             else:
@@ -189,7 +196,16 @@ class DetectionFineTuner:
                     train_img_dir = os.path.join(self.temp_dataset_dir, "images", "train")
                     train_lbl_dir = os.path.join(self.temp_dataset_dir, "labels", "train")
                     
-                    for factor_idx in range(augment_factor):
+                    # 检查当前样本中是否包含极少数类的标签
+                    has_minority = any(bbox["label"] in minority_classes for bbox in bboxes)
+                    actual_factor = augment_factor
+                    if has_minority:
+                        # 包含少数类标签时，自适应增大其数据增强因子以实现“在线过采样”
+                        oversample_ratio = float(self.config.get("training.minority_oversample_ratio", 2.0))
+                        actual_factor = int(augment_factor * oversample_ratio)
+                        print(f"[Adaptive Oversampling] Sampling training image {filename} with factor {actual_factor} due to minority classes.")
+                    
+                    for factor_idx in range(actual_factor):
                         try:
                             aug_img_path, aug_bboxes = self.augmenter.augment_sample(
                                 img_path, bboxes, train_img_dir, factor_idx
@@ -253,6 +269,18 @@ names:
         print(f"Loading YOLO model for {task_type} training: {model_to_load}")
         model = YOLO(model_to_load)
         
+        # 记录训练前已有的 yolo 运行子目录，以实现崩溃残留兜底清理
+        runs_parent_dir = self.config.get("storage.runs_dir", "data/runs")
+        task_name = "segment" if task_type == "segmentation" else "detect"
+        runs_task_dir = os.path.join(runs_parent_dir, task_name)
+        
+        pre_existing_dirs = set()
+        if os.path.exists(runs_task_dir):
+            try:
+                pre_existing_dirs = {os.path.join(runs_task_dir, d) for d in os.listdir(runs_task_dir) if os.path.isdir(os.path.join(runs_task_dir, d))}
+            except Exception:
+                pass
+
         # 自定义 callback，在每个 epoch 结束时回传指标给前端仪表盘
         def on_fit_epoch_end_callback(trainer):
             if on_epoch_end:
@@ -293,6 +321,7 @@ names:
         # 移除已有的同名 callback 避免叠加，然后添加
         model.add_callback("on_fit_epoch_end", on_fit_epoch_end_callback)
         
+        results = None
         try:
             # 开始训练，参数从 config 获取，拒绝硬编码
             results = model.train(
@@ -367,6 +396,22 @@ names:
                 except Exception as clean_err:
                     print(f"Warning: Failed to cleanup YOLO training directory {results.save_dir}: {clean_err}")
         finally:
+            # 无论成功与否，都要检查是否有训练产生的临时 runs 子目录残留并清理
+            # 尤其是在发生异常或 results.save_dir 没能成功清理的情况下
+            try:
+                if os.path.exists(runs_task_dir):
+                    current_dirs = {os.path.join(runs_task_dir, d) for d in os.listdir(runs_task_dir) if os.path.isdir(os.path.join(runs_task_dir, d))}
+                    newly_created_dirs = current_dirs - pre_existing_dirs
+                    for new_dir in newly_created_dirs:
+                        if os.path.exists(new_dir):
+                            try:
+                                shutil.rmtree(new_dir)
+                                print(f"[Cleanup] Checked & cleared temporary YOLO training residues: {new_dir}")
+                            except Exception as clean_err:
+                                print(f"Warning: Failed to cleanup residual YOLO directory {new_dir}: {clean_err}")
+            except Exception as e:
+                print(f"Warning: YOLO training runs backup cleanup failed: {e}")
+
             # 在长生命周期后台训练结束后强制清理事件钩子，阻断内存泄漏
             try:
                 model.clear_callbacks()
@@ -463,6 +508,11 @@ names:
             
         if not train_list:
             raise ValueError("Fine-tuning failed: No valid annotations parsed.")
+            
+        # 小样本前置拦截防御，防止由于数据量过少导致微调不收敛或严重过拟合
+        min_samples = int(self.config.get("training.min_fine_tune_samples", 10))
+        if len(train_list) < min_samples:
+            raise ValueError(f"Fine-tuning failed: Labeled sample image size ({len(train_list)}) is less than the required minimum threshold ({min_samples}). Please label more images before starting training.")
             
         yaml_path = self.prepare_yolo_dataset(
             train_list, 

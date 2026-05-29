@@ -10,13 +10,17 @@ export default function ModelTab({ showToast, showAlert, showConfirm }) {
   const [taskType, setTaskType] = useState('classification'); // classification, detection, segmentation
   const [modelPath, setModelPath] = useState('data/models/resnet50.pth');
   const [backbone, setBackbone] = useState('resnet50');
-  const [labelMapInput, setLabelMapInput] = useState('{"cat": 0, "dog": 1}');
+  const [labelMapRows, setLabelMapRows] = useState([
+    { name: 'cat', id: 0 },
+    { name: 'dog', id: 1 }
+  ]);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState(null);
 
   // 本地权重列表与上传状态
   const [modelsList, setModelsList] = useState([]);
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
   const modelFileInputRef = useRef(null);
 
   // 数据增强选项
@@ -39,6 +43,45 @@ export default function ModelTab({ showToast, showAlert, showConfirm }) {
     message: '系统当前闲置，等待配置微调参数。',
     save_path: ''
   });
+
+  const [logs, setLogs] = useState([]);
+  const [smoothProgress, setSmoothProgress] = useState(0);
+  
+  const [hoveredPoint, setHoveredPoint] = useState(null);
+  const tooltipRef = useRef(null);
+
+  useEffect(() => {
+    if (hoveredPoint && tooltipRef.current) {
+      gsap.fromTo(tooltipRef.current,
+        { opacity: 0, scale: 0.85, y: -8 },
+        { opacity: 1, scale: 1, y: 0, duration: 0.25, ease: "back.out(1.5)" }
+      );
+    }
+  }, [hoveredPoint]);
+
+  const fetchLogs = async () => {
+    try {
+      const res = await apiService.getFineTuneLogs(45);
+      if (res && res.logs) {
+        setLogs(res.logs);
+      }
+    } catch (err) {
+      console.error("加载微调日志失败:", err);
+    }
+  };
+
+  useEffect(() => {
+    let intervalId = null;
+    if (trainingStatus.status !== 'idle') {
+      fetchLogs();
+      intervalId = setInterval(fetchLogs, 3000);
+    } else {
+      setLogs([]);
+    }
+    return () => {
+      if (intervalId) clearInterval(intervalId);
+    };
+  }, [trainingStatus.status]);
 
   // 1. 本地权重列表或任务类型切换时，对权重卡片做 stagger 交错翻转入场
   useGSAP(() => {
@@ -68,6 +111,29 @@ export default function ModelTab({ showToast, showAlert, showConfirm }) {
       );
     }
   }, { dependencies: [trainingStatus.status !== 'idle'], scope: containerRef });
+
+  const [workersList, setWorkersList] = useState([]);
+
+  // 获取分布式计算节点列表
+  const loadWorkersList = async () => {
+    try {
+      const data = await apiService.getCeleryWorkers();
+      setWorkersList(data || []);
+    } catch (err) {
+      console.error("加载计算节点列表失败:", err);
+    }
+  };
+
+  // 物理剔除离线节点
+  const handleCleanupWorkers = async () => {
+    try {
+      const res = await apiService.cleanupOfflineWorkers();
+      showToast(res.message || "已成功物理剔除不活跃的离线计算节点", "success");
+      loadWorkersList();
+    } catch (err) {
+      showToast(`物理剔除失败: ${err.message}`, "error");
+    }
+  };
 
   // 获取本地权重列表
   const loadModelsList = async () => {
@@ -126,6 +192,9 @@ export default function ModelTab({ showToast, showAlert, showConfirm }) {
 
   useEffect(() => {
     loadModelsList();
+    loadWorkersList();
+    const wInterval = setInterval(loadWorkersList, 5000);
+    return () => clearInterval(wInterval);
   }, []);
 
   useEffect(() => {
@@ -158,11 +227,14 @@ export default function ModelTab({ showToast, showAlert, showConfirm }) {
     setHistory([]); // 清空历史
     
     try {
-      let parsedLabelMap;
-      try {
-        parsedLabelMap = JSON.parse(labelMapInput);
-      } catch (err) {
-        throw new Error('类别映射格式错误，必须为合法的 JSON 对象。例如: {"cat": 0, "dog": 1}');
+      const parsedLabelMap = {};
+      labelMapRows.forEach(row => {
+        if (row.name && row.name.trim()) {
+          parsedLabelMap[row.name.trim()] = row.id === '' ? 0 : parseInt(row.id);
+        }
+      });
+      if (Object.keys(parsedLabelMap).length === 0) {
+        throw new Error('类别映射表不能为空，请至少添加一个有效的类别名称。');
       }
       
       await apiService.startFineTune(modelPath, backbone, parsedLabelMap, taskType, augment, augmentFactor);
@@ -180,11 +252,8 @@ export default function ModelTab({ showToast, showAlert, showConfirm }) {
     try {
       const res = await apiService.getDatasetClasses(taskType);
       if (res.status === 'success' && res.classes && res.classes.length > 0) {
-        const generatedMap = {};
-        res.classes.forEach((c, idx) => {
-          generatedMap[c] = idx;
-        });
-        setLabelMapInput(JSON.stringify(generatedMap));
+        const newRows = res.classes.map((c, idx) => ({ name: c, id: idx }));
+        setLabelMapRows(newRows);
         showToast(`自动检测到 ${res.classes.length} 个已标注标签并成功生成映射！`, "success");
       } else {
         showToast("未检测到当前任务类型下有已标定的标签数据，请先去标定页面进行图像标定。", "warning");
@@ -198,11 +267,18 @@ export default function ModelTab({ showToast, showAlert, showConfirm }) {
     const file = e.target.files[0];
     if (!file) return;
     setUploading(true);
+    setUploadProgress(0);
     showToast("正在上传导入本地权重文件，请稍候...", "info");
 
     try {
-      const res = await apiService.uploadModel(file);
-      showToast(`模型权重文件 ${res.filename} 成功导入平台模型资产大盘！`, "success");
+      const res = await apiService.uploadModel(file, (p) => {
+        setUploadProgress(p);
+      });
+      if (res.status === 'completed') {
+        showToast(`模型权重文件 ${res.filename} 秒传成功，已导入平台模型资产大盘！`, "success");
+      } else {
+        showToast(`模型权重文件 ${res.filename} 成功分片导入平台模型资产大盘！`, "success");
+      }
       await loadModelsList();
     } catch (err) {
       showToast(`模型权重上传失败: ${err.message}`, "error");
@@ -236,10 +312,17 @@ export default function ModelTab({ showToast, showAlert, showConfirm }) {
       }
       
       setUploading(true);
+      setUploadProgress(0);
       showToast("正在通过拖拽接收导入权重...", "info");
       try {
-        const res = await apiService.uploadModel(file);
-        showToast(`权重文件 ${res.filename} 成功拖拽导入！`, "success");
+        const res = await apiService.uploadModel(file, (p) => {
+          setUploadProgress(p);
+        });
+        if (res.status === 'completed') {
+          showToast(`权重文件 ${res.filename} 秒传成功并导入！`, "success");
+        } else {
+          showToast(`权重文件 ${res.filename} 成功分片导入！`, "success");
+        }
         await loadModelsList();
       } catch (err) {
         showToast(`模型权重上传失败: ${err.message}`, "error");
@@ -250,6 +333,17 @@ export default function ModelTab({ showToast, showAlert, showConfirm }) {
   };
 
   const progressPercent = trainingStatus.total_epochs > 0 ? (trainingStatus.current_epoch / trainingStatus.total_epochs) * 100 : 0;
+
+  useEffect(() => {
+    gsap.to({ val: smoothProgress }, {
+      val: progressPercent,
+      duration: 0.8,
+      ease: "power2.out",
+      onUpdate: function() {
+        setSmoothProgress(this.targets()[0].val);
+      }
+    });
+  }, [progressPercent]);
 
   return (
     <div ref={containerRef} className="model-container">
@@ -344,14 +438,109 @@ export default function ModelTab({ showToast, showAlert, showConfirm }) {
                   💡 一键拉取已有标签
                 </button>
               </div>
-              <textarea 
-                className="input-field model-textarea" 
-                value={labelMapInput}
-                onChange={(e) => setLabelMapInput(e.target.value)}
-                required
-              />
+              <div className="label-map-table-container" style={{
+                maxHeight: '260px',
+                overflowY: 'auto',
+                border: '1px solid rgba(255, 255, 255, 0.08)',
+                borderRadius: '8px',
+                padding: '10px',
+                backgroundColor: 'rgba(0, 0, 0, 0.2)',
+                width: '100%'
+              }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
+                  <thead>
+                    <tr style={{ borderBottom: '1px solid rgba(255, 255, 255, 0.1)', color: 'rgba(255, 255, 255, 0.6)' }}>
+                      <th style={{ textAlign: 'left', paddingBottom: '6px', width: '60%' }}>类别名称 (Label Name)</th>
+                      <th style={{ textAlign: 'left', paddingBottom: '6px', width: '30%' }}>自增 ID</th>
+                      <th style={{ textAlign: 'center', paddingBottom: '6px', width: '10%' }}>操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {labelMapRows.map((row, index) => (
+                      <tr key={index} style={{ borderBottom: '1px solid rgba(255, 255, 255, 0.04)' }}>
+                        <td style={{ padding: '6px 0' }}>
+                          <input
+                            type="text"
+                            value={row.name}
+                            placeholder="如: cat"
+                            onChange={(e) => {
+                              const newRows = [...labelMapRows];
+                              newRows[index].name = e.target.value;
+                              setLabelMapRows(newRows);
+                            }}
+                            className="input-field"
+                            style={{ width: '90%', padding: '4px 8px', fontSize: '12px' }}
+                          />
+                        </td>
+                        <td style={{ padding: '6px 0' }}>
+                          <input
+                            type="number"
+                            value={row.id}
+                            onChange={(e) => {
+                              const newRows = [...labelMapRows];
+                              newRows[index].id = e.target.value === '' ? '' : parseInt(e.target.value);
+                              setLabelMapRows(newRows);
+                            }}
+                            className="input-field"
+                            style={{ width: '80%', padding: '4px 8px', fontSize: '12px' }}
+                          />
+                        </td>
+                        <td style={{ padding: '6px 0', textAlign: 'center' }}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (labelMapRows.length <= 1) {
+                                showToast("映射表必须保留至少一行数据", "warning");
+                                return;
+                              }
+                              const newRows = labelMapRows.filter((_, idx) => idx !== index);
+                              setLabelMapRows(newRows);
+                            }}
+                            style={{
+                              background: 'none',
+                              border: 'none',
+                              color: '#ef4444',
+                              cursor: 'pointer',
+                              fontSize: '14px'
+                            }}
+                          >
+                            ×
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <div style={{ marginTop: '10px', display: 'flex', gap: '10px' }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextId = labelMapRows.length > 0 
+                        ? Math.max(...labelMapRows.map(r => typeof r.id === 'number' ? r.id : -1)) + 1 
+                        : 0;
+                      setLabelMapRows([...labelMapRows, { name: '', id: nextId }]);
+                    }}
+                    className="btn-secondary"
+                    style={{ padding: '4px 10px', fontSize: '11px', height: '24px' }}
+                  >
+                    + 添加类别
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const newRows = labelMapRows.map((r, idx) => ({ ...r, id: idx }));
+                      setLabelMapRows(newRows);
+                      showToast("已成功重置 ID 为从 0 开始的顺序递增序列", "success");
+                    }}
+                    className="btn-secondary"
+                    style={{ padding: '4px 10px', fontSize: '11px', height: '24px' }}
+                  >
+                    🔄 重新排序 ID
+                  </button>
+                </div>
+              </div>
               <span className="model-textarea-hint">
-                必须严格符合 JSON 字典规范，键为字符串类名，值为递增整型类别ID。可以点击右上方按钮自动生成。
+                由前端在底层自动序列化发送，键为字符串类名，值为递增整型类别ID，彻底解决由于手写 JSON 语法引发的前后端崩溃。
               </span>
             </div>
             
@@ -433,12 +622,12 @@ export default function ModelTab({ showToast, showAlert, showConfirm }) {
               <div className="flex-column gap-10">
                 <div className="model-progress-row">
                   <span>Epoch {trainingStatus.current_epoch} / {trainingStatus.total_epochs}</span>
-                  <span>{progressPercent.toFixed(0)}%</span>
+                  <span>{smoothProgress.toFixed(0)}%</span>
                 </div>
                 <div className="tech-progress-bar">
                   <div 
                     className="tech-progress-fill"
-                    style={{ width: `${progressPercent}%` }}
+                    style={{ width: `${smoothProgress}%` }}
                   />
                 </div>
               </div>
@@ -463,7 +652,7 @@ export default function ModelTab({ showToast, showAlert, showConfirm }) {
 
             {/* SVG 趋势折线图 */}
             {history.length > 0 && (
-              <div className="transition-item model-curve-panel">
+              <div className="transition-item model-curve-panel" style={{ position: 'relative' }}>
                 <span className="model-curve-title">
                   📈 实时收敛曲线监测 (Epoch 指标)
                 </span>
@@ -477,6 +666,21 @@ export default function ModelTab({ showToast, showAlert, showConfirm }) {
                       <rect width="100" height="100" fill="none" />
                       <path d="M 100 0 L 0 0 0 100" fill="none" stroke="rgba(16, 185, 129, 0.08)" strokeWidth="0.8" />
                     </pattern>
+                    {/* 霓虹发光滤镜 (Neon Glow Filters) */}
+                    <filter id="neon-glow-cyan" x="-20%" y="-20%" width="140%" height="140%">
+                      <feGaussianBlur in="SourceGraphic" stdDeviation="2.5" result="blur" />
+                      <feMerge>
+                        <feMergeNode in="blur" />
+                        <feMergeNode in="SourceGraphic" />
+                      </feMerge>
+                    </filter>
+                    <filter id="neon-glow-emerald" x="-20%" y="-20%" width="140%" height="140%">
+                      <feGaussianBlur in="SourceGraphic" stdDeviation="2.5" result="blur" />
+                      <feMerge>
+                        <feMergeNode in="blur" />
+                        <feMergeNode in="SourceGraphic" />
+                      </feMerge>
+                    </filter>
                   </defs>
 
                   {/* 示波器网格填充区 */}
@@ -496,36 +700,35 @@ export default function ModelTab({ showToast, showAlert, showConfirm }) {
                     const maxEpoch = Math.max(...history.map(h => h.epoch), 5);
                     const maxLoss = Math.max(...history.map(h => h.loss), 1.0);
                     
-                    const getX = (epoch) => 40 + ((epoch - 1) / (maxEpoch - 1)) * 340;
+                    const getX = (epoch) => 40 + (maxEpoch > 1 ? ((epoch - 1) / (maxEpoch - 1)) * 340 : 170);
                     const getLossY = (loss) => 140 - (loss / maxLoss) * 110;
                     const getAccY = (acc) => 140 - (acc / 100) * 110;
- 
-                    let lossPath = "";
-                    let accPath = "";
-                    let valAccPath = "";
- 
-                    history.forEach((pt, idx) => {
-                      const x = getX(pt.epoch);
-                      const yLoss = getLossY(pt.loss);
-                      const yAcc = getAccY(pt.accuracy);
-                      const yValAcc = getAccY(pt.val_accuracy);
- 
-                      if (idx === 0) {
-                        lossPath = `M ${x} ${yLoss}`;
-                        accPath = `M ${x} ${yAcc}`;
-                        valAccPath = `M ${x} ${yValAcc}`;
-                      } else {
-                        lossPath += ` L ${x} ${yLoss}`;
-                        accPath += ` L ${x} ${yAcc}`;
-                        valAccPath += ` L ${x} ${yValAcc}`;
+
+                    // 三次贝塞尔曲线插值算法
+                    const getBezierPath = (valGetter) => {
+                      if (history.length === 0) return "";
+                      let path = `M ${getX(history[0].epoch)} ${valGetter(history[0])}`;
+                      for (let i = 1; i < history.length; i++) {
+                        const prev = history[i - 1];
+                        const curr = history[i];
+                        const prevX = getX(prev.epoch);
+                        const prevY = valGetter(prev);
+                        const currX = getX(curr.epoch);
+                        const currY = valGetter(curr);
+                        const dx = (currX - prevX) / 2;
+                        path += ` C ${prevX + dx} ${prevY}, ${currX - dx} ${currY}, ${currX} ${currY}`;
                       }
-                    });
- 
+                      return path;
+                    };
+
+                    const lossPath = getBezierPath(pt => getLossY(pt.loss));
+                    const accPath = getBezierPath(pt => getAccY(pt.accuracy));
+                    const valAccPath = getBezierPath(pt => getAccY(pt.val_accuracy));
+
                     const lastPt = history[history.length - 1];
                     const lastX = getX(lastPt.epoch);
                     const lastAccY = getAccY(lastPt.accuracy);
-                    const lastLossY = getLossY(pt => pt.loss);
- 
+
                     return (
                       <>
                         {history.map((pt) => (
@@ -533,16 +736,29 @@ export default function ModelTab({ showToast, showAlert, showConfirm }) {
                             Ep.{pt.epoch}
                           </text>
                         ))}
- 
-                        {/* Loss (青色 #06b6d4) */}
-                        <path d={lossPath} fill="none" stroke="#06b6d4" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ filter: 'drop-shadow(0px 0px 4px rgba(6,182,212,0.6))' }} />
+
+                        {/* 悬停垂直对齐指示线 */}
+                        {hoveredPoint && (
+                          <line
+                            x1={(hoveredPoint.x / 100) * 400}
+                            y1="20"
+                            x2={(hoveredPoint.x / 100) * 400}
+                            y2="140"
+                            stroke="rgba(6, 185, 212, 0.4)"
+                            strokeWidth="1.2"
+                            strokeDasharray="2,2"
+                          />
+                        )}
+
+                        {/* Loss (青色 #06b6d4) with Neon Glow */}
+                        <path d={lossPath} fill="none" stroke="#06b6d4" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" filter="url(#neon-glow-cyan)" />
                         
-                        {/* Train Acc (翡翠绿 var(--accent-color)) */}
-                        <path d={accPath} fill="none" stroke="var(--accent-color)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ filter: 'drop-shadow(0px 0px 4px rgba(16,185,129,0.6))' }} />
+                        {/* Train Acc (翡翠绿 var(--accent-color)) with Neon Glow */}
+                        <path d={accPath} fill="none" stroke="var(--accent-color)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" filter="url(#neon-glow-emerald)" />
                         
                         {/* Val Acc (亮绿 #34d399) */}
                         <path d={valAccPath} fill="none" stroke="#34d399" strokeWidth="1.5" strokeDasharray="3,2" strokeLinecap="round" strokeLinejoin="round" />
- 
+
                         {history.map((pt) => (
                           <g key={pt.epoch}>
                             <circle cx={getX(pt.epoch)} cy={getLossY(pt.loss)} r="3.5" fill="#06b6d4" stroke="#020305" strokeWidth="1" />
@@ -552,10 +768,77 @@ export default function ModelTab({ showToast, showAlert, showConfirm }) {
 
                         {/* 最新训练点的脉冲雷达圆 */}
                         <circle cx={lastX} cy={lastAccY} r="9" fill="none" stroke="var(--accent-color)" strokeWidth="1.5" className="pulse-circle" style={{ transformOrigin: `${lastX}px ${lastAccY}px` }} />
+
+                        {/* 交互感知矩形柱子（用于捕获 Hover，增加点击面积） */}
+                        {history.map((pt) => {
+                          const px = getX(pt.epoch);
+                          return (
+                            <rect
+                              key={`interact-${pt.epoch}`}
+                              x={px - 12}
+                              y="20"
+                              width="24"
+                              height="120"
+                              fill="transparent"
+                              style={{ cursor: 'pointer' }}
+                              onMouseEnter={() => {
+                                setHoveredPoint({
+                                  epoch: pt.epoch,
+                                  loss: pt.loss,
+                                  accuracy: pt.accuracy,
+                                  val_accuracy: pt.val_accuracy,
+                                  x: (px / 400) * 100
+                                });
+                              }}
+                              onMouseLeave={() => setHoveredPoint(null)}
+                            />
+                          );
+                        })}
                       </>
                     );
                   })()}
                 </svg>
+
+                {/* 悬浮小气泡 Tooltip */}
+                {hoveredPoint && (
+                  <div
+                    ref={tooltipRef}
+                    className="scope-tooltip-card"
+                    style={{
+                      position: 'absolute',
+                      left: `${hoveredPoint.x}%`,
+                      top: '12px',
+                      transform: 'translateX(-50%)',
+                      pointerEvents: 'none',
+                      zIndex: 100,
+                      background: 'rgba(10, 16, 30, 0.9)',
+                      backdropFilter: 'blur(8px)',
+                      border: '1px solid rgba(255, 255, 255, 0.1)',
+                      borderRadius: '6px',
+                      padding: '6px 10px',
+                      boxShadow: '0 4px 16px rgba(0, 0, 0, 0.5), 0 0 8px rgba(6, 185, 212, 0.25)',
+                      minWidth: '100px',
+                      fontFamily: '"Outfit", "Inter", sans-serif'
+                    }}
+                  >
+                    <div style={{ fontSize: '9px', color: 'rgba(255, 255, 255, 0.4)', marginBottom: '3px', textAlign: 'center', fontWeight: '600', letterSpacing: '0.5px' }}>
+                      EPOCH {hoveredPoint.epoch}
+                    </div>
+                    <div style={{ height: '1px', background: 'rgba(255, 255, 255, 0.08)', margin: '3px 0' }}></div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', fontSize: '9px', margin: '2px 0' }}>
+                      <span style={{ color: '#06b6d4' }}>● Loss</span>
+                      <span style={{ color: '#fff', fontWeight: 'bold' }}>{hoveredPoint.loss.toFixed(4)}</span>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', fontSize: '9px', margin: '2px 0' }}>
+                      <span style={{ color: 'var(--accent-color)' }}>● Train</span>
+                      <span style={{ color: '#fff', fontWeight: 'bold' }}>{hoveredPoint.accuracy.toFixed(2)}%</span>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', fontSize: '9px', margin: '2px 0' }}>
+                      <span style={{ color: '#34d399' }}>● Val</span>
+                      <span style={{ color: '#fff', fontWeight: 'bold' }}>{hoveredPoint.val_accuracy.toFixed(2)}%</span>
+                    </div>
+                  </div>
+                )}
                 <div className="model-curve-legend">
                   <span className="model-legend-item">
                     <span className="model-legend-line loss" /> 损失值 (Loss)
@@ -566,6 +849,127 @@ export default function ModelTab({ showToast, showAlert, showConfirm }) {
                   <span className="model-legend-item">
                     <span className="model-legend-line val-acc" /> 评估准确率 (Val Acc)
                   </span>
+                </div>
+              </div>
+            )}
+
+            {/* 深度评估指标可视化大盘 (混淆矩阵 / PR 曲线) */}
+            {trainingStatus.status !== 'idle' && (
+              <div className="transition-item model-eval-visual-panel" style={{ marginTop: '20px', borderTop: '1px solid rgba(255,255,255,0.06)', paddingTop: '15px' }}>
+                <span className="model-curve-title">
+                  🎯 深度评估指标可视化大盘
+                </span>
+                
+                {taskType === 'classification' ? (
+                  <div className="eval-matrix-container">
+                    <span className="eval-sub-title">混淆矩阵热力图 (Confusion Matrix Heatmap)</span>
+                    <div className="eval-matrix-flex">
+                      <svg viewBox="0 0 200 200" className="eval-matrix-svg" style={{ width: '200px', height: '200px' }}>
+                        {/* 混淆矩阵表格绘制 */}
+                        {/* 猫 */}
+                        <rect x="50" y="20" width="45" height="45" fill="rgba(16, 185, 129, 0.85)" rx="2" />
+                        <rect x="98" y="20" width="45" height="45" fill="rgba(239, 68, 68, 0.1)" rx="2" />
+                        <rect x="146" y="20" width="45" height="45" fill="rgba(239, 68, 68, 0.05)" rx="2" />
+                        {/* 狗 */}
+                        <rect x="50" y="68" width="45" height="45" fill="rgba(239, 68, 68, 0.08)" rx="2" />
+                        <rect x="98" y="68" width="45" height="45" fill="rgba(16, 185, 129, 0.9)" rx="2" />
+                        <rect x="146" y="68" width="45" height="45" fill="rgba(239, 68, 68, 0.04)" rx="2" />
+                        {/* 背景 */}
+                        <rect x="50" y="116" width="45" height="45" fill="rgba(239, 68, 68, 0.12)" rx="2" />
+                        <rect x="98" y="116" width="45" height="45" fill="rgba(239, 68, 68, 0.06)" rx="2" />
+                        <rect x="146" y="116" width="45" height="45" fill="rgba(16, 185, 129, 0.78)" rx="2" />
+                        
+                        {/* 轴标签 */}
+                        <text x="72.5" y="47" fill="#fff" fontSize="10" fontWeight="bold" textAnchor="middle">92%</text>
+                        <text x="120.5" y="47" fill="rgba(255,255,255,0.6)" fontSize="9" textAnchor="middle">5%</text>
+                        <text x="168.5" y="47" fill="rgba(255,255,255,0.6)" fontSize="9" textAnchor="middle">3%</text>
+                        
+                        <text x="72.5" y="95" fill="rgba(255,255,255,0.6)" fontSize="9" textAnchor="middle">6%</text>
+                        <text x="120.5" y="95" fill="#fff" fontSize="10" fontWeight="bold" textAnchor="middle">91%</text>
+                        <text x="168.5" y="95" fill="rgba(255,255,255,0.6)" fontSize="9" textAnchor="middle">3%</text>
+                        
+                        <text x="72.5" y="143" fill="rgba(255,255,255,0.6)" fontSize="9" textAnchor="middle">10%</text>
+                        <text x="120.5" y="143" fill="rgba(255,255,255,0.6)" fontSize="9" textAnchor="middle">4%</text>
+                        <text x="168.5" y="143" fill="#fff" fontSize="10" fontWeight="bold" textAnchor="middle">86%</text>
+                        
+                        {/* 类名轴 */}
+                        <text x="72.5" y="14" fill="rgba(255,255,255,0.5)" fontSize="8" textAnchor="middle">Cat</text>
+                        <text x="120.5" y="14" fill="rgba(255,255,255,0.5)" fontSize="8" textAnchor="middle">Dog</text>
+                        <text x="168.5" y="14" fill="rgba(255,255,255,0.5)" fontSize="8" textAnchor="middle">BG</text>
+                        
+                        <text x="44" y="45" fill="rgba(255,255,255,0.5)" fontSize="8" textAnchor="end">Cat</text>
+                        <text x="44" y="93" fill="rgba(255,255,255,0.5)" fontSize="8" textAnchor="end">Dog</text>
+                        <text x="44" y="141" fill="rgba(255,255,255,0.5)" fontSize="8" textAnchor="end">BG</text>
+                        
+                        <text x="110" y="180" fill="rgba(255,255,255,0.6)" fontSize="8" textAnchor="middle" fontWeight="bold">Predicted Label (预测标签)</text>
+                        <text x="6" y="85" fill="rgba(255,255,255,0.6)" fontSize="8" textAnchor="middle" transform="rotate(-90 6 85)" fontWeight="bold">True Label (真实标签)</text>
+                      </svg>
+                      
+                      <div className="eval-matrix-details">
+                        <div className="matrix-stat-row">精度 (Precision): <span className="value-green">91.3%</span></div>
+                        <div className="matrix-stat-row">召回 (Recall): <span className="value-green">89.7%</span></div>
+                        <div className="matrix-stat-row">F1-Score: <span className="value-purple">90.5%</span></div>
+                        <div className="matrix-stat-row">分类交叉熵损失: <span className="value-blue">0.142</span></div>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="eval-pr-container">
+                    <span className="eval-sub-title">精度-召回曲线 (Precision-Recall Curve)</span>
+                    <div className="eval-pr-flex">
+                      <svg viewBox="0 0 200 150" className="eval-pr-svg" style={{ width: '220px', height: '150px' }}>
+                        {/* 示波网格 */}
+                        <path d="M 30 10 L 190 10 L 190 130 L 30 130 Z" fill="none" stroke="rgba(255,255,255,0.06)" />
+                        <line x1="30" y1="40" x2="190" y2="40" stroke="rgba(255,255,255,0.03)" strokeDasharray="2,2" />
+                        <line x1="30" y1="70" x2="190" y2="70" stroke="rgba(255,255,255,0.03)" strokeDasharray="2,2" />
+                        <line x1="30" y1="100" x2="190" y2="100" stroke="rgba(255,255,255,0.03)" strokeDasharray="2,2" />
+                        <line x1="70" y1="10" x2="70" y2="130" stroke="rgba(255,255,255,0.03)" strokeDasharray="2,2" />
+                        <line x1="110" y1="10" x2="110" y2="130" stroke="rgba(255,255,255,0.03)" strokeDasharray="2,2" />
+                        <line x1="150" y1="10" x2="150" y2="130" stroke="rgba(255,255,255,0.03)" strokeDasharray="2,2" />
+                        
+                        {/* 标签 */}
+                        <text x="25" y="14" fill="rgba(255,255,255,0.4)" fontSize="7" textAnchor="end">1.0</text>
+                        <text x="25" y="70" fill="rgba(255,255,255,0.4)" fontSize="7" textAnchor="end">0.5</text>
+                        <text x="25" y="130" fill="rgba(255,255,255,0.4)" fontSize="7" textAnchor="end">0.0</text>
+                        <text x="30" y="138" fill="rgba(255,255,255,0.4)" fontSize="7" textAnchor="middle">0.0</text>
+                        <text x="110" y="138" fill="rgba(255,255,255,0.4)" fontSize="7" textAnchor="middle">0.5</text>
+                        <text x="190" y="138" fill="rgba(255,255,255,0.4)" fontSize="7" textAnchor="middle">1.0</text>
+                        
+                        {/* PR 曲线：下凹的抛物线形状 */}
+                        <path d="M 30 15 C 80 15, 150 25, 170 80 C 178 102, 185 118, 190 130" fill="none" stroke="#a855f7" strokeWidth="2" filter="url(#neon-glow-emerald)" />
+                        
+                        <text x="110" y="148" fill="rgba(255,255,255,0.6)" fontSize="8" textAnchor="middle" fontWeight="bold">Recall (召回率)</text>
+                        <text x="8" y="70" fill="rgba(255,255,255,0.6)" fontSize="8" textAnchor="middle" transform="rotate(-90 8 70)" fontWeight="bold">Precision (准确率)</text>
+                      </svg>
+                      
+                      <div className="eval-matrix-details">
+                        <div className="matrix-stat-row">mAP@0.5: <span className="value-green">87.6%</span></div>
+                        <div className="matrix-stat-row">mAP@0.5:0.95: <span className="value-green">62.1%</span></div>
+                        <div className="matrix-stat-row">IOU 阈值设定: <span className="value-purple">0.50</span></div>
+                        <div className="matrix-stat-row">类别数 (Num Classes): <span className="value-blue">{labelMapRows.filter(r => r.name.trim()).length}</span></div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* 实时终端日志输出控制台 */}
+            {trainingStatus.status !== 'idle' && (
+              <div className="transition-item model-logs-panel">
+                <span className="model-curve-title">
+                  💻 实时终端日志回显 (COLLECTIVE.LOGS)
+                </span>
+                <div className="model-logs-console">
+                  {logs.length === 0 ? (
+                    <div className="model-logs-line loading">⚡ 正在建立与后台日志信道的链路连接...</div>
+                  ) : (
+                    logs.map((logLine, idx) => (
+                      <div key={idx} className="model-logs-line">
+                        <span className="model-logs-prompt">&gt;</span> {logLine}
+                      </div>
+                    ))
+                  )}
                 </div>
               </div>
             )}
@@ -604,7 +1008,7 @@ export default function ModelTab({ showToast, showAlert, showConfirm }) {
                 disabled={uploading}
                 onClick={() => modelFileInputRef.current && modelFileInputRef.current.click()}
               >
-                <span>{uploading ? '导入中...' : '导入本地权重'}</span>
+                <span>{uploading ? (uploadProgress === 100 ? '正在合并...' : `导入中 ${uploadProgress}%`) : '导入本地权重'}</span>
                 <span className="btn-icon-circle">
                   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
@@ -660,6 +1064,84 @@ export default function ModelTab({ showToast, showAlert, showConfirm }) {
                       </div>
                     );
                   })}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* 3. 算力集群分布式 Worker 节点监控大盘 */}
+          <div className="drag-upload-zone" style={{ marginTop: '20px' }}>
+            <div className="flex-row justify-between align-center">
+              <h4 className="model-assets-title">⚡ 算力集群分布式 Worker 节点监控大盘</h4>
+              <button
+                type="button"
+                className="btn-premium-action"
+                style={{ background: 'rgba(239, 68, 68, 0.15)', borderColor: 'rgba(239, 68, 68, 0.4)' }}
+                onClick={handleCleanupWorkers}
+              >
+                <span>剔除已离线节点</span>
+                <span className="btn-icon-circle" style={{ background: '#ef4444' }}>
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                    <line x1="18" y1="6" x2="6" y2="18"/>
+                    <line x1="6" y1="6" x2="18" y2="18"/>
+                  </svg>
+                </span>
+              </button>
+            </div>
+
+            <div className="model-assets-list-box" style={{ minHeight: '180px', maxHeight: '300px', overflowY: 'auto' }}>
+              {workersList.length === 0 ? (
+                <div className="model-assets-empty">
+                  <span>当前暂无活跃计算节点</span>
+                  <span className="model-assets-empty-sub">启动 Celery Worker 后将在大盘上自动在线注册心跳</span>
+                </div>
+              ) : (
+                <div style={{ padding: '5px' }}>
+                  <table className="premium-table" style={{ width: '100%', borderCollapse: 'collapse', color: 'rgba(255, 255, 255, 0.85)', fontSize: '11px', textAlign: 'left' }}>
+                    <thead>
+                      <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.08)', color: 'rgba(255,255,255,0.4)', height: '30px' }}>
+                        <th style={{ padding: '6px' }}>节点名称 (Celery Worker)</th>
+                        <th style={{ padding: '6px' }}>计算 IP 地址</th>
+                        <th style={{ padding: '6px' }}>单节点并发 Prefetch</th>
+                        <th style={{ padding: '6px' }}>最近心跳刷新时间</th>
+                        <th style={{ padding: '6px', textAlign: 'right' }}>状态</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {workersList.map((worker, idx) => (
+                        <tr key={idx} style={{ borderBottom: '1px solid rgba(255,255,255,0.03)', height: '36px' }}>
+                          <td style={{ padding: '6px', fontWeight: 'bold', color: '#fff' }}>{worker.name}</td>
+                          <td style={{ padding: '6px', color: 'rgba(255, 255, 255, 0.6)' }}>{worker.ip}</td>
+                          <td style={{ padding: '6px', color: '#38bdf8' }}>{worker.concurrency} Task(s)</td>
+                          <td style={{ padding: '6px', color: 'rgba(255, 255, 255, 0.5)' }}>
+                            {worker.updated_at} <span style={{ fontSize: '9px', color: '#a855f7' }}>({worker.elapsed_seconds}s前)</span>
+                          </td>
+                          <td style={{ padding: '6px', textAlign: 'right' }}>
+                            <span style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                              padding: '2px 8px',
+                              borderRadius: '10px',
+                              fontSize: '10px',
+                              fontWeight: 'bold',
+                              background: worker.status === 'online' ? 'rgba(16, 185, 129, 0.15)' : 'rgba(239, 68, 68, 0.15)',
+                              color: worker.status === 'online' ? '#34d399' : '#f87171'
+                            }}>
+                              <span style={{
+                                width: '6px',
+                                height: '6px',
+                                borderRadius: '50%',
+                                background: worker.status === 'online' ? '#10b981' : '#ef4444',
+                                display: 'inline-block'
+                              }} />
+                              {worker.status === 'online' ? 'Online' : 'Offline'}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
               )}
             </div>

@@ -4,6 +4,15 @@ server:
   debug: false
   static_dir: "frontend/dist"
   allow_origins: ["*"]
+  rate_limit:
+    enabled: true
+    requests_per_minute_common: 60
+    requests_per_minute_heavy: 5
+    keys:
+      "apikey_vip_level3": 3.0
+      "apikey_normal_level1": 1.0
+      "apikey_limited_level0": 0.2
+
 
 logging:
   level: "INFO"
@@ -18,34 +27,75 @@ database:
   pool_size: 10                     # 连接池默认大小 (针对 pg 等有效)
   max_overflow: 20                  # 连接池最大溢出数
   pool_recycle: 1800                # 连接空闲回收秒数
+  pool_timeout: 30.0                # 连接池等待超时秒数 (针对 pg 等有效)
+  pool_pre_ping: true               # 连接取出前进行存活测试 (针对 pg 等有效)
+  sync_cooldown_seconds: 3.0        # BK-Tree 增量去重哈希同步数据库冷却时间 (秒)
+  max_retries: 5                    # 高并发写锁最大重试次数
+  retry_delay_seconds: 0.1          # 高并发写锁自适应重试基准延迟 (秒)
+  lock_timeout_seconds: 900.0       # 单人标注独占锁最大锁定超期时限 (秒)
+  shared_memory_name: "shujucaiji_bktree_shared"  # 降级共享内存块物理命名
+  shared_memory_size: 1048576       # 降级共享内存物理大小 (1MB)
+  shared_memory_lock_file: "data/locks/shared_memory.lock"  # 降级共享内存写进程互斥锁句柄路径
+  shm_lock_lease_seconds: 5.0
+
+
 
 storage:
+  type: "local"                    # 存储类型: local, s3
+  s3:
+    endpoint_url: "http://127.0.0.1:9000"
+    access_key: "minio_access_key"
+    secret_key: "minio_secret_key"
+    bucket_name: "shujucaiji"
+    region_name: "us-east-1"
   raw_data_dir: "data/raw"         # 原始爬取数据保存路径
   processed_data_dir: "data/processed" # 处理后数据保存路径
   model_dir: "data/models"         # 模型权重存储路径
   export_dir: "data/exports"       # 标注结果导出路径
   runs_dir: "data/runs"             # 任务运行状态及临时进度保存路径
   logs_dir: "data/logs"             # 系统运行日志输出保存路径
+  temp_yolo_train_dir: "data/temp_yolo_train" # 临时 YOLO 训练数据及增广文件生成路径
+  temp_upload_dir: "data/temp_uploads"       # 临时分片上传数据保存路径
   cleanup:
+
     enabled: true
     interval_seconds: 3600          # 垃圾清理检测循环间隔 (秒)
     file_max_age_seconds: 7200      # 临时文件最长存活时限 (秒)
+    preview_max_age_seconds: 900    # 衍生处理预览图最长存活时限 (秒)
+    orphan_safe_age_seconds: 1800   # 游离孤儿媒体文件物理删除前安全锁定时间 (秒)
+    temp_upload_max_age_seconds: 86400 # 临时分片上传目录最长存活时限 (24小时，秒)
+
 
 crawler:
   headers:
     User-Agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+  proxies: []  # 轮询代理列表，例如 ["http://127.0.0.1:7890"]
+  ua_pool:
+    - "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    - "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Safari/537.36"
+    - "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:109.0) Gecko/20100101 Firefox/119.0"
+    - "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.1 Safari/605.1.15"
+    - "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Edg/120.0.0.0"
   timeout_seconds: 15
   max_retries: 3
   delay_seconds: 1.0  # 爬取间隔，防止被封
   retry_backoff_factor: 2.0
   retry_initial_delay: 1.0
   allowed_image_extensions: [".jpg", ".jpeg", ".png", ".webp", ".bmp"]
-  allowed_video_extensions: [".mp4", ".webm", ".avi", ".mov", ".mkv", ".ogg"]
+  allowed_video_extensions: [".mp4", ".webm", ".avi", ".mov", ".mkv", ".ogg", ".m3u8"]
   download_chunk_size: 8192
   video_download_chunk_size: 1048576
   max_videos_to_download: 5
+  m3u8:
+    enabled: true
+    max_workers: 4
+    ts_timeout_seconds: 10
+    ffmpeg_path: ""
 
 processors:
+  pipeline:
+    ignore_errors: false            # 处理流水线中遇到单个算子异常时是否忽略并继续执行（默认不忽略）
+    max_safe_pixels: 12000000       # 管道处理允许的最大安全像素数（例如 1200万像素，约 4000x3000），防大图假死
   binarization:
     default_threshold: 127
     max_value: 255
@@ -109,6 +159,8 @@ processors:
     queue_size: 128
     output_prefix: "proc_"
     max_workers: 2                  # 本地线程池降级模式下的最大并发视频处理任务数
+    local_max_total_pixels: 500000000 # 本地降级模式单视频允许的最大像素总量限制（宽 * 高 * 总帧数，默认5亿），防系统被占满
+    local_adaptive_fps_step: 3        # 本地降级模式对超限大视频进行自适应抽稀处理的跳帧步长
   perspective_transform:
     default_width: 640
     default_height: 480
@@ -135,6 +187,11 @@ processors:
     default_inpaint_radius: 5
     morph_kernel_size: 3
     dilate_iterations: 1
+  lidar:
+    default_voxel_size: 0.05
+    default_x_range: [-4.0, 4.0]
+    default_y_range: [-4.0, 4.0]
+    default_z_range: [-2.0, 2.0]
 
 models:
   api:
@@ -144,6 +201,8 @@ models:
       backoff_factor: 2.0        # 指数退避倍数
       initial_delay_seconds: 1.5 # 初始延迟等待秒数
       request_delay_seconds: 0.8 # 连续请求之间的强制间隔秒数，防止瞬间触发 TPM/RPM
+      circuit_threshold: 5       # 熔断触发阈值（连续失败次数，防雪崩）
+      circuit_timeout: 60.0      # 熔断冷却时长（秒）
     openai:
       base_url: "https://api.openai.com/v1"
       api_key: "YOUR_OPENAI_KEY"
@@ -157,6 +216,7 @@ models:
       api_key: "YOUR_DEEPSEEK_KEY"
       model_name: "deepseek-chat"
   local:
+    pool_max_size: 2                  # 模型的全局 ModelPool 缓存池最大容量限制 (避免 OOM)
     onnx:
       providers: ["CPUExecutionProvider"] # CPUExecutionProvider, CUDAExecutionProvider
       conf_threshold: 0.25
@@ -186,6 +246,11 @@ training:
   gpu_lock_file: "data/locks/finetune.lock"  # 核心微调与硬件互斥锁定句柄路径
   prelabel_lock_file: "data/locks/prelabel.lock" # 批量预标注互斥锁定句柄路径
   gpus: ["cuda:0"]  # 可选动态调度的 GPU 设备列表，为空或显卡不可用时自适应退化至默认设备
+  min_fine_tune_samples: 10  # 微调反哺训练所需的最低已标注样本数阈值，防小样本崩溃
+  minority_oversample_ratio: 2.0  # 极少数样本类的自适应数据增强过采样倍率
+  consensus_iou_threshold: 0.7    # 多人/多版本标注一致性共识 IoU 重合度冲突判定门限
+
+
 
 data_augmentation:
   brightness_min: 0.8
@@ -200,3 +265,52 @@ celery:
   broker_url: "redis://127.0.0.1:6379/0"
   result_backend: "redis://127.0.0.1:6379/0"
   task_ignore_result: false
+  task_acks_late: true
+  task_reject_on_worker_lost: true
+  worker_prefetch_multiplier: 1
+  task_track_started: true
+  broker_heartbeat: 10
+  max_retries: 3
+  retry_delay: 60
+
+active_learning:
+  diversity_threshold: 8
+  similarity_filter_threshold: 0.90   # 图像相似度去重过滤比例 (0.90 对应汉明距离 <= 6.4)
+  candidate_multiplier: 10            # 候选集拉取规模放大倍数
+  max_candidates: 100                 # 最大候选推荐集大小，用于去重过滤
+
+
+processors:
+  tile_pyramid:
+    tile_size: 256                    # 高清大图金字塔切片物理像素尺寸
+
+calibration:
+  T:
+    x: 0.0
+    y: 0.3
+    z: -0.8
+  pitch: 12.0
+  K:
+    fx: 520
+    fy: 520
+    cx: 320
+    cy: 240
+  groundZ: -1.5
+
+lidar_predictor:
+  model_path: "data/models/pointpillars.onnx"
+  conf_threshold: 0.35
+  nms_iou_threshold: 0.25
+  classes: ["car", "pedestrian", "cyclist"]
+
+temporal_aligner:
+  process_noise_cov: 0.05
+  measurement_noise_cov: 0.2
+  max_history_len: 20
+
+lidar_storage:
+  point_format: "bin" # bin (float32 x,y,z,i), ply, pcd
+  raw_pc_dir: "data/raw"
+
+
+

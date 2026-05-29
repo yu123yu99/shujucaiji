@@ -1,9 +1,10 @@
 import os
 import cv2
-from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, HTTPException, Request, Depends
+from src.api.rate_limiter import heavy_rate_limiter, common_rate_limiter
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 
 from src.config.config_manager import ConfigManager
 from src.db.db_manager import DBManager
@@ -20,6 +21,11 @@ class SaveAnnotationsRequest(BaseModel):
     image_id: int
     annotation_type: str  # 'classification', 'detection'
     annotations: List[Dict[str, Any]] # 格式如：[{"label": "dog", "box": [0.1, 0.2, 0.5, 0.6], "is_ai": false}]
+    username: Optional[str] = None    # 可选的多人协作标定人员名
+
+class LockImageRequest(BaseModel):
+    username: str
+    annotation_type: Optional[str] = None
 
 # --- 辅助方法 ---
 def get_db(request: Request) -> DBManager:
@@ -87,7 +93,7 @@ async def get_processed_image(path: str, request: Request):
     return FileResponse(abs_path)
 
 
-@router.post("/process")
+@router.post("/process", dependencies=[Depends(heavy_rate_limiter)])
 async def process_image(req: ProcessRequest, request: Request):
     """
     数据预处理接口 (支持 Pipeline 链式处理)
@@ -137,17 +143,82 @@ async def process_image(req: ProcessRequest, request: Request):
         raise HTTPException(status_code=500, detail=f"Image processing failed: {str(e)}")
 
 
-@router.post("/annotate")
+@router.post("/annotate", dependencies=[Depends(common_rate_limiter)])
 async def save_annotations(req: SaveAnnotationsRequest, request: Request):
     """
     保存用户修改/确认后的标注数据
     """
     db = get_db(request)
+    
+    # 增加多人协作占用锁校验
+    if req.username:
+        lock_info = db.check_image_lock(req.image_id)
+        if lock_info["is_locked"] and lock_info["locked_by"] != req.username:
+            raise HTTPException(
+                status_code=400, 
+                detail=f"Image is currently locked by another user: {lock_info['locked_by']}. Remaining: {lock_info['remaining_seconds']}s"
+            )
+            
     try:
         db.save_annotations(req.image_id, req.annotation_type, req.annotations)
+        # 保存成功后自动解锁，归还资源
+        if req.username:
+            db.unlock_image(req.image_id, req.username)
         return {"status": "success", "message": "Annotations saved successfully."}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to save annotations: {str(e)}")
+
+@router.post("/images/{image_id}/lock")
+async def lock_image_endpoint(image_id: int, req: LockImageRequest, request: Request):
+    """
+    锁定单张图片以防多人标注冲突（自适应支持粗粒度整图锁与要素级细粒度锁）
+    """
+    db = get_db(request)
+    if req.annotation_type:
+        success = db.lock_image_fine_grained(image_id, req.annotation_type, req.username)
+        if not success:
+            lock_info = db.check_image_lock_fine_grained(image_id, req.annotation_type)
+            raise HTTPException(
+                status_code=400, 
+                detail=f"Failed to lock {req.annotation_type} for image. Already locked by user: {lock_info.get('locked_by')}. Remaining: {lock_info.get('remaining_seconds')}s"
+            )
+        return {"status": "success", "message": f"Image {image_id} ({req.annotation_type}) locked by {req.username}"}
+
+    success = db.lock_image(image_id, req.username)
+    if not success:
+        lock_info = db.check_image_lock(image_id)
+        raise HTTPException(
+            status_code=400, 
+            detail=f"Failed to lock image. Already locked by user: {lock_info.get('locked_by')}. Remaining: {lock_info.get('remaining_seconds')}s"
+        )
+    return {"status": "success", "message": f"Image {image_id} locked by {req.username}"}
+
+@router.post("/images/{image_id}/unlock")
+async def unlock_image_endpoint(image_id: int, req: LockImageRequest, request: Request):
+    """
+    解锁单张图片（自适应支持粗粒度整图锁与要素级细粒度锁）
+    """
+    db = get_db(request)
+    if req.annotation_type:
+        success = db.unlock_image_fine_grained(image_id, req.annotation_type, req.username)
+        if not success:
+            raise HTTPException(status_code=400, detail=f"Failed to unlock {req.annotation_type} for image or not locked by you.")
+        return {"status": "success", "message": f"Image {image_id} ({req.annotation_type}) unlocked successfully"}
+
+    success = db.unlock_image(image_id, req.username)
+    if not success:
+        raise HTTPException(status_code=400, detail="Failed to unlock image or not locked by you.")
+    return {"status": "success", "message": f"Image {image_id} unlocked successfully"}
+
+@router.get("/images/{image_id}/lock-status")
+async def check_image_lock_status(image_id: int, request: Request, annotation_type: Optional[str] = None):
+    """
+    查询单张图片的占用锁定状态（支持可选细粒度类型查询）
+    """
+    db = get_db(request)
+    if annotation_type:
+        return db.check_image_lock_fine_grained(image_id, annotation_type)
+    return db.check_image_lock(image_id)
 
 
 @router.post("/images/{image_id}/restore")
@@ -166,79 +237,357 @@ async def delete_image_endpoint(image_id: int, request: Request):
     return {"status": "success", "message": "Image deleted permanently."}
 
 
-@router.post("/images/active-learning-recommend")
+@router.post("/images/active-learning-recommend", dependencies=[Depends(heavy_rate_limiter)])
 async def active_learning_recommend(request: Request):
     """
     智能主动学习（Active Learning）推荐接口。
-    基于已有的微调分类模型对所有未标注（unlabeled）图片执行预测，
-    根据预测置信度的“最不确定度”（越接近 0.5 最迷惑）进行排序，
-    优先推荐最需要人工标注的图片，提高数据反哺训练效率。
+    直接通过读取数据库中已保存的高斯中心化不确定度度量评分（uncertainty_score），
+    在 O(1) 内快速降序返回最急需标注的样本，彻底规避因在线高频推理导致的假死超时缺陷。
+    """
+    db = get_db(request)
+    
+    try:
+        # 直接使用数据库已记录的 uncertainty_score 进行排降序的高速扫描推荐
+        recommended = db.get_active_recommend_images(limit=10)
+        
+        if not recommended:
+            return {"status": "success", "recommendations": [], "message": "No unlabeled images left."}
+            
+        return {
+            "status": "success",
+            "recommendations": recommended,
+            "uncertainties": [img["uncertainty_score"] for img in recommended],
+            "message": "Successfully generated suggestions using stored active learning uncertainty scores."
+        }
+    except Exception as e:
+        print(f"Active learning recommended failed, falling back: {e}")
+        all_imgs = db.get_all_images()
+        unlabeled_imgs = [img for img in all_imgs if img["status"] == "unlabeled"]
+        return {
+            "status": "success",
+            "recommendations": unlabeled_imgs[:10],
+            "message": f"Active learning degraded fallback: {str(e)}"
+        }
+
+@router.get("/images/{image_id}/tile/{z}/{x}/{y}")
+async def get_image_tile(image_id: int, z: int, x: int, y: int, request: Request):
+    """
+    高清大图瓦片金字塔切片接口。
+    z: 缩放级别 (Zoom Level)。0 表示原图尺寸裁剪，1 表示原图缩小为 1/2 裁剪，2 表示缩小为 1/4...
+    x, y: 瓦片的横纵格子索引。
+    """
+    db = get_db(request)
+    image_info = db.get_image_by_id(image_id)
+    if not image_info or not os.path.exists(image_info["local_path"]):
+        raise HTTPException(status_code=404, detail="Image not found")
+        
+    local_path = image_info["local_path"]
+    config = get_config(request)
+    tile_size = int(config.get("processors.tile_pyramid.tile_size", 256))
+    
+    from PIL import Image
+    import io
+    
+    try:
+        # 惰性打开图像，Pillow 不会瞬间全量解码，降低内存尖峰
+        with Image.open(local_path) as img:
+            W, H = img.size
+            
+            # 计算当前缩放级别 z 对应的原图像素区域坐标
+            scale = 2 ** z
+            src_x1 = x * tile_size * scale
+            src_y1 = y * tile_size * scale
+            src_x2 = (x + 1) * tile_size * scale
+            src_y2 = (y + 1) * tile_size * scale
+            
+            # 边界过滤：如果不重叠，返回全透明瓦片
+            if src_x1 >= W or src_y1 >= H or src_x2 <= 0 or src_y2 <= 0:
+                empty_tile = Image.new("RGBA", (tile_size, tile_size), (0, 0, 0, 0))
+                buf = io.BytesIO()
+                empty_tile.save(buf, format="PNG")
+                buf.seek(0)
+                return StreamingResponse(buf, media_type="image/png")
+                
+            crop_x1 = max(0, src_x1)
+            crop_y1 = max(0, src_y1)
+            crop_x2 = min(W, src_x2)
+            crop_y2 = min(H, src_y2)
+            
+            cropped = img.crop((crop_x1, crop_y1, crop_x2, crop_y2))
+            
+            # 计算裁剪图在瓦片中的缩放后大小
+            dest_w = int((crop_x2 - crop_x1) / scale)
+            dest_h = int((crop_y2 - crop_y1) / scale)
+            
+            if dest_w <= 0 or dest_h <= 0:
+                empty_tile = Image.new("RGBA", (tile_size, tile_size), (0, 0, 0, 0))
+                buf = io.BytesIO()
+                empty_tile.save(buf, format="PNG")
+                buf.seek(0)
+                return StreamingResponse(buf, media_type="image/png")
+                
+            resized = cropped.resize((dest_w, dest_h), Image.Resampling.BILINEAR)
+            
+            # 创建完整瓦片，粘贴缩放后的图片，周围填充透明
+            tile = Image.new("RGBA", (tile_size, tile_size), (0, 0, 0, 0))
+            paste_x = int((crop_x1 - src_x1) / scale)
+            paste_y = int((crop_y1 - src_y1) / scale)
+            tile.paste(resized, (paste_x, paste_y))
+            
+            buf = io.BytesIO()
+            tile.save(buf, format="PNG")
+            buf.seek(0)
+            return StreamingResponse(buf, media_type="image/png")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to generate image tile: {str(e)}")
+
+
+# --- 新增：算子单步调试与标注版本控制 API 接口 ---
+
+class ProcessStepRequest(BaseModel):
+    image_id: int
+    pipeline_configs: List[Dict[str, Any]]
+    step_index: int  # 执行到哪一步算子（从 0 开始计）
+
+@router.post("/process-step", dependencies=[Depends(heavy_rate_limiter)])
+async def process_image_step(req: ProcessStepRequest, request: Request):
+    """
+    单步算子调试预览接口，仅执行指定长度的前缀算子管道，便于前端精细化参数调优
     """
     config = get_config(request)
     db = get_db(request)
     
-    # 1. 查找全部未标注图片
-    all_imgs = db.get_all_images()
-    unlabeled_imgs = [img for img in all_imgs if img["status"] == "unlabeled"]
-    
-    if not unlabeled_imgs:
-        return {"status": "success", "recommendations": [], "message": "No unlabeled images left."}
+    image_info = db.get_image_by_id(req.image_id)
+    if not image_info:
+        raise HTTPException(status_code=404, detail="Image not found")
         
-    # 2. 定位微调模型路径，优先载入 best 分类模型，若无可载入底座默认权重
-    model_dir = config.get("storage.model_dir", "data/models")
-    best_pth = os.path.join(model_dir, "finetuned_model_best.pth")
+    local_path = image_info["local_path"]
     
-    # 默认回退（若未微调过或模型不存在，则直接按顺序返回，平滑兜底）
-    if not os.path.exists(best_pth):
-        return {
-            "status": "success", 
-            "recommendations": unlabeled_imgs[:10], 
-            "message": "No fine-tuned model found. Reverted to default database sequence."
-        }
-        
     try:
-        from src.inference.pytorch_adapter import PyTorchModelAdapter
-        # 实例化 PyTorch 推理器
-        adapter = PyTorchModelAdapter(
-            config, 
-            model_path=best_pth, 
-            backbone=config.get("models.local.pytorch.default_backbone", "resnet50"), 
-            model_type="classification"
-        )
+        # 1. 加载图片
+        img = cv2.imread(local_path)
+        if img is None:
+            raise ValueError("Failed to read image file.")
+            
+        # 2. 截断 pipeline 逻辑，只组装执行前 step_index + 1 个算子
+        truncated_configs = req.pipeline_configs[:req.step_index + 1]
         
-        recommend_list = []
-        for img in unlabeled_imgs:
-            try:
-                pred = adapter.predict_classification(img["local_path"])
-                score = pred.get("confidence", 0.5)
-                # 计算最迷惑值：越接近 0.5 越模糊
-                uncertainty = 1.0 - abs(score - 0.5) * 2.0
-                
-                recommend_list.append({
-                    "image": img,
-                    "uncertainty": round(uncertainty, 4),
-                    "label_suggest": pred.get("label", "")
-                })
-            except Exception:
-                recommend_list.append({
-                    "image": img,
-                    "uncertainty": 0.5,
-                    "label_suggest": ""
-                })
-                
-        # 3. 按不确定度从高到低排序，返回前 10 张最急需标注的图像
-        recommend_list.sort(key=lambda x: x["uncertainty"], reverse=True)
-        return {
-            "status": "success", 
-            "recommendations": [item["image"] for item in recommend_list[:10]],
-            "uncertainties": [item["uncertainty"] for item in recommend_list[:10]],
-            "message": "Successfully generated suggestions using active learning uncertainty sampling."
-        }
+        # 3. 构建并执行预处理管道
+        pipeline = ImageProcessingPipeline.from_config_list(config, truncated_configs, db=db)
+        processed_img = pipeline.execute(img)
+        
+        if processed_img is None:
+            return {"status": "filtered", "message": f"Image was filtered at step {req.step_index}.", "processed_image_path": None}
+            
+        # 4. 存入临时调试输出目录，返回图像文件路径
+        processed_dir = config.get("storage.processed_data_dir", "data/processed")
+        os.makedirs(processed_dir, exist_ok=True)
+        
+        step_filename = f"step_{req.step_index}_{image_info['filename']}"
+        processed_path = os.path.join(processed_dir, step_filename)
+        cv2.imwrite(processed_path, processed_img)
+        
+        return {"status": "success", "processed_image_path": processed_path}
     except Exception as e:
-        # 万一推理器载入失败，平滑降级，保障接口绝对不报错
-        print(f"Active learning dynamic inference failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Step processing failed: {str(e)}")
+
+
+@router.get("/images/{image_id}/annotations/history")
+async def get_annotation_history_endpoint(image_id: int, annotation_type: str, request: Request):
+    """
+    获取某张图片的历史标注版本记录以支持回滚
+    """
+    db = get_db(request)
+    try:
+        history = db.get_annotation_history(image_id, annotation_type)
+        return history
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch annotation history: {str(e)}")
+
+
+class RollbackRequest(BaseModel):
+    annotation_type: str
+    version: int
+
+@router.post("/images/{image_id}/annotations/rollback")
+async def rollback_annotation_version_endpoint(image_id: int, req: RollbackRequest, request: Request):
+    """
+    回滚至指定的标注历史版本，将其复写为新的当前活跃最大版本
+    """
+    db = get_db(request)
+    try:
+        success = db.rollback_annotation_version(image_id, req.annotation_type, req.version)
+        if not success:
+            raise HTTPException(status_code=400, detail="Target rollback version not found or rollback action failed.")
+        return {"status": "success", "message": f"Successfully rolled back to version {req.version}"}
+    except Exception as e:
+        if isinstance(e, HTTPException):
+            raise e
+        raise HTTPException(status_code=500, detail=f"Failed to rollback annotation: {str(e)}")
+
+
+class GrabCutRequest(BaseModel):
+    bbox: Optional[List[float]] = None      # 格式: [ymin, xmin, ymax, xmax]，归一化坐标
+    clicks: Optional[List[Dict[str, Any]]] = None  # 格式: [{"x": float, "y": float, "is_foreground": bool}]，归一化坐标
+
+@router.post("/images/{image_id}/grabcut", dependencies=[Depends(heavy_rate_limiter)])
+async def interact_grabcut(image_id: int, req: GrabCutRequest, request: Request):
+    """
+    交互式 GrabCut 前景分割，返回多边形顶点以适配半自动辅助标注
+    """
+    db = get_db(request)
+    config = get_config(request)
+    
+    image_info = db.get_image_by_id(image_id)
+    if not image_info:
+        raise HTTPException(status_code=404, detail="Image not found")
+        
+    local_path = image_info["local_path"]
+    import numpy as np
+    img = cv2.imread(local_path)
+    if img is None:
+        raise HTTPException(status_code=500, detail="Failed to read image file.")
+        
+    h, w = img.shape[:2]
+    
+    # 初始化 mask 和临时模型数据结构
+    mask = np.zeros((h, w), dtype=np.uint8)
+    bgd_model = np.zeros((1, 65), dtype=np.float64)
+    fgd_model = np.zeros((1, 65), dtype=np.float64)
+    
+    # 动态从全局配置读取参数，杜绝硬编码
+    iter_count = config.get("processors.grabcut.default_iter_count", 5)
+    
+    mode = cv2.GC_INIT_WITH_RECT
+    rect = (0, 0, w, h)
+    
+    # 1. 尝试使用 Bounding Box 初始化
+    if req.bbox and len(req.bbox) == 4:
+        ymin, xmin, ymax, xmax = req.bbox
+        x1 = max(0, min(w - 1, int(xmin * w)))
+        y1 = max(0, min(h - 1, int(ymin * h)))
+        x2 = max(0, min(w - 1, int(xmax * w)))
+        y2 = max(0, min(h - 1, int(ymax * h)))
+        rect = (x1, y1, max(1, x2 - x1), max(1, y2 - y1))
+    else:
+        # 如果没有传入 BBox 且有点击，我们使用 Mask 模式
+        if req.clicks:
+            mode = cv2.GC_INIT_WITH_MASK
+            # 将整张图的掩码默认设为 PR_BGD (可能背景)
+            mask.fill(cv2.GC_PR_BGD)
+        else:
+            # 默认自适应 BBox 比例选区
+            margin_ratio = config.get("processors.grabcut.default_margin_ratio", 0.05)
+            margin_w = max(1, int(w * margin_ratio))
+            margin_h = max(1, int(h * margin_ratio))
+            rect = (margin_w, margin_h, w - 2 * margin_w, h - 2 * margin_h)
+            
+    # 2. 合并 Clicks 交互点进行前景/背景的微调指导
+    if req.clicks:
+        for click in req.clicks:
+            cx = max(0, min(w - 1, int(click["x"] * w)))
+            cy = max(0, min(h - 1, int(click["y"] * h)))
+            is_fg = click.get("is_foreground", True)
+            
+            # 以点击坐标点为中心圆绘制种子区
+            radius = max(2, int(min(h, w) * 0.015))
+            val = cv2.GC_FGD if is_fg else cv2.GC_BGD
+            cv2.circle(mask, (cx, cy), radius, val, -1)
+            
+            if not req.bbox:
+                mode = cv2.GC_INIT_WITH_MASK
+                
+    # 3. 运行 OpenCV 物理分割求解器
+    try:
+        if mode == cv2.GC_INIT_WITH_RECT:
+            cv2.grabCut(img, mask, rect, bgd_model, fgd_model, iter_count, mode=cv2.GC_INIT_WITH_RECT)
+        else:
+            cv2.grabCut(img, mask, None, bgd_model, fgd_model, iter_count, mode=cv2.GC_INIT_WITH_MASK)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"GrabCut execution engine error: {str(e)}")
+        
+    # 4. 根据掩码提取出最终前景区域并寻找轮廓
+    bin_mask = np.where((mask == cv2.GC_FGD) | (mask == cv2.GC_PR_FGD), 255, 0).astype(np.uint8)
+    contours, _ = cv2.findContours(bin_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    
+    polygons = []
+    epsilon_ratio = config.get("processors.polygon_segmentation.default_epsilon_ratio", 0.02)
+    min_area = config.get("processors.polygon_segmentation.default_min_area", 100.0)
+    
+    for contour in contours:
+        if cv2.contourArea(contour) < min_area:
+            continue
+            
+        epsilon = epsilon_ratio * cv2.arcLength(contour, True)
+        approx = cv2.approxPolyDP(contour, epsilon, True)
+        
+        pts = []
+        for pt in approx:
+            px, py = pt[0]
+            # 归一化输出
+            pts.append([float(px / w), float(py / h)])
+            
+        if len(pts) >= 3:
+            polygons.append(pts)
+            
+    return {"status": "success", "polygons": polygons}
+
+
+@router.get("/images/{image_id}/consensus")
+async def get_image_consensus(
+    image_id: int,
+    request: Request,
+    v1: Optional[int] = None,
+    v2: Optional[int] = None
+):
+    """
+    计算并获取同张图像两个版本标注的共识冲突度报告。
+    """
+    db = get_db(request)
+    config = get_config(request)
+    
+    # 1. 查找历史标注版本
+    history = db.get_annotation_history(image_id, 'detection')
+    if not history:
+        history = db.get_annotation_history(image_id, 'segmentation')
+    if not history:
         return {
-            "status": "success", 
-            "recommendations": unlabeled_imgs[:10], 
-            "message": f"Active learning degraded fallback: {str(e)}"
+            "consensus_score": 1.0,
+            "conflicts": [],
+            "is_consensus": True,
+            "message": "当前没有发现可对比的多版本空间几何标注数据。"
         }
+        
+    # 2. 如果未指定版本号，自适应推导最新与次新版本
+    available_versions = [h["version"] for h in history]
+    if len(available_versions) < 2 and (v1 is None or v2 is None):
+        return {
+            "consensus_score": 1.0,
+            "conflicts": [],
+            "is_consensus": True,
+            "message": "该图像当前只有一个标注版本，无法进行多人共识冲突比对。"
+        }
+        
+    target_v1 = v1 if v1 is not None else available_versions[0]
+    target_v2 = v2 if v2 is not None else available_versions[1]
+    
+    # 3. 提取指定版本的标注列表
+    anns_v1 = []
+    anns_v2 = []
+    
+    for h in history:
+        if h["version"] == target_v1:
+            anns_v1 = h["annotations"]
+        if h["version"] == target_v2:
+            anns_v2 = h["annotations"]
+            
+    # 4. 执行共识评估
+    from src.processor.consensus_service import ConsensusEvaluator
+    evaluator = ConsensusEvaluator(config)
+    report = evaluator.evaluate_consensus(anns_v1, anns_v2)
+    
+    report["v1_version"] = target_v1
+    report["v2_version"] = target_v2
+    return report
+
+

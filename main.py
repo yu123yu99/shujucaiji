@@ -22,10 +22,76 @@ def create_app() -> FastAPI:
     from src.config.logger_config import configure_logging
     configure_logging()
 
+    from contextlib import asynccontextmanager
+    @asynccontextmanager
+    async def lifespan(fastapi_app: FastAPI):
+        # Startup phase
+        yield
+        # Shutdown phase (Graceful Shutdown)
+        print("Shutting down platform server gracefully...")
+        # 1. 释放所有残留的文件锁
+        try:
+            config_mgr = fastapi_app.state.config
+            gpu_lock_path = config_mgr.get("training.gpu_lock_file", "data/locks/finetune.lock")
+            locks_dir = os.path.dirname(os.path.abspath(gpu_lock_path))
+            if os.path.exists(locks_dir):
+                from src.config.file_lock import CrossPlatformFileLock
+                for filename in os.listdir(locks_dir):
+                    if filename.endswith(".lock"):
+                        lock_path = os.path.join(locks_dir, filename)
+                        try:
+                            test_lock = CrossPlatformFileLock(lock_path)
+                            if test_lock.acquire(timeout=0.1):
+                                test_lock.release()
+                            if os.path.exists(lock_path):
+                                os.remove(lock_path)
+                                print(f"Cleaned lock file on graceful shutdown: {filename}")
+                        except Exception:
+                            pass
+        except Exception as lock_ex:
+            print(f"Warning: Failed to cleanup locks during shutdown: {lock_ex}")
+
+        # 2. 将正在运行中的本地异步视频处理任务状态回滚为 failed
+        try:
+            db_mgr = fastapi_app.state.db
+            tasks = db_mgr.get_all_video_tasks()
+            for t in tasks:
+                if t["status"] == "processing":
+                    db_mgr.update_video_task(
+                        task_id=t["task_id"],
+                        status="failed",
+                        progress=t["progress"],
+                        message="Server shut down abruptly. Task terminated."
+                    )
+                    print(f"Aborted video processing task: {t['task_id']}")
+        except Exception as task_ex:
+            print(f"Warning: Failed to rollback processing tasks during shutdown: {task_ex}")
+
+        # 3. 将正在运行中的微调状态重置为 failed，防止死锁
+        try:
+            from src.trainer.celery_app import read_training_status, write_training_status
+            train_status = read_training_status()
+            if train_status and train_status.get("status") == "training":
+                write_training_status({
+                    "status": "failed",
+                    "current_epoch": train_status.get("current_epoch", 0),
+                    "total_epochs": train_status.get("total_epochs", 0),
+                    "loss": train_status.get("loss", 0.0),
+                    "accuracy": train_status.get("accuracy", 0.0),
+                    "val_loss": train_status.get("val_loss", 0.0),
+                    "val_accuracy": train_status.get("val_accuracy", 0.0),
+                    "message": "Server shut down abruptly. Fine-tuning terminated.",
+                    "save_path": ""
+                })
+                print("Reset training status to failed on graceful shutdown.")
+        except Exception as train_ex:
+            print(f"Warning: Failed to reset training status during shutdown: {train_ex}")
+
     app = FastAPI(
         title="智能数据爬取与标注处理平台后端 API",
         description="支持多源模型导入预标注、二值化滤波图像管道处理、异步微调反哺的后端服务系统",
-        version="1.0.0"
+        version="1.0.0",
+        lifespan=lifespan
     )
 
     # 1. 挂载全局配置文件（单例模式）
@@ -56,6 +122,27 @@ def create_app() -> FastAPI:
         })
     except Exception as ex:
         print(f"Warning: Failed to reset training status: {ex}")
+        
+    # 清理并消除崩盘残留的无主物理锁文件 (*.lock)，防止物理文件在 Locks 目录堆积
+    try:
+        gpu_lock_path = config.get("training.gpu_lock_file", "data/locks/finetune.lock")
+        locks_dir = os.path.dirname(os.path.abspath(gpu_lock_path))
+        if os.path.exists(locks_dir):
+            from src.config.file_lock import CrossPlatformFileLock
+            for filename in os.listdir(locks_dir):
+                if filename.endswith(".lock"):
+                    lock_path = os.path.join(locks_dir, filename)
+                    test_lock = CrossPlatformFileLock(lock_path)
+                    if test_lock.acquire():
+                        test_lock.release()
+                        try:
+                            if os.path.exists(lock_path):
+                                os.remove(lock_path)
+                                print(f"Cleaned orphaned lock file on startup: {filename}")
+                        except Exception:
+                            pass
+    except Exception as ex:
+        print(f"Warning: Failed to clean orphaned lock files on startup: {ex}")
 
     # 3. 配置跨域中间件 (便于前后端分离开发调试，动态从配置文件读取 CORS Origins 列表)
     origins = config.get("server.allow_origins", ["*"])

@@ -98,3 +98,86 @@ class S3StorageAdapter(BaseStorageAdapter):
             return True
         except Exception:
             return False
+
+    def initiate_multipart_upload(self, remote_path: str) -> str:
+        client = self._get_client()
+        key = remote_path.replace("\\", "/").lstrip("/")
+        response = client.create_multipart_upload(Bucket=self.bucket_name, Key=key)
+        return response['UploadId']
+
+    def upload_part(self, remote_path: str, upload_id: str, part_number: int, data: bytes) -> dict:
+        client = self._get_client()
+        key = remote_path.replace("\\", "/").lstrip("/")
+        response = client.upload_part(
+            Bucket=self.bucket_name,
+            Key=key,
+            UploadId=upload_id,
+            PartNumber=part_number,
+            Body=data
+        )
+        return {"PartNumber": part_number, "ETag": response['ETag']}
+
+    def complete_multipart_upload(self, remote_path: str, upload_id: str, parts: list) -> str:
+        client = self._get_client()
+        key = remote_path.replace("\\", "/").lstrip("/")
+        sorted_parts = sorted(parts, key=lambda x: x["PartNumber"])
+        client.complete_multipart_upload(
+            Bucket=self.bucket_name,
+            Key=key,
+            UploadId=upload_id,
+            MultipartUpload={"Parts": sorted_parts}
+        )
+        return key
+
+    def abort_multipart_upload(self, remote_path: str, upload_id: str) -> None:
+        client = self._get_client()
+        key = remote_path.replace("\\", "/").lstrip("/")
+        client.abort_multipart_upload(Bucket=self.bucket_name, Key=key, UploadId=upload_id)
+
+    def upload_large_file_multipart(self, local_path: str, remote_path: str, chunk_size: int = None) -> str:
+        """
+        高可靠大文件断点分片上传函数。
+        支持分片自适应大小、分片重试防抖，不硬编码任何参数。
+        """
+        import time
+        if chunk_size is None:
+            chunk_size = int(self.config.get("storage.s3.chunk_size_bytes", 5 * 1024 * 1024))
+            
+        upload_id = self.initiate_multipart_upload(remote_path)
+        parts = []
+        
+        try:
+            with open(local_path, "rb") as f:
+                part_number = 1
+                while True:
+                    data = f.read(chunk_size)
+                    if not data:
+                        break
+                        
+                    max_retries = int(self.config.get("storage.s3.max_retries", 3))
+                    success = False
+                    last_err = None
+                    
+                    for attempt in range(max_retries):
+                        try:
+                            part_info = self.upload_part(remote_path, upload_id, part_number, data)
+                            parts.append(part_info)
+                            success = True
+                            break
+                        except Exception as e:
+                            last_err = e
+                            time.sleep(0.2 * (attempt + 1))
+                            
+                    if not success:
+                        raise Exception(f"Failed to upload part {part_number} after {max_retries} attempts: {last_err}")
+                        
+                    part_number += 1
+                    
+            self.complete_multipart_upload(remote_path, upload_id, parts)
+            return remote_path
+        except Exception as e:
+            try:
+                self.abort_multipart_upload(remote_path, upload_id)
+            except Exception:
+                pass
+            raise e

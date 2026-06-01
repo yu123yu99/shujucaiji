@@ -2779,21 +2779,21 @@ export default function LidarPoint3DViewer({
               marginTop: '15px'
             }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '11px', color: '#ef4444', fontWeight: 'bold', borderBottom: '1px solid rgba(255,255,255,0.06)', paddingBottom: '5px', marginBottom: '8px', fontFamily: 'Orbitron, monospace' }}>
-                <span>🚀 DOWNSTREAM MODEL 3D EVALUATION | 下游感知模型对比大盘</span>
+                <span>🚀 下游感知模型三维评估与对比</span>
                 <span style={{ fontSize: '9px', background: 'rgba(239, 68, 68, 0.2)', padding: '1px 5px', borderRadius: '3px' }}>PointPillars / ONNX</span>
               </div>
               
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '10px', fontSize: '10px', color: 'rgba(255,255,255,0.7)', fontFamily: 'monospace' }}>
                 <div>
-                  <span style={{ color: 'rgba(255,255,255,0.4)' }}>真值 (Ground Truth): </span>
+                  <span style={{ color: 'rgba(255,255,255,0.4)' }}>真值 (标定框): </span>
                   <span style={{ color: '#00f6ff' }}>[{boxPos.x.toFixed(2)}, {boxPos.y.toFixed(2)}, {boxPos.z.toFixed(2)}]</span>
                 </div>
                 <div>
-                  <span style={{ color: 'rgba(255,255,255,0.4)' }}>推理预测 (Predict): </span>
+                  <span style={{ color: 'rgba(255,255,255,0.4)' }}>模型预测 (预测框): </span>
                   <span style={{ color: '#ef4444' }}>[{predBox.box_pos.x.toFixed(2)}, {predBox.box_pos.y.toFixed(2)}, {predBox.box_pos.z.toFixed(2)}]</span>
                 </div>
                 <div>
-                  <span style={{ color: 'rgba(255,255,255,0.4)' }}>预测尺寸 (w/h/d): </span>
+                  <span style={{ color: 'rgba(255,255,255,0.4)' }}>预测尺寸 (宽/长/高): </span>
                   <span>{predBox.box_size.w.toFixed(2)}x{predBox.box_size.h.toFixed(2)}x{predBox.box_size.d.toFixed(2)}</span>
                 </div>
                 <div>
@@ -2805,13 +2805,13 @@ export default function LidarPoint3DViewer({
               {/* 3D IoU 发光大盘 */}
               <div style={{ marginTop: '10px', background: 'rgba(0, 0, 0, 0.4)', padding: '8px 10px', borderRadius: '6px', border: '1px solid rgba(255,255,255,0.04)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <div>
-                  <div style={{ fontSize: '9px', color: 'rgba(255,255,255,0.4)' }}>三维重合度 3D IoU</div>
+                  <div style={{ fontSize: '9px', color: 'rgba(255,255,255,0.4)' }}>三维重合度 (3D IoU)</div>
                   <div style={{ fontSize: '18px', fontWeight: 'bold', color: iou3D >= 0.5 ? 'var(--accent-color)' : '#f59e0b', fontFamily: 'Orbitron, monospace', textShadow: iou3D >= 0.5 ? '0 0 10px rgba(16, 185, 129, 0.4)' : '0 0 10px rgba(245, 158, 11, 0.4)' }}>
                     {(iou3D * 100).toFixed(1)}%
                   </div>
                 </div>
                 <div style={{ fontSize: '10px', color: iou3D >= 0.5 ? 'var(--accent-color)' : '#f59e0b', textAlign: 'right' }}>
-                  {iou3D >= 0.7 ? "💎 契合度极佳 (Excellent)" : iou3D >= 0.5 ? "✓ 正常重叠 (Acceptable)" : "⚠️ 重叠率偏低 (Low Overlap)"}
+                  {iou3D >= 0.7 ? "💎 契合度极佳" : iou3D >= 0.5 ? "✓ 正常重叠" : "⚠️ 重合度偏低"}
                 </div>
               </div>
             </div>

@@ -38,3 +38,16 @@ logs/
 
 # 敏感的 API 配置文件，禁止提交
 data/api_keys.yaml
+
+# 系统硬件体检与自愈巡检报告
+data/reports/
+
+# 测试产生的临时垃圾物理目录及测试库
+tests/temp_*
+tests/debug_*
+tests/test_database*
+tests/*.db
+temp_test_cleanup/
+data/test_runs/
+data/test_runs_lock/
+data/test_*/

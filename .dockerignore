@@ -1,0 +1,37 @@
+# Keep production images small and avoid shipping local/test artifacts.
+tests/
+.codegraph/
+.git/
+.github/
+.gitignore
+.gitattributes
+.pytest_cache/
+__pycache__/
+*.db
+*.pyc
+*.pyo
+*.pyd
+
+# Runtime data and generated files are mounted at runtime.
+data/logs/*
+data/raw/*
+data/processed/*
+data/exports/*
+data/runs/*
+data/models/*
+data/temp_uploads/*
+data/temp_yolo_train/*
+data/test_runs/*
+data/test_runs_lock/*
+data/locks/*
+data/reports/*
+
+# The backend image only needs the built frontend assets.
+frontend/node_modules/
+frontend/src/
+frontend/public/
+frontend/eslint.config.js
+frontend/package.json
+frontend/package-lock.json
+frontend/vite.config.js
+frontend/README.md

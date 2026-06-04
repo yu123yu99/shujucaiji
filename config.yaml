@@ -1,316 +1,388 @@
-server:
-  host: "0.0.0.0"
-  port: 8000
-  debug: false
-  static_dir: "frontend/dist"
-  allow_origins: ["*"]
-  rate_limit:
-    enabled: true
-    requests_per_minute_common: 60
-    requests_per_minute_heavy: 5
-    keys:
-      "apikey_vip_level3": 3.0
-      "apikey_normal_level1": 1.0
-      "apikey_limited_level0": 0.2
-
-
-logging:
-  level: "INFO"
-  max_bytes: 10485760               # 单个日志文件最大大小 (10MB)
-  backup_count: 5                   # 日志滚动备份文件个数
-
-database:
-  db_type: "sqlite"  # sqlite, postgresql
-  sqlite_path: "data/database.db"
-  sqlite_timeout: 30.0
-  journal_mode: "WAL"
-  pool_size: 10                     # 连接池默认大小 (针对 pg 等有效)
-  max_overflow: 20                  # 连接池最大溢出数
-  pool_recycle: 1800                # 连接空闲回收秒数
-  pool_timeout: 30.0                # 连接池等待超时秒数 (针对 pg 等有效)
-  pool_pre_ping: true               # 连接取出前进行存活测试 (针对 pg 等有效)
-  sync_cooldown_seconds: 3.0        # BK-Tree 增量去重哈希同步数据库冷却时间 (秒)
-  max_retries: 5                    # 高并发写锁最大重试次数
-  retry_delay_seconds: 0.1          # 高并发写锁自适应重试基准延迟 (秒)
-  lock_timeout_seconds: 900.0       # 单人标注独占锁最大锁定超期时限 (秒)
-  shared_memory_name: "shujucaiji_bktree_shared"  # 降级共享内存块物理命名
-  shared_memory_size: 1048576       # 降级共享内存物理大小 (1MB)
-  shared_memory_lock_file: "data/locks/shared_memory.lock"  # 降级共享内存写进程互斥锁句柄路径
-  shm_lock_lease_seconds: 5.0
-
-
-
-storage:
-  type: "local"                    # 存储类型: local, s3
-  s3:
-    endpoint_url: "http://127.0.0.1:9000"
-    access_key: "minio_access_key"
-    secret_key: "minio_secret_key"
-    bucket_name: "shujucaiji"
-    region_name: "us-east-1"
-  raw_data_dir: "data/raw"         # 原始爬取数据保存路径
-  processed_data_dir: "data/processed" # 处理后数据保存路径
-  model_dir: "data/models"         # 模型权重存储路径
-  export_dir: "data/exports"       # 标注结果导出路径
-  runs_dir: "data/runs"             # 任务运行状态及临时进度保存路径
-  logs_dir: "data/logs"             # 系统运行日志输出保存路径
-  temp_yolo_train_dir: "data/temp_yolo_train" # 临时 YOLO 训练数据及增广文件生成路径
-  temp_upload_dir: "data/temp_uploads"       # 临时分片上传数据保存路径
-  cleanup:
-
-    enabled: true
-    interval_seconds: 3600          # 垃圾清理检测循环间隔 (秒)
-    file_max_age_seconds: 7200      # 临时文件最长存活时限 (秒)
-    preview_max_age_seconds: 900    # 衍生处理预览图最长存活时限 (秒)
-    orphan_safe_age_seconds: 1800   # 游离孤儿媒体文件物理删除前安全锁定时间 (秒)
-    temp_upload_max_age_seconds: 86400 # 临时分片上传目录最长存活时限 (24小时，秒)
-
-
-crawler:
-  headers:
-    User-Agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-  proxies: []  # 轮询代理列表，例如 ["http://127.0.0.1:7890"]
-  ua_pool:
-    - "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-    - "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Safari/537.36"
-    - "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:109.0) Gecko/20100101 Firefox/119.0"
-    - "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.1 Safari/605.1.15"
-    - "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Edg/120.0.0.0"
-  timeout_seconds: 15
-  max_retries: 3
-  delay_seconds: 1.0  # 爬取间隔，防止被封
-  retry_backoff_factor: 2.0
-  retry_initial_delay: 1.0
-  allowed_image_extensions: [".jpg", ".jpeg", ".png", ".webp", ".bmp"]
-  allowed_video_extensions: [".mp4", ".webm", ".avi", ".mov", ".mkv", ".ogg", ".m3u8"]
-  download_chunk_size: 8192
-  video_download_chunk_size: 1048576
-  max_videos_to_download: 5
-  m3u8:
-    enabled: true
-    max_workers: 4
-    ts_timeout_seconds: 10
-    ffmpeg_path: ""
-
-processors:
-  pipeline:
-    ignore_errors: false            # 处理流水线中遇到单个算子异常时是否忽略并继续执行（默认不忽略）
-    max_safe_pixels: 12000000       # 管道处理允许的最大安全像素数（例如 1200万像素，约 4000x3000），防大图假死
-  binarization:
-    default_threshold: 127
-    max_value: 255
-    type: "THRESH_BINARY" # THRESH_BINARY, THRESH_OTSU
-  mean_filter:
-    default_kernel_size: 3
-  median_filter:
-    default_kernel_size: 3
-  gaussian_blur:
-    default_kernel_size: 5
-    default_sigma: 1.0
-  canny_edge:
-    default_threshold1: 100
-    default_threshold2: 200
-  resize:
-    default_width: 640
-    default_height: 480
-  dehazing:
-    default_omega: 0.95
-    default_tmin: 0.1
-    dark_channel_size: 15
-    top_pixels_ratio: 0.001
-    bilateral_d: 9
-    bilateral_sigma_color: 0.1
-    bilateral_sigma_space: 15.0
-  grabcut:
-    default_margin_ratio: 0.05
-    default_iter_count: 5
-  polygon_segmentation:
-    default_epsilon_ratio: 0.02
-    default_min_area: 100.0
-    default_draw_contours: true
-  blur_detection:
-    default_threshold: 100.0
-    watermark_font: 0  # cv2.FONT_HERSHEY_SIMPLEX
-    watermark_color: [0, 0, 255]  # BGR 格式
-    watermark_x: 15
-    watermark_y: 35
-  duplicate_detection:
-    default_threshold: 5
-    global_deduplication: true
-    watermark_font: 0
-    watermark_color: [0, 165, 255]  # 警示橙色
-    watermark_x: 15
-    watermark_y: 75
-  histogram_matching:
-    default_reference_path: "data/reference.jpg"
-  super_resolution:
-    default_scale: 2.0
-    bilateral_d: 9
-    bilateral_sigma_color: 75.0
-    bilateral_sigma_space: 75.0
-    guided_radius: 8
-    guided_eps: 0.04
-    clahe_clip_limit: 2.0
-    clahe_grid_size: 8
-    bilateral_weight: 0.7
-    guided_weight: 0.3
-  video_processing:
-    async_acceleration: true
-    queue_size: 128
-    output_prefix: "proc_"
-    max_workers: 2                  # 本地线程池降级模式下的最大并发视频处理任务数
-    local_max_total_pixels: 500000000 # 本地降级模式单视频允许的最大像素总量限制（宽 * 高 * 总帧数，默认5亿），防系统被占满
-    local_adaptive_fps_step: 3        # 本地降级模式对超限大视频进行自适应抽稀处理的跳帧步长
-  perspective_transform:
-    default_width: 640
-    default_height: 480
-  hough_circles:
-    default_dp: 1
-    default_min_dist: 50
-    default_param1: 100
-    default_param2: 30
-    default_min_radius: 10
-    default_max_radius: 200
-    blur_kernel_size: 5
-    draw_circle_color: [34, 197, 94]
-    draw_circle_thickness: 2
-    draw_center_color: [0, 0, 255]
-    draw_center_radius: 2
-    draw_center_thickness: 3
-  ocr_enhance:
-    default_clip_limit: 3.0
-    default_tile_grid_size: 8
-    default_sharpen_strength: 1.5
-    gaussian_sigma: 3.0
-  reflection_removal:
-    default_threshold: 240
-    default_inpaint_radius: 5
-    morph_kernel_size: 3
-    dilate_iterations: 1
-  lidar:
-    default_voxel_size: 0.05
-    default_x_range: [-4.0, 4.0]
-    default_y_range: [-4.0, 4.0]
-    default_z_range: [-2.0, 2.0]
-
-models:
-  api:
-    default_provider: "openai" # openai, claude, domestic
-    rate_limit:
-      max_retries: 4             # 最大重试次数
-      backoff_factor: 2.0        # 指数退避倍数
-      initial_delay_seconds: 1.5 # 初始延迟等待秒数
-      request_delay_seconds: 0.8 # 连续请求之间的强制间隔秒数，防止瞬间触发 TPM/RPM
-      circuit_threshold: 5       # 熔断触发阈值（连续失败次数，防雪崩）
-      circuit_timeout: 60.0      # 熔断冷却时长（秒）
-    openai:
-      base_url: "https://api.openai.com/v1"
-      api_key: "YOUR_OPENAI_KEY"
-      model_name: "gpt-4o"
-    claude:
-      base_url: "https://api.anthropic.com/v1"
-      api_key: "YOUR_CLAUDE_KEY"
-      model_name: "claude-3-5-sonnet"
-    domestic:
-      base_url: "https://api.deepseek.com"
-      api_key: "YOUR_DEEPSEEK_KEY"
-      model_name: "deepseek-chat"
-  local:
-    pool_max_size: 2                  # 模型的全局 ModelPool 缓存池最大容量限制 (避免 OOM)
-    onnx:
-      providers: ["CPUExecutionProvider"] # CPUExecutionProvider, CUDAExecutionProvider
-      conf_threshold: 0.25
-      nms_threshold: 0.45
-      class_names: ["person", "bicycle", "car", "motorcycle", "airplane", "bus", "train", "truck", "boat", "traffic light", "fire hydrant", "stop sign", "parking meter", "bench", "bird", "cat", "dog", "horse", "sheep", "cow", "elephant", "bear", "zebra", "giraffe", "backpack", "umbrella", "handbag", "tie", "suitcase", "frisbee", "skis", "snowboard", "sports ball", "kite", "baseball bat", "baseball glove", "skateboard", "surfboard", "tennis racket", "bottle", "wine glass", "cup", "fork", "knife", "spoon", "bowl", "banana", "apple", "sandwich", "orange", "broccoli", "carrot", "hot dog", "pizza", "donut", "cake", "chair", "couch", "potted plant", "bed", "dining table", "toilet", "tv", "laptop", "mouse", "remote", "keyboard", "cell phone", "microwave", "oven", "toaster", "sink", "refrigerator", "book", "clock", "vase", "scissors", "teddy bear", "hair drier", "toothbrush"]
-    pytorch:
-      device: "cpu" # cpu, cuda
-      default_backbone: "resnet50"
-      weights_only: true # 安全选项，限制仅加载权重参数（防御反序列化漏洞攻击）
-
-training:
-  default_device: "cpu"
-  default_epochs: 10
-  default_batch_size: 8
-  default_learning_rate: 0.001
-  default_optimizer: "adam" # adam, sgd
-  normalization_mean: [0.485, 0.456, 0.406]
-  normalization_std: [0.229, 0.224, 0.225]
-  classification_img_size: 224
-  random_seed: 42
-  sgd_momentum: 0.9
-  sgd_weight_decay: 0.0001
-  yolo_imgsz: 640
-  auto_prelabel_batch_size: 20
-  onnx_quantization: true
-  disk_expansion_prevention: true  # 磁盘零膨胀防护：仅保留最佳 (best) 与最新 (last) 权重，防止膨胀
-  gpu_lock_file: "data/locks/finetune.lock"  # 核心微调与硬件互斥锁定句柄路径
-  prelabel_lock_file: "data/locks/prelabel.lock" # 批量预标注互斥锁定句柄路径
-  gpus: ["cuda:0"]  # 可选动态调度的 GPU 设备列表，为空或显卡不可用时自适应退化至默认设备
-  min_fine_tune_samples: 10  # 微调反哺训练所需的最低已标注样本数阈值，防小样本崩溃
-  minority_oversample_ratio: 2.0  # 极少数样本类的自适应数据增强过采样倍率
-  consensus_iou_threshold: 0.7    # 多人/多版本标注一致性共识 IoU 重合度冲突判定门限
-
-
-
-data_augmentation:
-  brightness_min: 0.8
-  brightness_max: 1.2
-  brightness_beta_min: -15
-  brightness_beta_max: 15
-  blur_kernel_choices: [3, 5]
-  noise_std: 5.0
-  flip_prob: 0.5
-
-celery:
-  broker_url: "redis://127.0.0.1:6379/0"
-  result_backend: "redis://127.0.0.1:6379/0"
-  task_ignore_result: false
-  task_acks_late: true
-  task_reject_on_worker_lost: true
-  worker_prefetch_multiplier: 1
-  task_track_started: true
-  broker_heartbeat: 10
-  max_retries: 3
-  retry_delay: 60
-
 active_learning:
+  candidate_multiplier: 10
   diversity_threshold: 8
-  similarity_filter_threshold: 0.90   # 图像相似度去重过滤比例 (0.90 对应汉明距离 <= 6.4)
-  candidate_multiplier: 10            # 候选集拉取规模放大倍数
-  max_candidates: 100                 # 最大候选推荐集大小，用于去重过滤
-
-
-processors:
-  tile_pyramid:
-    tile_size: 256                    # 高清大图金字塔切片物理像素尺寸
-
+  max_candidates: 100
+  similarity_filter_threshold: 0.9
 calibration:
+  K:
+    cx: 320
+    cy: 240
+    fx: 520
+    fy: 520
   T:
     x: 0.0
     y: 0.3
     z: -0.8
-  pitch: 12.0
-  K:
-    fx: 520
-    fy: 520
-    cx: 320
-    cy: 240
   groundZ: -1.5
-
+  pitch: 12.0
+  snap_threshold: 0.25
+celery:
+  broker_heartbeat: 10
+  broker_url: redis://127.0.0.1:6379/0
+  max_retries: 3
+  redis_reconnect_interval_seconds: 5.0
+  result_backend: redis://127.0.0.1:6379/0
+  retry_delay: 60
+  task_acks_late: true
+  task_ignore_result: false
+  task_reject_on_worker_lost: true
+  task_track_started: true
+  worker_prefetch_multiplier: 1
+crawler:
+  allowed_image_extensions:
+  - .jpg
+  - .jpeg
+  - .png
+  - .webp
+  - .bmp
+  allowed_video_extensions:
+  - .mp4
+  - .webm
+  - .avi
+  - .mov
+  - .mkv
+  - .ogg
+  - .m3u8
+  delay_seconds: 1.0
+  download_chunk_size: 8192
+  headers:
+    User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
+      like Gecko) Chrome/120.0.0.0 Safari/537.36
+  m3u8:
+    enabled: true
+    ffmpeg_path: ''
+    max_workers: 4
+    ts_timeout_seconds: 10
+  max_retries: 3
+  max_videos_to_download: 5
+  proxies: []
+  retry_backoff_factor: 2.0
+  retry_initial_delay: 1.0
+  timeout_seconds: 15
+  ua_pool:
+  - Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko)
+    Chrome/120.0.0.0 Safari/537.36
+  - Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like
+    Gecko) Chrome/119.0.0.0 Safari/537.36
+  - Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:109.0) Gecko/20100101 Firefox/119.0
+  - Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like
+    Gecko) Version/17.1 Safari/605.1.15
+  - Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko)
+    Chrome/120.0.0.0 Safari/537.36 Edg/120.0.0.0
+  video_download_chunk_size: 1048576
+data_augmentation:
+  blur_kernel_choices:
+  - 3
+  - 5
+  brightness_beta_max: 15
+  brightness_beta_min: -15
+  brightness_max: 1.2
+  brightness_min: 0.8
+  flip_prob: 0.5
+  noise_std: 5.0
+database:
+  allow_sqlite_fallback: false
+  db_type: postgresql
+  host: 127.0.0.1
+  journal_mode: WAL
+  lock_timeout_seconds: 900.0
+  max_overflow: 20
+  max_retries: 5
+  name: shujucaiji
+  password: YOUR_POSTGRES_PASSWORD
+  pool_pre_ping: true
+  pool_recycle: 1800
+  pool_size: 10
+  pool_timeout: 30.0
+  port: 5432
+  retry_delay_seconds: 0.1
+  shared_memory_lock_file: data/locks/shared_memory.lock
+  shared_memory_name: shujucaiji_bktree_shared
+  shared_memory_size: 1048576
+  shm_lock_lease_seconds: 5.0
+  sqlite_path: data/database.db
+  sqlite_timeout: 30.0
+  sync_cooldown_seconds: 3.0
+  user: postgres
 lidar_predictor:
-  model_path: "data/models/pointpillars.onnx"
+  classes:
+  - car
+  - pedestrian
+  - cyclist
   conf_threshold: 0.35
+  model_path: data/models/pointpillars.onnx
   nms_iou_threshold: 0.25
-  classes: ["car", "pedestrian", "cyclist"]
-
-temporal_aligner:
-  process_noise_cov: 0.05
-  measurement_noise_cov: 0.2
-  max_history_len: 20
-
 lidar_storage:
-  point_format: "bin" # bin (float32 x,y,z,i), ply, pcd
-  raw_pc_dir: "data/raw"
+  point_format: bin
+  raw_pc_dir: data/raw
+logging:
+  backup_count: 5
+  level: INFO
+  max_bytes: 10485760
+models:
+  api:
+    claude:
+      api_key: YOUR_CLAUDE_KEY
+      base_url: https://api.anthropic.com/v1
+      model_name: claude-3-5-sonnet
+    default_provider: openai
+    domestic:
+      api_key: YOUR_DEEPSEEK_KEY
+      base_url: https://api.deepseek.com
+      model_name: deepseek-chat
+    openai:
+      api_key: YOUR_OPENAI_KEY
+      base_url: https://api.openai.com/v1
+      model_name: gpt-4o
+    rate_limit:
+      backoff_factor: 2.0
+      circuit_threshold: 5
+      circuit_timeout: 60.0
+      initial_delay_seconds: 1.5
+      max_retries: 4
+      request_delay_seconds: 0.8
+  local:
+    onnx:
+      class_names:
+      - person
+      - bicycle
+      - car
+      - motorcycle
+      - airplane
+      - bus
+      - train
+      - truck
+      - boat
+      - traffic light
+      - fire hydrant
+      - stop sign
+      - parking meter
+      - bench
+      - bird
+      - cat
+      - dog
+      - horse
+      - sheep
+      - cow
+      - elephant
+      - bear
+      - zebra
+      - giraffe
+      - backpack
+      - umbrella
+      - handbag
+      - tie
+      - suitcase
+      - frisbee
+      - skis
+      - snowboard
+      - sports ball
+      - kite
+      - baseball bat
+      - baseball glove
+      - skateboard
+      - surfboard
+      - tennis racket
+      - bottle
+      - wine glass
+      - cup
+      - fork
+      - knife
+      - spoon
+      - bowl
+      - banana
+      - apple
+      - sandwich
+      - orange
+      - broccoli
+      - carrot
+      - hot dog
+      - pizza
+      - donut
+      - cake
+      - chair
+      - couch
+      - potted plant
+      - bed
+      - dining table
+      - toilet
+      - tv
+      - laptop
+      - mouse
+      - remote
+      - keyboard
+      - cell phone
+      - microwave
+      - oven
+      - toaster
+      - sink
+      - refrigerator
+      - book
+      - clock
+      - vase
+      - scissors
+      - teddy bear
+      - hair drier
+      - toothbrush
+      conf_threshold: 0.25
+      fitter_model_filename: bbox_fitter.onnx
+      high_cpu_threads_scale: 0.5
+      high_cpu_threshold: 80.0
+      inter_op_num_threads_max: 4
+      intra_op_num_threads_max: 4
+      nms_threshold: 0.45
+      providers:
+      - CPUExecutionProvider
+    pool_max_size: 2
+    pytorch:
+      default_backbone: resnet50
+      device: cpu
+      weights_only: true
+processors:
+  tile_pyramid:
+    tile_size: 256
+ros2:
+  fallback_simulation: true
+  marker_topic: /shujucaiji/labeled_bbox_markers
+  node_name: shujucaiji_lidar_node
+  pointcloud_topic: /sensing/lidar/pointcloud
+  publish_rate_hz: 10.0
+server:
+  allow_origins:
+  - '*'
+  bin_dir: bin
+  clean_zombie_locks_on_startup: false
+  debug: false
+  export_bbox_fitter_on_startup: true
+  host: 0.0.0.0
+  port: 8000
+  rate_limit:
+    enabled: true
+    keys:
+      apikey_limited_level0: 0.2
+      apikey_normal_level1: 1.0
+      apikey_vip_level3: 3.0
+    requests_per_minute_common: 60
+    requests_per_minute_heavy: 5
+  reset_training_status_on_startup: true
+  run_startup_health_checks: true
+  static_dir: frontend/dist
+secrets:
+  api_keys_path: data/api_keys.yaml
+storage:
+  cleanup:
+    developer_artifacts:
+      cache_cooldown_seconds: 7200
+      cache_dir_names:
+      - __pycache__
+      - .pytest_cache
+      cache_exclude_markers:
+      - .git
+      - .gemini
+      - venv
+      - Anaconda
+      cache_root: .
+      enabled: false
+      test_dir_cooldown_seconds: 60
+      test_dir_name_markers:
+      - temp_test_
+      - test_runs
+      test_file_cooldown_seconds: 600
+      test_file_extensions:
+      - .db
+      test_file_name_markers:
+      - test_cleanup
+      test_file_prefixes:
+      - test_database
+      test_run_dirs:
+      - data/test_runs
+      - data/test_runs_lock
+      tests_dir: tests
+    enabled: true
+    file_max_age_seconds: 7200
+    interval_seconds: 3600
+    orphan_safe_age_seconds: 1800
+    preview_max_age_seconds: 900
+    temp_upload_max_age_seconds: 86400
+    reports_to_keep: 3
+  export_dir: data/exports
+  logs_dir: data/logs
+  model_dir: data/models
+  processed_data_dir: data/processed
+  raw_data_dir: data/raw
+  reports_dir: data/reports
+  runs_dir: data/runs
+  s3:
+    access_key: YOUR_S3_ACCESS_KEY
+    bucket_name: shujucaiji
+    endpoint_url: http://127.0.0.1:9000
+    region_name: us-east-1
+    secret_key: YOUR_S3_SECRET_KEY
+  temp_upload_dir: data/temp_uploads
+  temp_yolo_train_dir: data/temp_yolo_train
+  type: local
+  integrity:
+    report_limit: 200
+  upload:
+    allowed_model_extensions:
+    - .onnx
+    - .pth
+    - .pt
+    chunk_size_bytes: 5242880
+    max_total_size_bytes: 0
+temporal_aligner:
+  calib_noise_cov: 0.001
+  max_history_len: 20
+  measurement_noise_cov: 0.2
+  process_noise_cov: 0.05
+training:
+  auto_prelabel_batch_size: 20
+  classification_img_size: 224
+  consensus_iou_threshold: 0.7
+  default_batch_size: 8
+  default_device: cpu
+  default_epochs: 10
+  default_learning_rate: 0.001
+  default_optimizer: adam
+  disk_expansion_prevention: true
+  gpu_lock_file: data/locks/finetune.lock
+  gpus:
+  - cuda:0
+  min_fine_tune_samples: 10
+  min_free_ram_gb: 2.0
+  scheduler_poll_interval_seconds: 5.0
+  minority_oversample_ratio: 2.0
+  normalization_mean:
+  - 0.485
+  - 0.456
+  - 0.406
+  normalization_std:
+  - 0.229
+  - 0.224
+  - 0.225
+  onnx_quantization: true
+  prelabel_lock_file: data/locks/prelabel.lock
+  random_seed: 42
+  sgd_momentum: 0.9
+  sgd_weight_decay: 0.0001
+  yolo_imgsz: 640
+  clip_grad_max_norm: 10.0
+  onnx_opset_version: 12
+  keep_models: 3
+  min_class_count: 5
+  class_count_ratio: 0.5
+  yolo_workers: 0
+  peft:
+    enabled: true
+    lora_r: 8
+    lora_alpha: 16
+    lora_dropout: 0.05
+    lora_bias: "none"
+    modules_to_save:
+      - "fc"
+      - "classifier"
 
-
-
+quantization:
+  max_eval_images: 10
+  output_suffix: "_quant_int8"
+  weight_type: "QUInt8"

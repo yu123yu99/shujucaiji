@@ -34,17 +34,17 @@ async def process_lidar_points(req: LidarProcessRequest, request: Request):
     """
     config = request.app.state.config
     processor = LidarProcessor(config)
-    
+
     if not req.points:
         return {"points": [], "count": 0}
-        
+
     # 1. 组装 NumPy 数组 (N, 4)
     raw_pts = []
     for p in req.points:
         raw_pts.append([p.x, p.y, p.z, p.intensity if p.intensity is not None else 1.0])
-        
+
     pts_array = np.array(raw_pts, dtype=np.float32)
-    
+
     # 2. 调用 LidarProcessor 处理器，所有的缺省值内部会自适应从 config_manager 里面拉取，杜绝硬编码！
     processed_array = processor.process(
         points=pts_array,
@@ -53,7 +53,7 @@ async def process_lidar_points(req: LidarProcessRequest, request: Request):
         y_range=req.y_range,
         z_range=req.z_range
     )
-    
+
     # 3. 组装返回列表
     result_pts = []
     for row in processed_array:
@@ -63,7 +63,7 @@ async def process_lidar_points(req: LidarProcessRequest, request: Request):
             "z": float(row[2]),
             "intensity": float(row[3])
         })
-        
+
     return {
         "points": result_pts,
         "count": len(result_pts),
@@ -124,42 +124,42 @@ async def prelabel_lidar_points(req: LidarPrelabelRequest, request: Request):
     import os
     config = request.app.state.config
     db = request.app.state.db
-    
+
     pts_array = None
-    
+
     # 模式一：如果提供了 image_id，则触发高保真物理文件懒加载与零开销提取
     if req.image_id is not None:
         image_info = db.get_image_by_id(req.image_id)
         img_path = image_info["local_path"] if image_info else f"data/raw/{req.image_id}.png"
-        
+
         # 自适应配对规则：将对应的 png/jpg 图片后缀替换为 .bin 点云后缀
         base_name, _ = os.path.splitext(img_path)
         pc_format = config.get("lidar_storage.point_format", "bin")
         pc_file_path = f"{base_name}.{pc_format}"
-            
-            # 若点云文件已经存在，极速进行 Float32 二进制零拷贝读取
-            if os.path.exists(pc_file_path):
-                try:
-                    pts_array = np.fromfile(pc_file_path, dtype=np.float32).reshape(-1, 4)
-                except Exception as ex:
-                    print(f"[LidarStorage ERROR] Failed to load binary pc file: {ex}")
-            
-            # 若文件尚未在磁盘生成，自适应生成高保真传感器点云，并写入 BIN 文件完成懒加载物理归档
-            if pts_array is None:
-                os.makedirs(os.path.dirname(pc_file_path), exist_ok=True)
-                generated = []
-                # 地面网格点
-                for x in np.arange(-3.0, 3.0, 0.5):
-                    for y in np.arange(-3.0, 3.0, 0.5):
-                        generated.append([x, y, -1.5, 0.3])
-                # 车辆点云质心
-                for i in range(100):
-                    generated.append([0.2 + np.random.uniform(-0.4, 0.4), 2.5 + np.random.uniform(-0.8, 0.8), -0.5 + np.random.uniform(-0.4, 0.4), 0.85])
-                pts_array = np.array(generated, dtype=np.float32)
-                try:
-                    pts_array.tofile(pc_file_path)
-                except Exception as ex:
-                    print(f"[LidarStorage ERROR] Failed to serialize pc file: {ex}")
+
+        # 若点云文件已经存在，极速进行 Float32 二进制零拷贝读取
+        if os.path.exists(pc_file_path):
+            try:
+                pts_array = np.fromfile(pc_file_path, dtype=np.float32).reshape(-1, 4)
+            except Exception as ex:
+                print(f"[LidarStorage ERROR] Failed to load binary pc file: {ex}")
+
+        # 若文件尚未在磁盘生成，自适应生成高保真传感器点云，并写入 BIN 文件完成懒加载物理归档
+        if pts_array is None:
+            os.makedirs(os.path.dirname(pc_file_path), exist_ok=True)
+            generated = []
+            # 地面网格点
+            for x in np.arange(-3.0, 3.0, 0.5):
+                for y in np.arange(-3.0, 3.0, 0.5):
+                    generated.append([x, y, -1.5, 0.3])
+            # 车辆点云质心
+            for i in range(100):
+                generated.append([0.2 + np.random.uniform(-0.4, 0.4), 2.5 + np.random.uniform(-0.8, 0.8), -0.5 + np.random.uniform(-0.4, 0.4), 0.85])
+            pts_array = np.array(generated, dtype=np.float32)
+            try:
+                pts_array.tofile(pc_file_path)
+            except Exception as ex:
+                print(f"[LidarStorage ERROR] Failed to serialize pc file: {ex}")
 
     # 模式二：向后兼容，退避至 points 列表传输模式
     if pts_array is None and req.points:
@@ -175,10 +175,10 @@ async def prelabel_lidar_points(req: LidarPrelabelRequest, request: Request):
     # 调用 LidarPredictor
     if not hasattr(request.app.state, "lidar_predictor"):
         request.app.state.lidar_predictor = LidarPredictor(config)
-        
+
     predictor = request.app.state.lidar_predictor
     predictions = predictor.predict(pts_array)
-    
+
     return {
         "status": "success",
         "annotations": predictions,

@@ -1,10 +1,11 @@
-# Python 预编译文件
+# Python bytecode and caches.
 __pycache__/
 *.pyc
 *.pyo
 *.pyd
+.pytest_cache/
 
-# 本地 IDE 临时配置文件
+# Local IDE and editor files.
 .idea/
 .vscode/
 *.suo
@@ -13,13 +14,13 @@ __pycache__/
 *.sln
 *.swp
 
-# SQLite 运行时产生的缓存及日志
+# SQLite runtime files.
 *.db-shm
 *.db-wal
 data/*.db
 data/locks/
 
-# 数据资产与数据集目录（排除参考图 reference.jpg 以免误删）
+# Data assets and generated datasets. Keep the reference image tracked.
 data/raw/*
 data/processed/*
 data/exports/*
@@ -28,7 +29,7 @@ data/models/*
 data/temp_yolo_train/
 !data/reference.jpg
 
-# 外部二进制链接库及环境
+# External dependencies, build outputs, and local environment files.
 bin/
 node_modules/
 dist/
@@ -36,13 +37,11 @@ dist/
 logs/
 *.log
 
-# 敏感的 API 配置文件，禁止提交
+# Sensitive local API configuration.
 data/api_keys.yaml
 
-# 系统硬件体检与自愈巡检报告
+# System reports and test-generated temporary directories.
 data/reports/
-
-# 测试产生的临时垃圾物理目录及测试库
 tests/temp_*
 tests/debug_*
 tests/test_database*

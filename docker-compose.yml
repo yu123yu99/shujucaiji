@@ -1,0 +1,128 @@
+services:
+  # Production relational database with persistent storage.
+  db:
+    image: postgres:15-alpine
+    container_name: shujucaiji_db
+    restart: always
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD before starting docker compose}
+      POSTGRES_DB: ${POSTGRES_DB:-shujucaiji}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    expose:
+      - "5432"
+
+  # Redis cache and distributed queue.
+  redis-master:
+    image: redis:7-alpine
+    container_name: shujucaiji_redis_master
+    restart: always
+    ports:
+      - "6379:6379"
+
+  redis-slave:
+    image: redis:7-alpine
+    container_name: shujucaiji_redis_slave
+    restart: always
+    command: redis-server --replicaof redis-master 6379
+    depends_on:
+      - redis-master
+    expose:
+      - "6379"
+
+  redis-sentinel-1:
+    image: redis:7-alpine
+    container_name: shujucaiji_sentinel_1
+    restart: always
+    command: redis-server --port 26379 --sentinel monitor mymaster redis-master 6379 2 --sentinel down-after-milliseconds mymaster 3000 --sentinel failover-timeout mymaster 6000 --sentinel parallel-syncs mymaster 1
+    depends_on:
+      - redis-master
+      - redis-slave
+    expose:
+      - "26379"
+
+  redis-sentinel-2:
+    image: redis:7-alpine
+    container_name: shujucaiji_sentinel_2
+    restart: always
+    command: redis-server --port 26379 --sentinel monitor mymaster redis-master 6379 2 --sentinel down-after-milliseconds mymaster 3000 --sentinel failover-timeout mymaster 6000 --sentinel parallel-syncs mymaster 1
+    depends_on:
+      - redis-master
+      - redis-slave
+    expose:
+      - "26379"
+
+  redis-sentinel-3:
+    image: redis:7-alpine
+    container_name: shujucaiji_sentinel_3
+    restart: always
+    command: redis-server --port 26379 --sentinel monitor mymaster redis-master 6379 2 --sentinel down-after-milliseconds mymaster 3000 --sentinel failover-timeout mymaster 6000 --sentinel parallel-syncs mymaster 1
+    depends_on:
+      - redis-master
+      - redis-slave
+    expose:
+      - "26379"
+
+  # FastAPI web service.
+  app:
+    build:
+      context: .
+      target: final
+    container_name: shujucaiji_app
+    restart: always
+    depends_on:
+      - db
+      - redis-master
+      - redis-sentinel-1
+    environment:
+      - REDIS_URL=redis+sentinel://redis-sentinel-1:26379,redis-sentinel-2:26379,redis-sentinel-3:26379/mymaster/0
+      - DATABASE_DB_TYPE=postgresql
+      - DATABASE_HOST=db
+      - DATABASE_PORT=5432
+      - DATABASE_USER=${POSTGRES_USER:-postgres}
+      - DATABASE_PASSWORD=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD before starting docker compose}
+      - DATABASE_NAME=${POSTGRES_DB:-shujucaiji}
+    volumes:
+      - ./data:/app/data
+    expose:
+      - "8000"
+
+  # Celery async worker.
+  celery_worker:
+    build:
+      context: .
+      target: final
+    container_name: shujucaiji_worker
+    restart: always
+    command: python -m celery -A src.trainer.celery_app worker --loglevel=info
+    depends_on:
+      - redis-master
+      - redis-sentinel-1
+      - db
+    environment:
+      - REDIS_URL=redis+sentinel://redis-sentinel-1:26379,redis-sentinel-2:26379,redis-sentinel-3:26379/mymaster/0
+      - DATABASE_DB_TYPE=postgresql
+      - DATABASE_HOST=db
+      - DATABASE_PORT=5432
+      - DATABASE_USER=${POSTGRES_USER:-postgres}
+      - DATABASE_PASSWORD=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD before starting docker compose}
+      - DATABASE_NAME=${POSTGRES_DB:-shujucaiji}
+    volumes:
+      - ./data:/app/data
+
+  # Nginx reverse proxy and frontend host.
+  web:
+    image: nginx:alpine
+    container_name: shujucaiji_nginx
+    restart: always
+    ports:
+      - "80:80"
+    volumes:
+      - ./frontend/dist:/usr/share/nginx/html
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - app
+
+volumes:
+  pg_data:

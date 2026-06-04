@@ -8,13 +8,44 @@ def is_redis_available(broker_url: str) -> bool:
     """自动检测 Redis MQ 是否可用"""
     try:
         parsed = urlparse(broker_url)
-        host = parsed.hostname or "127.0.0.1"
-        port = parsed.port or 6379
+        if parsed.scheme == "redis+sentinel":
+            first_node = parsed.netloc.split(",", 1)[0]
+            host, port_text = first_node.rsplit(":", 1) if ":" in first_node else (first_node, "26379")
+            port = int(port_text)
+        else:
+            host = parsed.hostname or "127.0.0.1"
+            port = parsed.port or 6379
         s = socket.create_connection((host, port), timeout=1.0)
         s.close()
         return True
     except Exception:
         return False
+
+class TrainingTaskDispatcher:
+    """Dispatch fine-tuning tasks to Celery or a local fallback thread."""
+
+    _waiting_queue = []
+    _queue_lock = threading.Lock()
+    _worker_thread = None
+    _queue_wakeup = threading.Event()
+
+    def __init__(self, config: ConfigManager):
+        self.config = config
+        self.broker_url = config.get("celery.broker_url", "redis://127.0.0.1:6379/0")
+
+    @classmethod
+    def reset_local_queue(cls, wait: bool = True, timeout: float = 1.0) -> None:
+        with cls._queue_lock:
+            cls._waiting_queue.clear()
+            worker = cls._worker_thread
+            cls._queue_wakeup.set()
+
+        if wait and worker and worker.is_alive() and worker is not threading.current_thread():
+            worker.join(timeout=timeout)
+
+        with cls._queue_lock:
+            if cls._worker_thread and not cls._worker_thread.is_alive():
+                cls._worker_thread = None
 
     @staticmethod
     def select_optimal_gpu(config: ConfigManager) -> str:

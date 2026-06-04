@@ -2,6 +2,7 @@ import os
 import yaml
 import threading
 from typing import Any, Dict
+from urllib.parse import unquote, urlparse
 
 class ConfigManager:
     _instance = None
@@ -14,10 +15,44 @@ class ConfigManager:
         return cls._instance
 
     def __init__(self, config_path: str = "config.yaml"):
-        self.api_keys_path = "data/api_keys.yaml"
         # 确保只加载一次
         if not self._config:
             self.load_config(config_path)
+
+    def _get_from_mapping(self, data: Dict[str, Any], key_path: str, default: Any = None) -> Any:
+        value: Any = data
+        for key in key_path.split("."):
+            if isinstance(value, dict) and key in value:
+                value = value[key]
+            else:
+                return default
+        return value
+
+    def _resolve_api_keys_path(self) -> str:
+        path = os.getenv("API_KEYS_PATH") or self._get_from_mapping(self._config, "secrets.api_keys_path")
+        if not path:
+            raise ValueError("Missing required configuration: secrets.api_keys_path or API_KEYS_PATH")
+        return path
+
+    def _get_database_url_value(self, key_path: str) -> Any:
+        database_url = os.getenv("DATABASE_URL")
+        if not database_url or not key_path.startswith("database."):
+            return None
+
+        parsed = urlparse(database_url)
+        scheme = (parsed.scheme or "").split("+", 1)[0].lower()
+        if scheme == "postgres":
+            scheme = "postgresql"
+
+        url_values = {
+            "database.db_type": scheme or None,
+            "database.host": parsed.hostname,
+            "database.port": parsed.port,
+            "database.user": unquote(parsed.username) if parsed.username is not None else None,
+            "database.password": unquote(parsed.password) if parsed.password is not None else None,
+            "database.name": unquote(parsed.path.lstrip("/")) if parsed.path else None,
+        }
+        return url_values.get(key_path)
 
     def _merge_dicts(self, dict1: dict, dict2: dict) -> None:
         """深度合并两个字典"""
@@ -30,16 +65,17 @@ class ConfigManager:
     def load_config(self, config_path: str) -> None:
         if not os.path.exists(config_path):
             raise FileNotFoundError(f"Configuration file not found at: {os.path.abspath(config_path)}")
-        
+
         with open(config_path, "r", encoding="utf-8") as f:
             try:
                 self._config = yaml.safe_load(f) or {}
             except yaml.YAMLError as e:
                 raise ValueError(f"Error parsing YAML configuration file: {e}")
-                
+
         # 增量加载并合并敏感 API 配置
-        if os.path.exists(self.api_keys_path):
-            with open(self.api_keys_path, "r", encoding="utf-8") as f:
+        api_keys_path = self._resolve_api_keys_path()
+        if os.path.exists(api_keys_path):
+            with open(api_keys_path, "r", encoding="utf-8") as f:
                 try:
                     local_keys = yaml.safe_load(f) or {}
                     self._merge_dicts(self._config, local_keys)
@@ -49,15 +85,45 @@ class ConfigManager:
     def get(self, key_path: str, default: Any = None) -> Any:
         """
         通过以点分隔的路径获取配置项，例如: get("server.host")
+        优先支持从环境变量加载以防范硬编码泄露敏感信息，例如 server.host -> SERVER_HOST。
+        同时支持常见标准的环境变量名。
         """
-        keys = key_path.split(".")
-        value = self._config
-        for key in keys:
-            if isinstance(value, dict) and key in value:
-                value = value[key]
-            else:
-                return default
-        return value
+        # 1. 优先映射常见大模型的标准环境变量名
+        standard_env_mappings = {
+            "models.api.openai.api_key": "OPENAI_API_KEY",
+            "models.api.claude.api_key": "CLAUDE_API_KEY",
+            "models.api.domestic.api_key": "DEEPSEEK_API_KEY",
+            "celery.broker_url": "REDIS_URL",
+            "celery.result_backend": "REDIS_URL",
+        }
+        if key_path in standard_env_mappings:
+            env_val_std = os.getenv(standard_env_mappings[key_path])
+            if env_val_std is not None:
+                return env_val_std
+
+        # 2. 转换点分隔路径为标准环境变量格式，例如 server.port -> SERVER_PORT
+        env_key = key_path.replace(".", "_").upper()
+        env_val = os.getenv(env_key)
+        if env_val is not None:
+            # 基础类型自适应转换
+            if env_val.lower() == "true":
+                return True
+            if env_val.lower() == "false":
+                return False
+            try:
+                if "." in env_val:
+                    return float(env_val)
+                return int(env_val)
+            except ValueError:
+                return env_val
+
+        # 3. 兼容 Docker / PaaS 常见的统一数据库连接串注入。
+        database_url_value = self._get_database_url_value(key_path)
+        if database_url_value is not None:
+            return database_url_value
+
+        # 4. 回退从内存 YAML 配置中读取
+        return self._get_from_mapping(self._config, key_path, default)
 
     @property
     def raw_config(self) -> Dict[str, Any]:
@@ -92,7 +158,8 @@ class ConfigManager:
             api_config = self.get("models.api", {})
             if not api_config:
                 return
-                
-            os.makedirs(os.path.dirname(self.api_keys_path), exist_ok=True)
-            with open(self.api_keys_path, "w", encoding="utf-8") as f:
+
+            api_keys_path = self._resolve_api_keys_path()
+            os.makedirs(os.path.dirname(api_keys_path), exist_ok=True)
+            with open(api_keys_path, "w", encoding="utf-8") as f:
                 yaml.safe_dump({"models": {"api": api_config}}, f, default_flow_style=False, allow_unicode=True)

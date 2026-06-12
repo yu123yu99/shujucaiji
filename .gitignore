@@ -42,6 +42,9 @@ data/api_keys.yaml
 
 # System reports and test-generated temporary directories.
 data/reports/
+data/backups/
+data/quarantine/
+frontend/test-results/
 tests/temp_*
 tests/debug_*
 tests/test_database*

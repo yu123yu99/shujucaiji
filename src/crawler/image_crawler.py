@@ -7,6 +7,7 @@ from urllib.parse import urljoin, urlparse
 from typing import List
 from src.config.config_manager import ConfigManager
 from src.crawler.base_crawler import BaseCrawler
+from src.security.http_client import SafeHttpClient, iter_content_limited, read_text_limited
 
 class GeneralImageCrawler(BaseCrawler):
     """
@@ -24,6 +25,9 @@ class GeneralImageCrawler(BaseCrawler):
         self.max_retries = self.config.get("crawler.max_retries", 3)
         self.retry_backoff_factor = self.config.get("crawler.retry_backoff_factor", 2.0)
         self.retry_initial_delay = self.config.get("crawler.retry_initial_delay", 1.0)
+        self.http_client = SafeHttpClient(self.config)
+        self.max_html_bytes = int(self.config.get("crawler.security.max_html_bytes"))
+        self.max_image_bytes = int(self.config.get("crawler.security.max_image_bytes"))
         
         # 允许的图片扩展名，从全局配置动态读取，消除硬编码
         self.allowed_extensions = set(self.config.get("crawler.allowed_image_extensions", ['.jpg', '.jpeg', '.png', '.webp', '.bmp']))
@@ -87,9 +91,22 @@ class GeneralImageCrawler(BaseCrawler):
             try:
                 headers = self._get_random_headers()
                 proxies = self._get_random_proxy()
-                response = requests.get(url, headers=headers, proxies=proxies, timeout=self.timeout)
+                response = self.http_client.get(
+                    url,
+                    headers=headers,
+                    proxies=proxies,
+                    timeout=self.timeout,
+                    stream=True,
+                )
                 if response.status_code == 200:
-                    return response.text
+                    try:
+                        return read_text_limited(
+                            response,
+                            chunk_size=int(self.config.get("crawler.download_chunk_size")),
+                            max_bytes=self.max_html_bytes,
+                        )
+                    finally:
+                        response.close()
                 print(f"Failed to fetch {url}, status code: {response.status_code}")
             except requests.RequestException as e:
                 print(f"Attempt {attempt + 1} failed for {url}: {e}")
@@ -172,13 +189,23 @@ class GeneralImageCrawler(BaseCrawler):
                 proxies = self._get_random_proxy()
                 
                 # 开启 stream=True 进行流式下载，支持部分读取熔断
-                response = requests.get(img_url, headers=headers, proxies=proxies, timeout=self.timeout, stream=True)
+                response = self.http_client.get(
+                    img_url,
+                    headers=headers,
+                    proxies=proxies,
+                    timeout=self.timeout,
+                    stream=True,
+                )
                 if response.status_code == 200:
                     chunk_size = int(self.config.get("crawler.download_chunk_size", 8192))
                     
                     # 1. 预读取首部前置字节用于快速解码去重
                     pre_data = bytearray()
-                    response_iterator = response.iter_content(chunk_size=chunk_size)
+                    response_iterator = iter_content_limited(
+                        response,
+                        chunk_size=chunk_size,
+                        max_bytes=self.max_image_bytes,
+                    )
                     
                     for chunk in response_iterator:
                         pre_data.extend(chunk)
@@ -226,8 +253,9 @@ class GeneralImageCrawler(BaseCrawler):
                         except Exception:
                             pass
                             
+                    response.close()
                     return local_path
-            except requests.RequestException:
+            except (requests.RequestException, ValueError):
                 if attempt < self.max_retries - 1:
                     sleep_time = self.retry_initial_delay * (self.retry_backoff_factor ** attempt)
                     sleep_time = sleep_time * (0.9 + 0.2 * random.random())

@@ -19,6 +19,9 @@ calibration:
 celery:
   broker_heartbeat: 10
   broker_url: redis://127.0.0.1:6379/0
+  debug_status_logging: false
+  heartbeat_interval: 5.0
+  heartbeat_timeout: 30.0
   max_retries: 3
   redis_reconnect_interval_seconds: 5.0
   result_backend: redis://127.0.0.1:6379/0
@@ -27,6 +30,8 @@ celery:
   task_ignore_result: false
   task_reject_on_worker_lost: true
   task_track_started: true
+  telemetry:
+    gpu_device_index: 0
   worker_prefetch_multiplier: 1
 crawler:
   allowed_image_extensions:
@@ -58,6 +63,15 @@ crawler:
   proxies: []
   retry_backoff_factor: 2.0
   retry_initial_delay: 1.0
+  security:
+    allow_private_networks: false
+    allowed_ports:
+    - 80
+    - 443
+    max_redirects: 3
+    max_html_bytes: 4194304
+    max_image_bytes: 52428800
+    max_video_bytes: 2147483648
   timeout_seconds: 15
   ua_pool:
   - Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko)
@@ -82,6 +96,12 @@ data_augmentation:
   noise_std: 5.0
 database:
   allow_sqlite_fallback: false
+  backup_dir: data/backups
+  expiring_status_prefixes:
+  - export_status_
+  export_status_prefix: export_status_
+  status_retention_seconds: 604800
+  task_recovery_timeout_seconds: 900
   db_type: postgresql
   host: 127.0.0.1
   journal_mode: WAL
@@ -249,12 +269,21 @@ ros2:
   publish_rate_hz: 10.0
 server:
   allow_origins:
-  - '*'
+  - http://127.0.0.1:5173
+  - http://localhost:5173
+  allowed_hosts:
+  - 127.0.0.1
+  - localhost
+  - testserver
+  auth:
+    enabled: false
+    api_key: YOUR_SYSTEM_API_KEY
+    admin_api_key: YOUR_SYSTEM_ADMIN_API_KEY
   bin_dir: bin
   clean_zombie_locks_on_startup: false
   debug: false
   export_bbox_fitter_on_startup: true
-  host: 0.0.0.0
+  host: 127.0.0.1
   port: 8000
   rate_limit:
     enabled: true
@@ -266,6 +295,11 @@ server:
     requests_per_minute_heavy: 5
   reset_training_status_on_startup: true
   run_startup_health_checks: true
+  public_model_files:
+  - bbox_fitter.onnx
+  - bbox_fitter.onnx.data
+  security_headers:
+    content_security_policy: "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' ws: wss:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
   static_dir: frontend/dist
 secrets:
   api_keys_path: data/api_keys.yaml
@@ -281,8 +315,23 @@ storage:
       - .gemini
       - venv
       - Anaconda
+      cache_enabled: false
       cache_root: .
       enabled: false
+      protected_file_extensions:
+      - .py
+      - .pyi
+      - .md
+      - .yaml
+      - .yml
+      - .json
+      - .toml
+      - .ts
+      - .tsx
+      - .js
+      - .jsx
+      - .css
+      - .html
       test_dir_cooldown_seconds: 60
       test_dir_name_markers:
       - temp_test_
@@ -303,6 +352,20 @@ storage:
     interval_seconds: 3600
     orphan_safe_age_seconds: 1800
     preview_max_age_seconds: 900
+    quarantine:
+      enabled: true
+      dir: data/quarantine
+      audit_log: data/logs/cleanup_audit.jsonl
+      retention_seconds: 604800
+      managed_root_keys:
+      - storage.raw_data_dir
+      - storage.processed_data_dir
+      - storage.export_dir
+      - storage.runs_dir
+      - storage.temp_upload_dir
+      - storage.temp_yolo_train_dir
+      - storage.reports_dir
+      - storage.model_dir
     temp_upload_max_age_seconds: 86400
     reports_to_keep: 3
   export_dir: data/exports
@@ -324,12 +387,29 @@ storage:
   integrity:
     report_limit: 200
   upload:
+    allowed_image_extensions:
+    - .jpg
+    - .jpeg
+    - .png
+    - .webp
+    - .bmp
     allowed_model_extensions:
     - .onnx
     - .pth
     - .pt
+    allowed_video_extensions:
+    - .mp4
+    - .webm
+    - .avi
+    - .mov
+    - .mkv
+    - .ogg
+    - .m3u8
     chunk_size_bytes: 5242880
-    max_total_size_bytes: 0
+    fingerprint_prefix_bytes: 10485760
+    max_total_size_bytes: 2147483648
+    max_video_size_bytes: 2147483648
+    stream_chunk_size_bytes: 1048576
 temporal_aligner:
   calib_noise_cov: 0.001
   max_history_len: 20
@@ -365,6 +445,7 @@ training:
   random_seed: 42
   sgd_momentum: 0.9
   sgd_weight_decay: 0.0001
+  task_watchdog_timeout_seconds: 45.0
   yolo_imgsz: 640
   clip_grad_max_norm: 10.0
   onnx_opset_version: 12

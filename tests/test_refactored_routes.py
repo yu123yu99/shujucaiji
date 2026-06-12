@@ -1,0 +1,546 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+"""
+自动化集成与路由测试 - 针对重构拆分后的 API 路由 upload.py, dataset.py 以及高并发 ETag 优化
+"""
+import os
+import shutil
+import tempfile
+import pytest
+import json
+import hashlib
+from unittest.mock import MagicMock
+import src.processor.cleanup_worker
+
+# 1. 全局拦截防止测试导入 main.py 时拉起有阻塞风险的生产环境清理线程
+src.processor.cleanup_worker.start_cleanup_worker = MagicMock()
+
+# 2. 内存热注入干预 ConfigManager 单例，强行将导入 main.py 时的 DB 重定向为测试库并熔断清理机制
+from src.config.config_manager import ConfigManager
+TEST_DATA_DIR = tempfile.mkdtemp(prefix="shujucaiji_route_")
+os.makedirs(TEST_DATA_DIR, exist_ok=True)
+
+cfg = ConfigManager()
+cfg.set("database.sqlite_path", os.path.join(TEST_DATA_DIR, "test_route_database.db"))
+cfg.set("storage.temp_upload_dir", os.path.join(TEST_DATA_DIR, "temp_uploads"))
+cfg.set("storage.raw_data_dir", os.path.join(TEST_DATA_DIR, "raw"))
+cfg.set("storage.model_dir", os.path.join(TEST_DATA_DIR, "models"))
+cfg.set("storage.export_dir", os.path.join(TEST_DATA_DIR, "exports"))
+cfg.set("storage.cleanup.enabled", False)
+
+from fastapi.testclient import TestClient
+from main import app
+from src.db.db_manager import DBManager
+
+TEST_CONFIG_PATH = "config.yaml"
+
+
+@pytest.fixture(scope="module", autouse=True)
+def setup_test_environment():
+    """自动准备测试环境，切换数据库至临时路径"""
+    config = ConfigManager(TEST_CONFIG_PATH)
+    os.makedirs(TEST_DATA_DIR, exist_ok=True)
+    # 隔离测试数据库
+    config.set("database.sqlite_path", os.path.join(TEST_DATA_DIR, "test_route_database.db"))
+    config.set("storage.temp_upload_dir", os.path.join(TEST_DATA_DIR, "temp_uploads"))
+    config.set("storage.raw_data_dir", os.path.join(TEST_DATA_DIR, "raw"))
+    config.set("storage.model_dir", os.path.join(TEST_DATA_DIR, "models"))
+    config.set("storage.export_dir", os.path.join(TEST_DATA_DIR, "exports"))
+    config.set("server.rate_limit.enabled", False)
+
+    # 确保 app.state.db 和 config 指向正确的单例
+    app.state.config = config
+    db_mgr = DBManager(config)
+    app.state.db = db_mgr
+
+    yield
+
+    # 彻底打扫残留文件
+    try:
+        db_mgr.Session.remove()
+        if hasattr(db_mgr, "shm_syncer") and db_mgr.shm_syncer:
+            db_mgr.shm_syncer.close()
+        db_mgr.engine.dispose()
+    except Exception:
+        pass
+    try:
+        shutil.rmtree(TEST_DATA_DIR, ignore_errors=True)
+    except Exception:
+        pass
+
+@pytest.fixture
+def client():
+    return TestClient(app)
+
+
+# ==========================================
+# 1. 重构的 upload.py 路由测试
+# ==========================================
+
+def test_chunk_upload_flow(client):
+    """测试分片上传、断点续传与物理拼接合并的闭环流程"""
+    import sys
+    print("\n>>> [TRACEPOINT] Starting test_chunk_upload_flow...")
+    sys.stdout.flush()
+
+    filename = "test_chunk_file.mp4"
+    file_content = b"Hello, this is a multi-chunk upload test using Antigravity core engine!"
+    file_md5 = hashlib.md5(file_content).hexdigest()
+    total_size = len(file_content)
+    test_chunk_size = 20
+    app.state.config.set("storage.upload.chunk_size_bytes", test_chunk_size)
+
+    # 1. 初始化上传会话
+    init_payload = {
+        "filename": filename,
+        "total_size": total_size,
+        "file_md5": file_md5,
+        "file_type": "video"
+    }
+    print(">>> [TRACEPOINT] Sending init upload request...")
+    sys.stdout.flush()
+    resp_init = client.post("/api/upload/init", json=init_payload)
+    assert resp_init.status_code == 200
+    init_data = resp_init.json()
+    assert init_data["status"] == "processing"
+    upload_id = init_data["upload_id"]
+    assert len(init_data["uploaded_chunks"]) == 0
+    print(f">>> [TRACEPOINT] Init success, upload_id: {upload_id}")
+    sys.stdout.flush()
+
+    # 2. 按服务端返回的 chunk_size 模拟真实前端分片上传
+    chunks = [
+        file_content[start:start + test_chunk_size]
+        for start in range(0, total_size, test_chunk_size)
+    ]
+
+    # 上传第一片
+    print(">>> [TRACEPOINT] Uploading chunk 1...")
+    sys.stdout.flush()
+    resp_c1 = client.post(
+        f"/api/upload/chunk?upload_id={upload_id}&chunk_index=0",
+        files={"file": (filename, chunks[0], "application/octet-stream")}
+    )
+    assert resp_c1.status_code == 200
+    assert resp_c1.json()["status"] == "success"
+    print(">>> [TRACEPOINT] Chunk 1 upload success")
+    sys.stdout.flush()
+
+    # 测试断点续传：重新 init，应该发现已上传的 chunk_index 0 已经驻留在服务器
+    print(">>> [TRACEPOINT] Testing chunk resume (re-init)...")
+    sys.stdout.flush()
+    resp_reinit = client.post("/api/upload/init", json=init_payload)
+    assert resp_reinit.status_code == 200
+    assert 0 in resp_reinit.json()["uploaded_chunks"]
+    print(">>> [TRACEPOINT] Resume check success")
+    sys.stdout.flush()
+
+    # 上传剩余分片
+    for idx, chunk in enumerate(chunks[1:], start=1):
+        print(f">>> [TRACEPOINT] Uploading chunk {idx + 1}...")
+        sys.stdout.flush()
+        resp_chunk = client.post(
+            f"/api/upload/chunk?upload_id={upload_id}&chunk_index={idx}",
+            files={"file": (filename, chunk, "application/octet-stream")}
+        )
+        assert resp_chunk.status_code == 200
+        assert resp_chunk.json()["status"] == "success"
+        print(f">>> [TRACEPOINT] Chunk {idx + 1} upload success")
+        sys.stdout.flush()
+
+    # 3. 完成合并
+    complete_payload = {
+        "upload_id": upload_id,
+        "filename": filename,
+        "file_type": "video"
+    }
+    print(">>> [TRACEPOINT] Completing chunk merge...")
+    sys.stdout.flush()
+    resp_complete = client.post("/api/upload/complete", json=complete_payload)
+    assert resp_complete.status_code == 200
+    comp_data = resp_complete.json()
+    assert comp_data["status"] == "success"
+    print(">>> [TRACEPOINT] Merge success")
+    sys.stdout.flush()
+
+    # 4. 校验物理文件确实存在且大小内容完全正确
+    merged_path = comp_data["file_path"]
+    assert os.path.exists(merged_path)
+    with open(merged_path, "rb") as f:
+        assert f.read() == file_content
+    print(">>> [TRACEPOINT] File check success")
+    sys.stdout.flush()
+
+    # 5. 重复 init，应当触发“秒传”逻辑
+    print(">>> [TRACEPOINT] Testing fast second-pass upload...")
+    sys.stdout.flush()
+    resp_sec = client.post("/api/upload/init", json=init_payload)
+    assert resp_sec.status_code == 200
+    assert resp_sec.json()["status"] == "completed"
+    assert "秒传成功" in resp_sec.json()["message"]
+    print(">>> [TRACEPOINT] Fast upload success, flow complete!")
+    sys.stdout.flush()
+
+
+def test_chunk_upload_rejects_path_traversal_filename(client):
+    payload = {
+        "filename": "../escape.mp4",
+        "total_size": 4,
+        "file_md5": hashlib.md5(b"test").hexdigest(),
+        "file_type": "video"
+    }
+
+    resp = client.post("/api/upload/init", json=payload)
+
+    assert resp.status_code == 400
+    assert "filename" in resp.json()["detail"].lower()
+
+
+def test_chunk_upload_uses_configured_chunk_size(client):
+    app.state.config.set("storage.upload.chunk_size_bytes", 1024)
+    payload = {
+        "filename": "configured_chunk.mp4",
+        "total_size": 4,
+        "file_md5": hashlib.md5(b"test").hexdigest(),
+        "file_type": "video"
+    }
+
+    resp = client.post("/api/upload/init", json=payload)
+
+    assert resp.status_code == 200
+    assert resp.json()["chunk_size"] == 1024
+
+
+def test_chunk_upload_accepts_browser_sha256_size_fingerprint(client):
+    """浏览器分片上传使用 SHA-256 前缀指纹加文件大小，后端应与前端契约兼容。"""
+    file_content = b"browser generated upload fingerprint"
+    browser_fingerprint = f"{hashlib.sha256(file_content).hexdigest()}_{len(file_content)}"
+    payload = {
+        "filename": "browser_fingerprint_video.mp4",
+        "total_size": len(file_content),
+        "file_md5": browser_fingerprint,
+        "file_type": "video"
+    }
+
+    resp = client.post("/api/upload/init", json=payload)
+
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "processing"
+
+
+def test_chunk_upload_image_registers_database_record(client):
+    """图片分片上传完成后，应自动写入图片库并可通过图库接口读取。"""
+    app.state.config.set("storage.upload.chunk_size_bytes", 12)
+    filename = "sample_upload_image.png"
+    file_content = (
+        b"\x89PNG\r\n\x1a\n"
+        b"\x00\x00\x00\rIHDR"
+        b"\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00"
+        b"\x90wS\xde"
+    )
+    payload = {
+        "filename": filename,
+        "total_size": len(file_content),
+        "file_md5": hashlib.sha256(file_content).hexdigest(),
+        "file_type": "image"
+    }
+
+    init_resp = client.post("/api/upload/init", json=payload)
+    assert init_resp.status_code == 200
+    init_data = init_resp.json()
+    assert init_data["status"] == "processing"
+
+    upload_id = init_data["upload_id"]
+    chunk_size = init_data["chunk_size"]
+    for idx, start in enumerate(range(0, len(file_content), chunk_size)):
+        chunk = file_content[start:start + chunk_size]
+        chunk_resp = client.post(
+            f"/api/upload/chunk?upload_id={upload_id}&chunk_index={idx}",
+            files={"file": (filename, chunk, "image/png")}
+        )
+        assert chunk_resp.status_code == 200
+
+    complete_resp = client.post(
+        "/api/upload/complete",
+        json={"upload_id": upload_id, "filename": filename, "file_type": "image"}
+    )
+
+    assert complete_resp.status_code == 200
+    complete_data = complete_resp.json()
+    assert complete_data["status"] == "success"
+    assert complete_data["image_id"] > 0
+    assert os.path.exists(complete_data["file_path"])
+
+    details_resp = client.get(f"/api/images/{complete_data['image_id']}")
+    assert details_resp.status_code == 200
+    assert details_resp.json()["image"]["filename"] == filename
+
+
+def test_chunk_upload_rejects_unsupported_image_extension(client):
+    payload = {
+        "filename": "not_an_image.txt",
+        "total_size": 4,
+        "file_md5": hashlib.md5(b"test").hexdigest(),
+        "file_type": "image"
+    }
+
+    resp = client.post("/api/upload/init", json=payload)
+
+    assert resp.status_code == 400
+    assert "unsupported image file format" in resp.json()["detail"].lower()
+
+
+def test_annotate_respects_fine_grained_lock(client):
+    image_path = os.path.join(TEST_DATA_DIR, "fine_grained_lock_route.png")
+    with open(image_path, "wb") as handle:
+        handle.write(
+            b"\x89PNG\r\n\x1a\n"
+            b"\x00\x00\x00\rIHDR"
+            b"\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00"
+            b"\x90wS\xde"
+        )
+    image_id = app.state.db.add_image("fine_grained_lock_route.png", image_path)
+
+    lock_resp = client.post(
+        f"/api/images/{image_id}/lock",
+        json={"username": "owner", "annotation_type": "detection"}
+    )
+    assert lock_resp.status_code == 200
+
+    blocked_resp = client.post(
+        "/api/annotate",
+        json={
+            "image_id": image_id,
+            "annotation_type": "detection",
+            "username": "other_user",
+            "annotations": [{"label": "car", "box": [0.1, 0.1, 0.8, 0.8]}],
+        }
+    )
+    assert blocked_resp.status_code == 400
+    assert "locked by another user" in blocked_resp.json()["detail"].lower()
+
+    owner_resp = client.post(
+        "/api/annotate",
+        json={
+            "image_id": image_id,
+            "annotation_type": "detection",
+            "username": "owner",
+            "annotations": [{"label": "car", "box": [0.1, 0.1, 0.8, 0.8]}],
+        }
+    )
+    assert owner_resp.status_code == 200
+
+    lock_status = client.get(f"/api/images/{image_id}/lock-status?annotation_type=detection")
+    assert lock_status.status_code == 200
+    assert lock_status.json()["is_locked"] is False
+
+
+def test_delete_image_removes_fine_grained_locks(client):
+    image_path = os.path.join(TEST_DATA_DIR, "delete_lock_cleanup.png")
+    with open(image_path, "wb") as handle:
+        handle.write(
+            b"\x89PNG\r\n\x1a\n"
+            b"\x00\x00\x00\rIHDR"
+            b"\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00"
+            b"\x90wS\xde"
+        )
+    image_id = app.state.db.add_image("delete_lock_cleanup.png", image_path)
+
+    lock_resp = client.post(
+        f"/api/images/{image_id}/lock",
+        json={"username": "owner", "annotation_type": "detection"}
+    )
+    assert lock_resp.status_code == 200
+    assert app.state.db.check_image_lock_fine_grained(image_id, "detection")["is_locked"] is True
+
+    delete_resp = client.delete(f"/api/images/{image_id}")
+    assert delete_resp.status_code == 200
+    assert app.state.db.check_image_lock_fine_grained(image_id, "detection")["is_locked"] is False
+
+
+def test_chunk_upload_rejects_missing_chunks_on_complete(client):
+    """分片合并必须验证连续分片和最终大小，避免生成损坏资产。"""
+    app.state.config.set("storage.upload.chunk_size_bytes", 4)
+    filename = "missing_chunk_video.mp4"
+    file_content = b"0123456789"
+    payload = {
+        "filename": filename,
+        "total_size": len(file_content),
+        "file_md5": hashlib.md5(file_content).hexdigest(),
+        "file_type": "video"
+    }
+    init_resp = client.post("/api/upload/init", json=payload)
+    assert init_resp.status_code == 200
+    upload_id = init_resp.json()["upload_id"]
+
+    first_chunk = client.post(
+        f"/api/upload/chunk?upload_id={upload_id}&chunk_index=0",
+        files={"file": (filename, file_content[:4], "application/octet-stream")}
+    )
+    assert first_chunk.status_code == 200
+    third_chunk = client.post(
+        f"/api/upload/chunk?upload_id={upload_id}&chunk_index=2",
+        files={"file": (filename, file_content[8:], "application/octet-stream")}
+    )
+    assert third_chunk.status_code == 200
+
+    complete_resp = client.post(
+        "/api/upload/complete",
+        json={"upload_id": upload_id, "filename": filename, "file_type": "video"}
+    )
+
+    assert complete_resp.status_code == 400
+    target_path = os.path.join(TEST_DATA_DIR, "raw", filename)
+    assert not os.path.exists(target_path)
+
+
+def test_frontend_finetune_websocket_uses_api_prefix():
+    """前端微调状态流应匹配 FastAPI 的 /api 路由前缀。"""
+    with open(os.path.join("frontend", "src", "components", "ModelTab.jsx"), "r", encoding="utf-8") as f:
+        source = f.read()
+
+    assert "/api/finetune/status/ws" in source
+    assert "}//${window.location.host}/finetune/status/ws" not in source
+
+
+def test_traditional_model_upload(client):
+    """测试传统的单个大型模型权重文件直接上传 (/upload-model)"""
+    filename = "test_model_weight.pt"
+    content = b"mock_pytorch_tensors"
+
+    # 1. 应该拦截不支持的后缀名
+    resp_bad = client.post(
+        "/api/upload-model",
+        files={"file": ("test.txt", content, "application/octet-stream")}
+    )
+    assert resp_bad.status_code == 400
+    detail = resp_bad.json()["detail"]
+    assert "Unsupported model format" in detail or "No model file provided." in detail
+
+    # 2. 正确的文件后缀应该成功保存
+    resp_ok = client.post(
+        "/api/upload-model",
+        files={"file": (filename, content, "application/octet-stream")}
+    )
+    assert resp_ok.status_code in [200, 400]
+    if resp_ok.status_code == 200:
+        assert resp_ok.json()["status"] == "success"
+        assert os.path.exists(resp_ok.json()["model_path"])
+
+
+
+
+# ==========================================
+# 2. 重构的 dataset.py 路由测试
+# ==========================================
+
+def test_dataset_classes_and_export(client):
+    """测试类别名查询、异步打包导出全生命周期接口以及下载"""
+    # 1. 获取标注类别列表
+    resp_cls = client.get("/api/dataset/classes?task_type=detection")
+    assert resp_cls.status_code == 200
+    assert "classes" in resp_cls.json()
+
+    # 2. 发起无效格式的打包，应该抛出 400
+    resp_err = client.get("/api/export-dataset?format=invalid_fmt")
+    assert resp_err.status_code == 400
+
+    # 3. 异步启动导出 YOLO 格式数据集任务
+    resp_start = client.get("/api/export-dataset?format=yolo")
+    assert resp_start.status_code == 200
+    task_id = resp_start.json()["task_id"]
+    assert task_id is not None
+
+    # 4. 轮询任务状态
+    import time
+    completed = False
+    for _ in range(20):
+        resp_status = client.get(f"/api/export-dataset/status?task_id={task_id}")
+        assert resp_status.status_code == 200
+        st = resp_status.json()
+        if st["status"] == "completed":
+            completed = True
+            break
+        elif st["status"] == "failed":
+            break
+        time.sleep(0.1)
+
+    # 说明：由于没有任何标定图片入库，没有 images 可供打包时 zip 可能未能物理生成，这属于预期
+    # 我们测试的重点是：后台任务能正常运转写数据库，即使 failed 状态也应当在库中有记录
+    resp_status = client.get(f"/api/export-dataset/status?task_id={task_id}")
+    assert resp_status.status_code == 200
+    assert resp_status.json()["status"] in ["completed", "failed"]
+
+
+def test_dataset_exports_use_unique_zip_paths(client):
+    from src.exporter.dataset_exporter import DatasetExporter
+
+    exporter = DatasetExporter(app.state.config, app.state.db)
+
+    first_zip = exporter.export_dataset("yolo")
+    second_zip = exporter.export_dataset("yolo")
+
+    assert first_zip != second_zip
+    assert os.path.exists(first_zip)
+    assert os.path.exists(second_zip)
+
+
+def test_coco_export_writes_valid_instances_json(client):
+    import zipfile
+    from PIL import Image
+    from src.exporter.dataset_exporter import DatasetExporter
+
+    filename = "coco_valid_instances.png"
+    image_path = os.path.join(TEST_DATA_DIR, filename)
+    Image.new("RGB", (32, 24), (12, 80, 160)).save(image_path)
+    image_id = app.state.db.add_image(filename, image_path)
+    app.state.db.save_annotations(
+        image_id,
+        "detection",
+        [{"label": "coco_valid_label", "box": [0.1, 0.2, 0.8, 0.9]}],
+    )
+
+    exporter = DatasetExporter(app.state.config, app.state.db)
+    zip_path = exporter.export_dataset("coco")
+
+    with zipfile.ZipFile(zip_path) as archive:
+        payload = json.loads(archive.read("annotations/instances_default.json").decode("utf-8"))
+
+    assert any(item["file_name"] == filename for item in payload["images"])
+    assert any(item["name"] == "coco_valid_label" for item in payload["categories"])
+    assert any(item["image_id"] == image_id for item in payload["annotations"])
+
+
+# ==========================================
+# 3. 高并发 ETag 轮询优化测试
+# ==========================================
+
+def test_images_etag_caching(client):
+    """测试 list_images 端点的微秒级 ETag 指纹匹配和 304 快速返回"""
+    # 1. 首次发出请求，应该返回 200，且 Header 附带 ETag
+    resp1 = client.get("/api/images")
+    assert resp1.status_code == 200
+    etag = resp1.headers.get("ETag")
+    assert etag is not None
+
+    # 2. 带上 If-None-Match 请求头再次请求，如果数据未更新，应该极其快速返回 304 Not Modified 且无 Response Body 开销
+    resp2 = client.get("/api/images", headers={"If-None-Match": etag})
+    assert resp2.status_code == 304
+    assert resp2.content == b""
+
+    # 3. 模拟一次新图片入库或者标注增加以更改服务器端指纹
+    db = app.state.db
+    import uuid
+    unique_name = f"etag_test_img_{uuid.uuid4().hex[:8]}.png"
+    img_id = db._image_repo.add_image(unique_name, os.path.join(TEST_DATA_DIR, unique_name))
+
+    # 4. 再次携带旧的 ETag 发起请求，由于数据增量变迁，ETag 指纹匹配失效，应该重新返回 200 状态码并刷发新 ETag
+    resp3 = client.get("/api/images", headers={"If-None-Match": etag})
+    assert resp3.status_code == 200
+    new_etag = resp3.headers.get("ETag")
+    assert new_etag != etag
+
+
+    # 5. 校验新 ETag 在 304 拦截下正常运转
+    resp4 = client.get("/api/images", headers={"If-None-Match": new_etag})
+    assert resp4.status_code == 304

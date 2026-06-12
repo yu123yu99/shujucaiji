@@ -1,8 +1,317 @@
 import React, { useState } from 'react';
+import { gsap } from 'gsap';
 import { apiService } from '../services/api';
 
 /**
+ * 局部高能无感图片懒加载卡片组件
+ */
+const LazyImage = ({ src, alt, className }) => {
+  const [isIntersecting, setIsIntersecting] = useState(false);
+  const [imageLoaded, setImageLoaded] = useState(false);
+  const [ref, setRef] = useState(null);
+  const imgRef = React.useRef(null);
+
+  React.useEffect(() => {
+    if (!ref) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) {
+        setIsIntersecting(true);
+        observer.unobserve(ref);
+      }
+    }, { rootMargin: '100px' });
+    observer.observe(ref);
+    return () => observer.disconnect();
+  }, [ref]);
+
+  const handleImageLoad = () => {
+    setImageLoaded(true);
+    if (imgRef.current) {
+      gsap.fromTo(imgRef.current,
+        { opacity: 0, scale: 1.05 },
+        { opacity: 1, scale: 1, duration: 0.25, ease: 'power2.out', force3D: true }
+      );
+    }
+  };
+
+  return (
+    <div ref={setRef} style={{ width: '100%', height: '100%', minHeight: '130px', display: 'flex', position: 'relative', overflow: 'hidden' }}>
+      {isIntersecting && (
+        <img
+          ref={imgRef}
+          src={src}
+          alt={alt}
+          className={className}
+          onLoad={handleImageLoad}
+          style={{
+            opacity: imageLoaded ? 1 : 0,
+            width: '100%',
+            height: '100%',
+            objectFit: 'cover',
+            display: 'block'
+          }}
+          onError={(e) => {
+            e.currentTarget.style.display = 'none';
+            const card = e.currentTarget.closest('.image-card') || e.currentTarget.parentElement;
+            const fallback = card.querySelector('.crawler-image-fallback');
+            if (fallback) fallback.style.display = 'flex';
+            setImageLoaded(true);
+          }}
+        />
+      )}
+      {!imageLoaded && (
+        <div
+          className="shimmer-placeholder"
+          style={{
+            position: 'absolute',
+            inset: 0,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            width: '100%',
+            height: '100%',
+            minHeight: '130px'
+          }}
+        >
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1" style={{ opacity: 0.25 }}>
+            <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
+            <circle cx="8.5" cy="8.5" r="1.5"/>
+            <polyline points="21 15 16 10 5 21"/>
+          </svg>
+        </div>
+      )}
+    </div>
+  );
+};
+
+/**
+ * 局部高能无感图片卡片懒渲染组件（实现纯前端画廊虚拟滚动）
+ */
+const LazyImageCard = ({ img, alMode, isLockedActive, onImageSelected }) => {
+  const [isIntersecting, setIsIntersecting] = React.useState(false);
+  const [ref, setRef] = React.useState(null);
+
+  React.useEffect(() => {
+    if (!ref) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) {
+        setIsIntersecting(true);
+        observer.unobserve(ref);
+      }
+    }, { rootMargin: '200px' });
+    observer.observe(ref);
+    return () => observer.disconnect();
+  }, [ref]);
+
+  if (!isIntersecting) {
+    return (
+      <div
+        ref={setRef}
+        className="image-card placeholder-card shimmer-placeholder"
+        style={{
+          minHeight: '160px',
+          borderRadius: '8px',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: '8px'
+        }}
+      >
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="rgba(168, 85, 247, 0.4)" strokeWidth="1.5">
+          <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/>
+          <polyline points="3.27 6.96 12 12.01 20.73 6.96"/>
+          <line x1="12" y1="22.08" x2="12" y2="12"/>
+        </svg>
+        <span style={{ fontSize: '9px', color: 'rgba(168, 85, 247, 0.4)', fontFamily: 'monospace' }}>LOADING CELL...</span>
+      </div>
+    );
+  }
+
+  const isLocked = isLockedActive(img);
+
+  return (
+    <div
+      ref={setRef}
+      className={`image-card transition-item ${alMode ? 'al-recommended-card' : ''}`}
+      onClick={(e) => {
+        const card = e.currentTarget;
+        gsap.timeline()
+          .to(card, { scale: 0.94, duration: 0.08, ease: "power1.inOut" })
+          .to(card, { scale: 1.03, duration: 0.12, ease: "back.out(1.7)" })
+          .call(() => onImageSelected(img));
+      }}
+      onMouseMove={(e) => {
+        const card = e.currentTarget;
+        const rect = card.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+        const xc = ((x / rect.width) - 0.5) * 2;
+        const yc = ((y / rect.height) - 0.5) * 2;
+        const rotateX = -yc * 12;
+        const rotateY = xc * 12;
+        card.style.transform = `perspective(1000px) rotateX(${rotateX}deg) rotateY(${rotateY}deg) scale3d(1.03, 1.03, 1.03)`;
+        card.style.boxShadow = `0 15px 35px rgba(0, 0, 0, 0.45), 0 0 15px rgba(168, 85, 247, 0.25)`;
+        card.style.zIndex = '10';
+      }}
+      onMouseLeave={(e) => {
+        const card = e.currentTarget;
+        card.style.transform = `perspective(1000px) rotateX(0deg) rotateY(0deg) scale3d(1, 1, 1)`;
+        card.style.boxShadow = alMode ? '0 0 10px rgba(245, 158, 11, 0.15)' : 'none';
+        card.style.zIndex = '1';
+      }}
+      style={{
+        border: alMode ? '1px solid rgba(245, 158, 11, 0.4)' : '1px solid rgba(255,255,255,0.06)',
+        boxShadow: alMode ? '0 0 10px rgba(245, 158, 11, 0.15)' : 'none',
+        position: 'relative',
+        transition: 'transform 0.1s ease-out, box-shadow 0.1s ease-out',
+        cursor: 'pointer',
+        transformStyle: 'preserve-3d'
+      }}
+    >
+      {isLocked && (
+        <div
+          className="lock-hud-badge animate-pulse"
+          title={`正在被 ${img.locked_by} 编辑中 (双击可强制解除占用)`}
+          style={{
+            position: 'absolute',
+            top: '8px',
+            right: '8px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '4px',
+            background: 'rgba(239, 68, 68, 0.9)',
+            color: '#ffffff',
+            padding: '3px 8px',
+            borderRadius: '4px',
+            fontSize: '9px',
+            fontWeight: 'bold',
+            fontFamily: 'monospace',
+            boxShadow: '0 0 8px rgba(239, 68, 68, 0.6)',
+            zIndex: 5
+          }}
+        >
+          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" style={{ marginRight: '2px' }}>
+            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+            <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+          </svg>
+          <span>{img.locked_by}</span>
+        </div>
+      )}
+
+      <LazyImage
+        src={`/api/images/${img.id}/binary`}
+        alt={img.filename}
+        className="crawler-image-el"
+        fallbackClass="crawler-image-fallback"
+      />
+
+      <div className="crawler-image-fallback">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1">
+          <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
+          <circle cx="8.5" cy="8.5" r="1.5"/>
+          <polyline points="21 15 16 10 5 21"/>
+        </svg>
+        <span>{img.filename.substring(0, 10)}...</span>
+      </div>
+
+      <span className={`image-badge ${alMode ? 'badge-unlabeled' : (img.status === 'labeled' ? 'badge-labeled' : 'badge-unlabeled')}`} style={{ background: alMode ? '#f59e0b' : '' }}>
+        {alMode ? '⚠️ 优先标注' : (img.status === 'labeled' ? '已标注' : '未标注')}
+      </span>
+    </div>
+  );
+};
+
+/**
+ * 回收站图片懒渲染卡片组件
+ */
+const LazyTrashCard = ({ img, handleRestoreImage, handleDeleteImage, actionLoading }) => {
+  const [isIntersecting, setIsIntersecting] = React.useState(false);
+  const [ref, setRef] = React.useState(null);
+
+  React.useEffect(() => {
+    if (!ref) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) {
+        setIsIntersecting(true);
+        observer.unobserve(ref);
+      }
+    }, { rootMargin: '200px' });
+    observer.observe(ref);
+    return () => observer.disconnect();
+  }, [ref]);
+
+  if (!isIntersecting) {
+    return (
+      <div
+        ref={setRef}
+        className="image-card placeholder-card shimmer-placeholder"
+        style={{
+          minHeight: '190px',
+          borderRadius: '8px',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: '8px'
+        }}
+      >
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="rgba(239, 68, 68, 0.4)" strokeWidth="1.5">
+          <polyline points="3 6 5 6 21 6"/>
+          <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+        </svg>
+        <span style={{ fontSize: '9px', color: 'rgba(239, 68, 68, 0.4)', fontFamily: 'monospace' }}>TRASH CELL...</span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="image-card transition-item crawler-trash-card" ref={setRef}>
+      <div className="crawler-trash-card-img-wrapper">
+         <LazyImage
+          src={`/api/images/${img.id}/binary`}
+          alt={img.filename}
+          className="crawler-trash-card-img"
+          fallbackClass="crawler-image-fallback"
+        />
+
+        <div className="crawler-image-fallback">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1">
+            <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
+            <circle cx="8.5" cy="8.5" r="1.5"/>
+            <polyline points="21 15 16 10 5 21"/>
+          </svg>
+          <span>{img.filename.substring(0, 10)}...</span>
+        </div>
+
+        <span className="image-badge crawler-trash-badge">
+          已过滤
+        </span>
+      </div>
+
+      <div className="crawler-trash-actions">
+        <button
+          onClick={(e) => handleRestoreImage(e, img.id)}
+          disabled={actionLoading}
+          className="btn-secondary crawler-trash-btn-restore"
+        >
+          找回
+        </button>
+        <div className="crawler-trash-divider" />
+        <button
+          onClick={(e) => handleDeleteImage(e, img.id)}
+          disabled={actionLoading}
+          className="btn-secondary crawler-trash-btn-delete"
+        >
+          删除
+        </button>
+      </div>
+    </div>
+  );
+};
+
+/**
  * 抓取多媒体资产展示面板
+
  * 符合 SOLID 单一职责原则，将图片画廊、视频网络以及回收站数据展现进行统一封装与管理
  */
 export default function AssetGallery({
@@ -23,10 +332,10 @@ export default function AssetGallery({
   const [alMode, setAlMode] = useState(false);
   const [alLoading, setAlLoading] = useState(false);
   const [alRecommendations, setAlRecommendations] = useState([]);
-  
+
   // 多人协作锁过滤状态与时间校验
   const [hideLocked, setHideLocked] = useState(false);
-  
+
   const isLockedActive = (img) => {
     if (!img.locked_by) return false;
     if (!img.locked_at) return false;
@@ -57,6 +366,17 @@ export default function AssetGallery({
     return true;
   });
 
+  // 切换列表或刷新时，执行 GSAP 级联滑入淡入动画
+  React.useEffect(() => {
+    const items = document.querySelectorAll(".transition-item");
+    if (items.length > 0) {
+      gsap.fromTo(items,
+        { opacity: 0, y: 12, scale: 0.98 },
+        { opacity: 1, y: 0, scale: 1, duration: 0.32, stagger: 0.015, ease: "power2.out", overwrite: "auto" }
+      );
+    }
+  }, [filteredImages.length, discardedImages.length, videos.length, imgSubTab, crawlMode]);
+
   const handleActiveLearningClick = async () => {
     if (alMode) {
       setAlMode(false);
@@ -82,7 +402,7 @@ export default function AssetGallery({
         <div className="crawler-grid-header">
           <div className="crawler-grid-header-left">
             <h3 className="crawler-grid-title">
-              {crawlMode === 'image' 
+              {crawlMode === 'image'
                 ? (imgSubTab === 'library' ? `已抓取图片库 (${activeImages.length})` : `回收站 / 已过滤图片 (${discardedImages.length})`)
                 : `已抓取视频库 (${videos.length})`}
             </h3>
@@ -113,9 +433,9 @@ export default function AssetGallery({
                 type="button"
                 onClick={handleActiveLearningClick}
                 className={`btn-secondary ${alMode ? 'active' : ''}`}
-                style={{ 
-                  padding: '6px 12px', 
-                  fontSize: '12px', 
+                style={{
+                  padding: '6px 12px',
+                  fontSize: '12px',
                   borderColor: alMode ? 'var(--accent-color)' : '',
                   color: alMode ? 'var(--accent-color)' : '',
                   boxShadow: alMode ? '0 0 8px rgba(16, 185, 129, 0.2)' : ''
@@ -125,13 +445,13 @@ export default function AssetGallery({
                 {alLoading ? '⚡ 正在计算熵值...' : alMode ? '✨ 全量图库' : '💡 主动学习推荐'}
               </button>
             )}
-            
+
             {crawlMode === 'image' && imgSubTab === 'library' && (
-              <label 
-                className="toggle-switch-label flex-row align-center font-monospace" 
-                style={{ 
-                  fontSize: '11px', 
-                  color: 'rgba(255,255,255,0.6)', 
+              <label
+                className="toggle-switch-label flex-row align-center font-monospace"
+                style={{
+                  fontSize: '11px',
+                  color: 'rgba(255,255,255,0.6)',
                   cursor: 'pointer',
                   border: '1px solid rgba(255,255,255,0.08)',
                   padding: '5px 10px',
@@ -140,19 +460,19 @@ export default function AssetGallery({
                   userSelect: 'none'
                 }}
               >
-                <input 
-                  type="checkbox" 
-                  checked={hideLocked} 
-                  onChange={(e) => setHideLocked(e.target.checked)} 
+                <input
+                  type="checkbox"
+                  checked={hideLocked}
+                  onChange={(e) => setHideLocked(e.target.checked)}
                   style={{ marginRight: '6px', cursor: 'pointer' }}
                 />
                 <span>隐藏占用</span>
               </label>
             )}
 
-            <button 
-              onClick={crawlMode === 'image' ? loadImages : loadVideos} 
-              className="btn-secondary" 
+            <button
+              onClick={crawlMode === 'image' ? loadImages : loadVideos}
+              className="btn-secondary"
               style={{ padding: '6px 12px', fontSize: '12px' }}
             >
               刷新数据
@@ -174,93 +494,13 @@ export default function AssetGallery({
             ) : (
               <div className="resource-grid" style={{ perspective: '1000px' }}>
                 {filteredImages.map((img) => (
-                  <div 
-                    key={img.id} 
-                    className={`image-card transition-item ${alMode ? 'al-recommended-card' : ''}`}
-                    onClick={() => onImageSelected(img)}
-                    onMouseMove={(e) => {
-                      const card = e.currentTarget;
-                      const rect = card.getBoundingClientRect();
-                      const x = e.clientX - rect.left;
-                      const y = e.clientY - rect.top;
-                      const xc = ((x / rect.width) - 0.5) * 2;
-                      const yc = ((y / rect.height) - 0.5) * 2;
-                      const rotateX = -yc * 12;
-                      const rotateY = xc * 12;
-                      card.style.transform = `perspective(1000px) rotateX(${rotateX}deg) rotateY(${rotateY}deg) scale3d(1.03, 1.03, 1.03)`;
-                      card.style.boxShadow = `0 15px 35px rgba(0, 0, 0, 0.45), 0 0 15px rgba(168, 85, 247, 0.25)`;
-                      card.style.zIndex = '10';
-                    }}
-                    onMouseLeave={(e) => {
-                      const card = e.currentTarget;
-                      card.style.transform = `perspective(1000px) rotateX(0deg) rotateY(0deg) scale3d(1, 1, 1)`;
-                      card.style.boxShadow = alMode ? '0 0 10px rgba(245, 158, 11, 0.15)' : 'none';
-                      card.style.zIndex = '1';
-                    }}
-                    style={{
-                      border: alMode ? '1px solid rgba(245, 158, 11, 0.4)' : '1px solid rgba(255,255,255,0.06)',
-                      boxShadow: alMode ? '0 0 10px rgba(245, 158, 11, 0.15)' : 'none',
-                      position: 'relative',
-                      transition: 'transform 0.1s ease-out, box-shadow 0.1s ease-out',
-                      cursor: 'pointer',
-                      transformStyle: 'preserve-3d'
-                    }}
-                  >
-                    {/* 卡片级别锁头与占用人 HUD 显示 */}
-                    {isLockedActive(img) && (
-                      <div 
-                        className="lock-hud-badge animate-pulse" 
-                        title={`正在被 ${img.locked_by} 编辑中 (双击可强制解除占用)`}
-                        style={{
-                          position: 'absolute',
-                          top: '8px',
-                          right: '8px',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '4px',
-                          background: 'rgba(239, 68, 68, 0.9)',
-                          color: '#ffffff',
-                          padding: '3px 8px',
-                          borderRadius: '4px',
-                          fontSize: '9px',
-                          fontWeight: 'bold',
-                          fontFamily: 'monospace',
-                          boxShadow: '0 0 8px rgba(239, 68, 68, 0.6)',
-                          zIndex: 5
-                        }}
-                      >
-                        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" style={{ marginRight: '2px' }}>
-                          <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
-                          <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
-                        </svg>
-                        <span>{img.locked_by}</span>
-                      </div>
-                    )}
-
-                    <img
-                      src={`/api/images/${img.id}/binary`}
-                      alt={img.filename}
-                      className="crawler-image-el"
-                      loading="lazy"
-                      onError={(e) => {
-                        e.target.style.display = 'none';
-                        e.currentTarget.parentElement.querySelector('.crawler-image-fallback').style.display = 'flex';
-                      }}
-                    />
-                    
-                    <div className="crawler-image-fallback">
-                      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1">
-                        <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
-                        <circle cx="8.5" cy="8.5" r="1.5"/>
-                        <polyline points="21 15 16 10 5 21"/>
-                      </svg>
-                      <span>{img.filename.substring(0, 10)}...</span>
-                    </div>
-
-                    <span className={`image-badge ${alMode ? 'badge-unlabeled' : (img.status === 'labeled' ? 'badge-labeled' : 'badge-unlabeled')}`} style={{ background: alMode ? '#f59e0b' : '' }}>
-                      {alMode ? '⚠️ 优先标注' : (img.status === 'labeled' ? '已标注' : '未标注')}
-                    </span>
-                  </div>
+                  <LazyImageCard
+                    key={img.id}
+                    img={img}
+                    alMode={alMode}
+                    isLockedActive={isLockedActive}
+                    onImageSelected={onImageSelected}
+                  />
                 ))}
               </div>
             )
@@ -278,55 +518,13 @@ export default function AssetGallery({
             ) : (
               <div className="resource-grid">
                 {discardedImages.map((img) => (
-                  <div 
-                    key={img.id} 
-                    className="image-card transition-item crawler-trash-card"
-                  >
-                    <div className="crawler-trash-card-img-wrapper">
-                      <img
-                        src={`/api/images/${img.id}/binary`}
-                        alt={img.filename}
-                        className="crawler-trash-card-img"
-                        loading="lazy"
-                        onError={(e) => {
-                          e.target.style.display = 'none';
-                          e.currentTarget.parentElement.querySelector('.crawler-image-fallback').style.display = 'flex';
-                        }}
-                      />
-                      
-                      <div className="crawler-image-fallback">
-                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1">
-                          <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
-                          <circle cx="8.5" cy="8.5" r="1.5"/>
-                          <polyline points="21 15 16 10 5 21"/>
-                        </svg>
-                        <span>{img.filename.substring(0, 10)}...</span>
-                      </div>
-
-                      <span className="image-badge crawler-trash-badge">
-                        已过滤
-                      </span>
-                    </div>
-
-                    {/* 回收站操作条 */}
-                    <div className="crawler-trash-actions">
-                      <button
-                        onClick={(e) => handleRestoreImage(e, img.id)}
-                        disabled={actionLoading}
-                        className="btn-secondary crawler-trash-btn-restore"
-                      >
-                        找回
-                      </button>
-                      <div className="crawler-trash-divider" />
-                      <button
-                        onClick={(e) => handleDeleteImage(e, img.id)}
-                        disabled={actionLoading}
-                        className="btn-secondary crawler-trash-btn-delete"
-                      >
-                        删除
-                      </button>
-                    </div>
-                  </div>
+                  <LazyTrashCard
+                    key={img.id}
+                    img={img}
+                    handleRestoreImage={handleRestoreImage}
+                    handleDeleteImage={handleDeleteImage}
+                    actionLoading={actionLoading}
+                  />
                 ))}
               </div>
             )
@@ -343,7 +541,7 @@ export default function AssetGallery({
           ) : (
             <div className="video-resource-grid">
               {videos.map((vid, idx) => (
-                <div 
+                <div
                   key={idx}
                   className="video-card transition-item"
                   onClick={() => onVideoSelected(vid)}
@@ -365,7 +563,7 @@ export default function AssetGallery({
                         </span>
                       </div>
                     </div>
-                    
+
                     <div className="crawler-video-bottom">
                       <span className="crawler-video-size">
                         {(vid.size_mb || 0).toFixed(1)} MB

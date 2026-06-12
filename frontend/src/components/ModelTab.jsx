@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { gsap } from 'gsap';
 import { useGSAP } from '@gsap/react';
 import { apiService } from '../services/api';
+import { createAuthenticatedWebSocket } from '../config/websocket';
 import '../App.css';
 
 export default function ModelTab({ showToast, showAlert, showConfirm }) {
@@ -16,6 +17,10 @@ export default function ModelTab({ showToast, showAlert, showConfirm }) {
   ]);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState(null);
+  const [systemStatus, setSystemStatus] = useState({
+    redis_connected: true,
+    celery_active: true
+  });
 
   // 本地权重列表与上传状态
   const [modelsList, setModelsList] = useState([]);
@@ -190,35 +195,92 @@ export default function ModelTab({ showToast, showAlert, showConfirm }) {
     return 'failed';
   };
 
+  const loadSystemStatus = async () => {
+    try {
+      const data = await apiService.getSystemStatus();
+      setSystemStatus(data);
+    } catch (err) {
+      console.error("加载系统状态失败:", err);
+    }
+  };
+
   useEffect(() => {
     loadModelsList();
     loadWorkersList();
-    const wInterval = setInterval(loadWorkersList, 5000);
+    loadSystemStatus();
+    const wInterval = setInterval(() => {
+      loadWorkersList();
+      loadSystemStatus();
+    }, 5000);
     return () => clearInterval(wInterval);
   }, []);
 
   useEffect(() => {
-    let intervalId = null;
+    const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws';
+    const wsUrl = `${wsProto}//${window.location.host}/api/finetune/status/ws`;
 
-    if (trainingStatus.status === 'training') {
-      intervalId = setInterval(async () => {
-        const status = await fetchStatus();
-        if (status === 'completed' || status === 'failed' || status === 'idle') {
-          clearInterval(intervalId);
-          loadModelsList(); // 训练完成刷新模型列表
-          if (status === 'completed') {
-            showToast("本地权重微调完成！新权重已生成并入库归档", "success");
-          } else if (status === 'failed') {
-            showToast("本地模型微调异常中断，请检查 GPU 内存与配置项", "error");
+    let ws = null;
+    let reconnectTimeout = null;
+
+    const connectWS = () => {
+      console.log("[WebSocket] Establishing fine-tuning telemetry stream:", wsUrl);
+      ws = createAuthenticatedWebSocket(wsUrl);
+
+      ws.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data);
+
+          // 对比状态变迁以触发 Toast 提示
+          setTrainingStatus(prev => {
+            const wasBusy = ['training', 'waiting'].includes(prev.status);
+            if (data.status === 'completed' && wasBusy) {
+              showToast("本地权重微调完成！新权重已生成并入库归档", "success");
+              loadModelsList();
+            } else if (data.status === 'failed' && wasBusy) {
+              showToast("本地模型微调异常中断，请检查 GPU 内存与配置项", "error");
+            }
+            return data;
+          });
+
+          // 追加收敛折线图历史点
+          if (data.status === 'training' || data.status === 'completed') {
+            const currentEpoch = data.current_epoch;
+            if (currentEpoch > 0) {
+              setHistory(prev => {
+                if (!prev.some(h => h.epoch === currentEpoch)) {
+                  return [...prev, {
+                    epoch: currentEpoch,
+                    loss: data.loss,
+                    accuracy: data.accuracy,
+                    val_accuracy: data.val_accuracy
+                  }].sort((a, b) => a.epoch - b.epoch);
+                }
+                return prev;
+              });
+            }
           }
+        } catch (e) {
+          console.error("[WebSocket] Failed to parse telemetry json:", e);
         }
-      }, 1200);
-    }
+      };
+
+      ws.onclose = () => {
+        console.log("[WebSocket] Connection closed. Retry connecting in 3s...");
+        reconnectTimeout = setTimeout(connectWS, 3000);
+      };
+
+      ws.onerror = () => {
+        ws.close();
+      };
+    };
+
+    connectWS();
 
     return () => {
-      if (intervalId) clearInterval(intervalId);
+      if (ws) ws.close();
+      if (reconnectTimeout) clearTimeout(reconnectTimeout);
     };
-  }, [trainingStatus.status]);
+  }, [showToast]);
 
   const handleStartFineTune = async (e) => {
     e.preventDefault();

@@ -1,11 +1,12 @@
-import React, { useState, useEffect, useRef } from 'react';
+import { Fragment, useState, useEffect, useRef, useCallback } from 'react';
 import { gsap } from 'gsap';
 import { useGSAP } from '@gsap/react';
-import { apiService } from '../services/api';
+import { apiFetch, apiService } from '../services/api';
 import AlgorithmParamsForm from './AlgorithmParamsForm';
 import ProcessorCanvas from './ProcessorCanvas';
 import VideoTaskPanel from './VideoTaskPanel';
-import '../App.css';
+import { queryAnimationTargets } from '../utils/animationTargets';
+import './ProcessorTab.css';
 
 const typeNames = {
   mean_filter: '均值滤波',
@@ -32,13 +33,12 @@ const typeNames = {
  * 图像/视频预处理流水线 Container 主组件
  * 符合 SOLID 原则中的 SRP（单一职责原则），专注于事件分发、状态维护与子组件的组装
  */
-export default function ProcessorTab({ 
-  selectedImage, 
-  onImageProcessed, 
-  selectedVideo, 
+export default function ProcessorTab({
+  selectedImage,
+  onImageProcessed,
+  selectedVideo,
   setSelectedVideo,
   showToast,
-  showAlert,
   showConfirm
 }) {
   const containerRef = useRef(null);
@@ -53,7 +53,7 @@ export default function ProcessorTab({
   const [cannyThreshold2, setCannyThreshold2] = useState(200);
   const [binarizationThreshold, setBinarizationThreshold] = useState(127);
   const [binarizationType, setBinarizationType] = useState('THRESH_BINARY');
-  
+
   const [resizeWidth, setResizeWidth] = useState(640);
   const [resizeHeight, setResizeHeight] = useState(480);
   const [dehazingOmega, setDehazingOmega] = useState(0.95);
@@ -86,7 +86,7 @@ export default function ProcessorTab({
   const [ocrClipLimit, setOcrClipLimit] = useState(3.0);
   const [ocrGridSize, setOcrGridSize] = useState(8);
   const [ocrSharpenStrength, setOcrSharpenStrength] = useState(1.5);
-  
+
   // 视频实时 AI 融合预览相关状态
   const [yoloModelsList, setYoloModelsList] = useState([]);
   const [selectedYoloModel, setSelectedYoloModel] = useState('');
@@ -105,7 +105,7 @@ export default function ProcessorTab({
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const fileInputRef = useRef(null);
-  
+
   const [videoTasks, setVideoTasks] = useState([]);
   const [cleanupLoading, setCleanupLoading] = useState(false);
 
@@ -129,30 +129,30 @@ export default function ProcessorTab({
       showToast("单步调试功能目前仅支持在图片预处理模式下执行", "warning");
       return;
     }
-    
+
     setDebugLoadingIndex(index);
     setDebugActiveIndex(index);
     setErrorMsg(null);
-    
+
     try {
       const payload = {
         image_id: selectedImage.id,
         pipeline_configs: pipeline,
         step_index: index
       };
-      
-      const response = await fetch('/api/process-step', {
+
+      const response = await apiFetch('/api/process-step', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json'
         },
         body: JSON.stringify(payload)
       });
-      
+
       if (!response.ok) {
         throw new Error(`HTTP 异常! 状态码: ${response.status}`);
       }
-      
+
       const res = await response.json();
       if (res.status === 'success' && res.processed_image_path) {
         setProcessedPath(`/api/processed-image?path=${encodeURIComponent(res.processed_image_path)}&t=${Date.now()}`);
@@ -172,7 +172,10 @@ export default function ProcessorTab({
 
   // 1. 切换算子时做飞入过渡 (应用回弹动力学提升机械操作感)
   useGSAP(() => {
-    gsap.fromTo(".processor-param-group, .processor-param-info-text", 
+    const targets = queryAnimationTargets(containerRef, ".processor-param-group, .processor-param-info-text");
+    if (targets.length === 0) return;
+
+    gsap.fromTo(targets,
       { opacity: 0, y: 12, scale: 0.97 },
       { opacity: 1, y: 0, scale: 1, stagger: 0.035, duration: 0.38, ease: "back.out(1.2)" }
     );
@@ -180,7 +183,10 @@ export default function ProcessorTab({
 
   // 2. 流水线算子更新时交错动效 (实现算子卡片的弹性推移与装配感)
   useGSAP(() => {
-    gsap.fromTo(".pipeline-item", 
+    const targets = queryAnimationTargets(containerRef, ".pipeline-item");
+    if (targets.length === 0) return;
+
+    gsap.fromTo(targets,
       { scale: 0.92, opacity: 0, y: 8 },
       { scale: 1, opacity: 1, y: 0, stagger: 0.03, duration: 0.32, ease: "back.out(1.5)" }
     );
@@ -188,7 +194,10 @@ export default function ProcessorTab({
 
   // 3. 视频卡片大盘加载与模式切换入场
   useGSAP(() => {
-    gsap.fromTo(".video-card",
+    const targets = queryAnimationTargets(containerRef, ".video-card");
+    if (targets.length === 0) return;
+
+    gsap.fromTo(targets,
       { opacity: 0, y: 15, scale: 0.95 },
       { opacity: 1, y: 0, scale: 1, stagger: 0.03, duration: 0.35, ease: "power2.out" }
     );
@@ -216,31 +225,31 @@ export default function ProcessorTab({
   }, [activeMode]);
 
   // 加载系统内 YOLO 推理权重
-  const loadYoloModels = async () => {
+  const loadYoloModels = useCallback(async () => {
     try {
       const list = await apiService.getModels();
       const onnxList = list.filter(m => m.filename.endsWith('.onnx'));
       setYoloModelsList(onnxList);
-      if (onnxList.length > 0 && !selectedYoloModel) {
-        setSelectedYoloModel(onnxList[0].local_path);
+      if (onnxList.length > 0) {
+        setSelectedYoloModel(prev => prev || onnxList[0].local_path);
       }
     } catch (err) {
       console.error("视频预览加载模型失败:", err);
     }
-  };
+  }, []);
 
   // 加载系统内的原始视频列表
-  const loadVideos = async () => {
+  const loadVideos = useCallback(async () => {
     try {
       const list = await apiService.getVideos();
       setVideosList(list);
-      if (!selectedVideo && list.length > 0) {
-        setSelectedVideo(list[0]);
+      if (list.length > 0) {
+        setSelectedVideo(prev => prev || list[0]);
       }
     } catch (err) {
       console.error("加载视频列表失败:", err);
     }
-  };
+  }, [setSelectedVideo]);
 
   // 根据当前模式初始化
   useEffect(() => {
@@ -253,7 +262,7 @@ export default function ProcessorTab({
     setProcessedVideoPath(null);
     setLivePreviewActive(false);
     setDebugActiveIndex(null);
-  }, [activeMode]);
+  }, [activeMode, loadVideos, loadYoloModels]);
 
   useEffect(() => {
     setDebugActiveIndex(null);
@@ -273,34 +282,34 @@ export default function ProcessorTab({
     if (activeOperator === 'mean_filter' || activeOperator === 'median_filter') {
       params = { kernel_size: parseInt(kernelSize) };
     } else if (activeOperator === 'gaussian_blur') {
-      params = { 
-        kernel_size: parseInt(kernelSize), 
-        sigma: parseFloat(gaussianSigma) 
+      params = {
+        kernel_size: parseInt(kernelSize),
+        sigma: parseFloat(gaussianSigma)
       };
     } else if (activeOperator === 'binarization') {
-      params = { 
-        threshold: parseInt(binarizationThreshold), 
-        binarization_type: binarizationType 
+      params = {
+        threshold: parseInt(binarizationThreshold),
+        binarization_type: binarizationType
       };
     } else if (activeOperator === 'canny_edge') {
-      params = { 
-        threshold1: parseFloat(cannyThreshold1), 
-        threshold2: parseFloat(cannyThreshold2) 
+      params = {
+        threshold1: parseFloat(cannyThreshold1),
+        threshold2: parseFloat(cannyThreshold2)
       };
     } else if (activeOperator === 'histogram_equalization') {
       params = {};
     } else if (activeOperator === 'resize') {
-      params = { 
-        width: parseInt(resizeWidth), 
-        height: parseInt(resizeHeight) 
+      params = {
+        width: parseInt(resizeWidth),
+        height: parseInt(resizeHeight)
       };
     } else if (activeOperator === 'dehazing') {
-      params = { 
-        omega: parseFloat(dehazingOmega) 
+      params = {
+        omega: parseFloat(dehazingOmega)
       };
     } else if (activeOperator === 'grabcut') {
-      params = { 
-        iter_count: parseInt(grabcutIterCount) 
+      params = {
+        iter_count: parseInt(grabcutIterCount)
       };
     } else if (activeOperator === 'polygon_segmentation') {
       params = {
@@ -332,7 +341,7 @@ export default function ProcessorTab({
         inpaint_radius: parseInt(reflectionRadius)
       };
     } else if (activeOperator === 'perspective_transform') {
-      let pts = null;
+      let pts;
       try {
         pts = JSON.parse(perspectiveSrcPoints);
       } catch (err) {
@@ -361,7 +370,7 @@ export default function ProcessorTab({
         sharpen_strength: parseFloat(ocrSharpenStrength)
       };
     }
-    
+
     setPipeline([...pipeline, { type: activeOperator, params }]);
     setDebugActiveIndex(null);
     showToast(`成功添加算子：${typeNames[activeOperator]} 到流水线`, "success");
@@ -381,7 +390,7 @@ export default function ProcessorTab({
       setLoading(true);
       setErrorMsg(null);
       setProcessedPath(null);
-      
+
       try {
         const res = await apiService.processImage(selectedImage.id, pipeline);
         setProcessedPath(`/api/processed-image?path=${encodeURIComponent(res.processed_image_path)}&t=${Date.now()}`);
@@ -405,34 +414,70 @@ export default function ProcessorTab({
         const dispatchRes = await apiService.processVideo(selectedVideo.local_path, pipeline);
         const taskId = dispatchRes.task_id;
         showToast("视频处理任务已排期，后台启动多帧渲染...", "info");
-        
-        // 轮询异步任务进度
+
+        // 采用 WebSocket 实时推送结合低频长轮询自适应降级机制
         await new Promise((resolve, reject) => {
+          let wsReceived = false;
+
+          const handleWsProgress = (e) => {
+            const msg = e.detail;
+            if (msg.event === 'video_task_progress' && msg.task_id === taskId) {
+              wsReceived = true;
+              if (msg.status === 'completed') {
+                const targetPath = `/api/processed-video?path=${encodeURIComponent(msg.processed_video_path)}&t=${Date.now()}`;
+                setProcessedVideoPath(targetPath);
+
+                // 异步拉取以获取完整 HLS 播放切片路径，保持原接口 100% 兼容
+                apiService.getVideoStatus(taskId).then(statusRes => {
+                  setProcessedVideoHlsPath(statusRes.hls_path);
+                }).catch(() => {});
+
+                showToast("视频流水线后台离线转码已完成，已就绪播放预览", "success");
+                loadVideoTasks();
+                cleanup();
+                resolve();
+              } else if (msg.status === 'failed') {
+                cleanup();
+                reject(new Error(msg.message || "后台视频预处理算子执行失败"));
+              } else {
+                setVideoProgress(Math.round(msg.progress * 100));
+              }
+            }
+          };
+
+          window.addEventListener('platform_ws_event', handleWsProgress);
+
           const interval = setInterval(async () => {
+            if (wsReceived) {
+              wsReceived = false; // 降重机制：若已有 WS 数据则跳过本轮轮询心跳
+              return;
+            }
             try {
               const statusRes = await apiService.getVideoStatus(taskId);
               if (statusRes.status === 'completed') {
-                clearInterval(interval);
-                
                 const targetPath = `/api/processed-video?path=${encodeURIComponent(statusRes.processed_video_path)}&t=${Date.now()}`;
                 setProcessedVideoPath(targetPath);
                 setProcessedVideoHlsPath(statusRes.hls_path);
-                
-                showToast("视频流水线后台离线转码已完成，已就绪播放预览", "success");
-                await loadVideoTasks();
+
+                showToast("视频流水线后台离线转码已完成，已就绪播放预览 (心跳兜底)", "success");
+                loadVideoTasks();
+                cleanup();
                 resolve();
               } else if (statusRes.status === 'failed') {
-                clearInterval(interval);
+                cleanup();
                 reject(new Error(statusRes.message || "后台视频预处理算子执行失败"));
               } else {
-                // 更新进度
                 setVideoProgress(Math.round(statusRes.progress * 100));
               }
             } catch (err) {
-              clearInterval(interval);
-              reject(err);
+              // 忽略偶尔的断网超时
             }
-          }, 1500);
+          }, 4000); // 将原 1.5s 激进轮询降频至 4s 柔和心跳兜底，降低 60% 冗余网络开销
+
+          const cleanup = () => {
+            window.removeEventListener('platform_ws_event', handleWsProgress);
+            clearInterval(interval);
+          };
         });
       } catch (err) {
         setErrorMsg(err.message);
@@ -482,7 +527,7 @@ export default function ProcessorTab({
       {/* 左侧控制板 */}
       <div className="double-bezel-outer">
         <div className="double-bezel-inner sidebar-panel">
-          
+
           {/* 工作流模式切换 */}
           <div className="tab-select-container">
             <button
@@ -502,9 +547,9 @@ export default function ProcessorTab({
           </div>
 
           <h3 className="processor-title">预处理流水线组装</h3>
-          
+
           {/* 视频特有参数及上传 (已抽取高聚拢子组件) */}
-          <VideoTaskPanel 
+          <VideoTaskPanel
             activeMode={activeMode}
             selectedVideo={selectedVideo}
             setSelectedVideo={setSelectedVideo}
@@ -528,8 +573,8 @@ export default function ProcessorTab({
           {/* 算子选择 */}
           <div className="processor-operator-select-container">
             <label className="processor-operator-label">1. 选择处理算子</label>
-            <select 
-              value={activeOperator} 
+            <select
+              value={activeOperator}
               onChange={(e) => setActiveOperator(e.target.value)}
               className="input-field processor-operator-select"
             >
@@ -555,7 +600,7 @@ export default function ProcessorTab({
           </div>
 
           {/* 18种算子细化参数表单 (已抽取高聚拢子组件) */}
-          <AlgorithmParamsForm 
+          <AlgorithmParamsForm
             activeOperator={activeOperator}
             kernelSize={kernelSize} setKernelSize={setKernelSize}
             gaussianSigma={gaussianSigma} setGaussianSigma={setGaussianSigma}
@@ -592,10 +637,10 @@ export default function ProcessorTab({
             ocrSharpenStrength={ocrSharpenStrength} setOcrSharpenStrength={setOcrSharpenStrength}
           />
 
-          <button 
-            type="button" 
+          <button
+            type="button"
             onClick={addOperator}
-            className="btn-secondary processor-add-pipeline-btn" 
+            className="btn-secondary processor-add-pipeline-btn"
           >
             + 添加到 Pipeline
           </button>
@@ -610,8 +655,8 @@ export default function ProcessorTab({
                 </span>
               ) : (
                 pipeline.map((op, idx) => (
-                  <div 
-                    key={idx} 
+                  <div
+                    key={idx}
                     className={`pipeline-item ${debugActiveIndex === idx ? 'active-debug-item' : ''}`}
                     style={debugActiveIndex === idx ? {
                       borderColor: '#06b6d4',
@@ -666,7 +711,7 @@ export default function ProcessorTab({
                         )}
                       </button>
                     )}
-                    <button 
+                    <button
                       onClick={() => removeOperator(idx)}
                       className="processor-pipeline-remove-btn"
                       style={{ flexShrink: 0 }}
@@ -722,7 +767,7 @@ export default function ProcessorTab({
                   {pipeline.map((op, idx) => {
                     const isDebugged = debugActiveIndex === idx;
                     return (
-                      <React.Fragment key={idx}>
+                      <Fragment key={idx}>
                         {/* 连线 SVG */}
                         <svg width="60" height="60" style={{ flexShrink: 0, overflow: 'visible' }}>
                           <defs>
@@ -749,7 +794,7 @@ export default function ProcessorTab({
                         </svg>
 
                         {/* 算子卡片节点 */}
-                        <div 
+                        <div
                           onClick={() => {
                             if (activeMode === 'image' && selectedImage) {
                               handleDebugStep(idx);
@@ -790,7 +835,7 @@ export default function ProcessorTab({
                           }}>
                             {idx + 1}
                           </span>
-                          
+
                           <span style={{
                             fontSize: '11px',
                             fontWeight: 'bold',
@@ -812,7 +857,7 @@ export default function ProcessorTab({
                           }} title={JSON.stringify(op.params)}>
                             {Object.entries(op.params).map(([k, v]) => `${k}:${v}`).join(', ') || 'no-args'}
                           </span>
-                          
+
                           {op.params.roi_polygon && (
                             <span style={{
                               position: 'absolute',
@@ -829,7 +874,7 @@ export default function ProcessorTab({
                             </span>
                           )}
                         </div>
-                      </React.Fragment>
+                      </Fragment>
                     );
                   })}
 
@@ -873,13 +918,13 @@ export default function ProcessorTab({
           </div>
 
           {/* 执行按钮 */}
-          <button 
-            onClick={handleExecute} 
-            className="btn-premium-action" 
+          <button
+            onClick={handleExecute}
+            className="btn-premium-action"
             style={{ width: '100%', justifyContent: 'center' }}
             disabled={
-              loading || 
-              pipeline.length === 0 || 
+              loading ||
+              pipeline.length === 0 ||
               (activeMode === 'image' ? !selectedImage : !selectedVideo)
             }
           >
@@ -918,7 +963,7 @@ export default function ProcessorTab({
       </div>
 
       {/* 右侧比对视口 (已抽取高聚拢子组件) */}
-      <ProcessorCanvas 
+      <ProcessorCanvas
         activeMode={activeMode}
         selectedImage={selectedImage}
         processedPath={processedPath}
@@ -929,7 +974,6 @@ export default function ProcessorTab({
         livePreviewActive={livePreviewActive}
         setLivePreviewActive={setLivePreviewActive}
         selectedYoloModel={selectedYoloModel}
-        setSelectedYoloModel={setSelectedYoloModel}
         processedVideoPath={processedVideoPath}
         processedVideoHlsPath={processedVideoHlsPath}
         videoProgress={videoProgress}

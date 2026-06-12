@@ -1,0 +1,30 @@
+/* ========================================================
+   ArchiveDashboard (数据归档与清洗大盘) 特有样式
+   ======================================================== */
+.archive-dashboard-container {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 10px 0;
+}
+
+.scatter-container {
+  background: #07090e;
+  border: 1px solid rgba(0, 246, 255, 0.15);
+  border-radius: 12px;
+  padding: 20px;
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+}
+
+.hud-stats-card {
+  padding: 15px;
+  position: relative;
+  transition: all var(--transition-fast);
+}
+
+.hud-stats-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-glow), var(--shadow-md);
+}

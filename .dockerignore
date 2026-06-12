@@ -26,12 +26,6 @@ data/test_runs_lock/*
 data/locks/*
 data/reports/*
 
-# The backend image only needs the built frontend assets.
+# Frontend dependencies and stale host build output are not needed; Docker builds assets itself.
 frontend/node_modules/
-frontend/src/
-frontend/public/
-frontend/eslint.config.js
-frontend/package.json
-frontend/package-lock.json
-frontend/vite.config.js
-frontend/README.md
+frontend/dist/

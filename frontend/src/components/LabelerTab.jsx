@@ -1,62 +1,121 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { apiService } from '../services/api';
+import { useState, useEffect, useRef } from 'react';
+import { apiFetch, apiService } from '../services/api';
 import { checkSelfIntersection } from '../utils/geometry';
 import LabelerCanvas from './LabelerCanvas';
 import ApiConfigModal from './ApiConfigModal';
 import AssetSidebar from './AssetSidebar';
 import LidarPoint3DViewer from './LidarPoint3DViewer';
 import { projectLidarToCamera, projectCameraToLidar } from './calibration';
-import '../App.css';
+
+// 引入高内聚解耦的子组件，满足 SOLID 设计模式
+import LabelerSidebar from './LabelerSidebar';
+import { CalibrationControlPanel, BBoxTuningPanel, ExtrapolationHUD, SeqLockDiagnosticsHUD } from './Lidar3DControlPanel';
+import KeyboardHelperHUD from './KeyboardHelperHUD';
+import ProcessorTuningHUD from './ProcessorTuningHUD';
+import ActiveLearningHUD from './ActiveLearningHUD';
+import ConsensusDiagnosticsHUD from './ConsensusDiagnosticsHUD';
+import './LabelerTab.css';
+
+// 引入解耦后的自定义 Hooks
+import { useCalibrationProjection } from '../hooks/useCalibrationProjection';
+import { useTemporalExtrapolation } from '../hooks/useTemporalExtrapolation';
 
 /**
  * 智能标定主标签页 Container 组件
- * 遵循 SOLID 原则，将原臃肿的代码拆分为高内聚的子组件，主组件专注于状态分发与业务流程控制
+ * 彻底重构：遵循 SOLID 原则，将臃肿的代码和复杂的子结构解耦为高内聚子组件。
+ * 主组件专注于核心标定状态分配、画板重绘时序管理以及高频事件分发。
  */
-export default function LabelerTab({ 
-  selectedImage, 
-  images = [], 
-  onNavigateImage, 
+export default function LabelerTab({
+  selectedImage,
+  images = [],
+  onNavigateImage,
   onLabelSaved,
   showToast,
   showAlert,
-  showConfirm,
-  showPrompt
+  showPrompt,
+  performanceMode
 }) {
-  const [taskType, setTaskType] = useState('classification'); // 'classification' or 'detection' or 'segmentation'
+  const [taskType, setTaskType] = useState('classification'); // 'classification' or 'detection' or 'segmentation' or '3d_lidar'
   const [classLabel, setClassLabel] = useState('');          // 图像分类标签
 
-  // 标定配置状态及一键保存功能
-  const [calibration, setCalibration] = useState({
-    T: { x: 0.0, y: 0.3, z: -0.8 },
-    pitch: 12.0,
-    K: { fx: 520, fy: 520, cx: 320, cy: 240 },
-    groundZ: -1.5
+  // 在轨衍生算子调试参数与滤镜类型状态
+  const [activeFilter, setActiveFilter] = useState('raw'); // 'raw' | 'dehaze' | 'histogram' | 'binarization'
+  const [filterParams, setFilterParams] = useState({
+    binarization_threshold: 127,
+    dehazing_omega: 0.95,
+    dehazing_tmin: 0.1
   });
-  const [showCalibPanel, setShowCalibPanel] = useState(false); // 是否展开标定微调 HUD
 
-  const loadCalibrationSettings = async () => {
-    try {
-      const data = await apiService.getCalibrationSettings();
-      if (data) {
-        setCalibration(data);
-      }
-    } catch (err) {
-      console.error("加载相机标定参数失败:", err);
-    }
-  };
+  // Canvas 相关 Ref
+  const canvasRef = useRef(null);
+  const offscreenCanvasRef = useRef(null);
+  const lastStaticKeyRef = useRef("");
+  const imageRef = useRef(null);
+  const drawCanvasRef = useRef(() => {});
+  const handleSaveRef = useRef(null);
+  const handlePrevImageRef = useRef(null);
+  const handleNextImageRef = useRef(null);
+  const handleClosePolygonRef = useRef(null);
 
-  useEffect(() => {
-    loadCalibrationSettings();
-  }, []);
+  // 3D 联合标定框参数共享状态
+  const [boxPos, setBoxPos] = useState({ x: 0.0, y: 0.0, z: -0.5 });
+  const [boxSize, setBoxSize] = useState({ w: 1.2, h: 2.2, d: 1.5 });
+  const [boxYaw, setBoxYaw] = useState(0.3);
+  const [dragged3DVertexIndex, setDragged3DVertexIndex] = useState(-1);
 
-  const handleSaveCalibration = async () => {
-    try {
-      await apiService.saveCalibrationSettings(calibration);
-      showToast("相机标定参数已成功一键同步保存到云端数据库中！", "success");
-    } catch (err) {
-      showToast(`保存标定参数失败: ${err.message}`, "error");
-    }
-  };
+  // 标定配置状态与估计 (由 Hook 接管)
+  const {
+    calibration,
+    setCalibration,
+    showCalibPanel,
+    setShowCalibPanel,
+    handleSaveCalibration,
+    handleEstimate3D,
+    get3DVerticesProjected
+  } = useCalibrationProjection({
+    selectedImage,
+    showToast,
+    boxPos,
+    setBoxPos,
+    boxSize,
+    setBoxSize,
+    boxYaw,
+    setBoxYaw,
+    imageRef,
+    canvasRef
+  });
+
+  // 3D 时序外推 (由 Hook 接管)
+  const {
+    extrapolateFrames,
+    setExtrapolateFrames,
+    extrapolateVLong,
+    setExtrapolateVLong,
+    extrapolateVLat,
+    setExtrapolateVLat,
+    isExtrapolating,
+    modelType,
+    setModelType,
+    qNoise,
+    setQNoise,
+    rNoise,
+    setRNoise,
+    extrapolateALong,
+    setExtrapolateALong,
+    extrapolateALat,
+    setExtrapolateALat,
+    handleTemporalExtrapolate
+  } = useTemporalExtrapolation({
+    selectedImage,
+    images,
+    boxPos,
+    boxSize,
+    boxYaw,
+    showToast
+  });
+
+  const [useCloudOpenCV, setUseCloudOpenCV] = useState(false); // 是否启用云端 OpenCV 真实滤波
+
   const [username] = useState(() => {
     const saved = localStorage.getItem('labeler_username');
     if (saved) return saved;
@@ -65,8 +124,8 @@ export default function LabelerTab({
     return generated;
   });
   const [isReadOnly, setIsReadOnly] = useState(false);
-  const [lockedByUser, setLockedByUser] = useState(null);
-  
+  const [, setLockedByUser] = useState(null);
+
   // 图像切片金字塔瓦片缓存及加载器
   const tileCacheRef = useRef({});
   const getTileImage = (imageId, z, x, y) => {
@@ -82,7 +141,7 @@ export default function LabelerTab({
     tileCacheRef.current[key] = tileImg;
     return tileImg;
   };
-  
+
   // 目标检测/实例分割标注列表: [{ label: 'dog', box: [ymin, xmin, ymax, xmax], polygon: [[x, y], ...], is_ai: false, confidence: 1.0 }]
   const [bboxes, setBboxes] = useState([]);
   const [minConfidence, setMinConfidence] = useState(0.0); // AI 预标注最小置信度过滤门限
@@ -98,6 +157,25 @@ export default function LabelerTab({
   const [panOffset, setPanOffset] = useState({ x: 0, y: 0 });
   const [isPanning, setIsPanning] = useState(false);
   const [lastPanPos, setLastPanPos] = useState({ x: 0, y: 0 });
+
+  // 共享内存跨进程 SeqLock 并发诊断监测状态
+  const [shmDiag, setShmDiag] = useState(null);
+
+  useEffect(() => {
+    const fetchDiagnostics = async () => {
+      try {
+        const res = await apiService.getShmDiagnostics();
+        if (res && res.status === 'active') {
+          setShmDiag(res);
+        }
+      } catch (err) {
+        console.error("轮询共享内存 SeqLock 并发诊断大盘失败:", err);
+      }
+    };
+    fetchDiagnostics();
+    const timer = setInterval(fetchDiagnostics, 5000);
+    return () => clearInterval(timer);
+  }, []);
 
   // 物理阻尼惯性 Lerp 缓动控制器 Refs
   const targetZoomRef = useRef(1.0);
@@ -129,7 +207,7 @@ export default function LabelerTab({
         const scale = Math.min(canvas.width / img.naturalWidth, canvas.height / img.naturalHeight);
         const xOffset = (canvas.width - img.naturalWidth * scale) / 2;
         const yOffset = (canvas.height - img.naturalHeight * scale) / 2;
-        
+
         // 还原为图像上的物理视口坐标以供渲染和闭合
         const restoredPoints = res.polygons[0].map(pt => ({
           x: pt[0] * (img.naturalWidth * scale) + xOffset,
@@ -144,7 +222,7 @@ export default function LabelerTab({
       showToast(`分割失败: ${err.message}`, "error");
     }
   };
-  
+
   // 弹窗状态与各提供商的密钥配置状态
   const [showConfigModal, setShowConfigModal] = useState(false);
   const [apiConfig, setApiConfig] = useState({
@@ -161,11 +239,11 @@ export default function LabelerTab({
         openai_key: data.openai.api_key || '',
         openai_url: data.openai.base_url || '',
         openai_model: data.openai.model_name || '',
-        
+
         claude_key: data.claude.api_key || '',
         claude_url: data.claude.base_url || '',
         claude_model: data.claude.model_name || '',
-        
+
         domestic_key: data.domestic.api_key || '',
         domestic_url: data.domestic.base_url || '',
         domestic_model: data.domestic.model_name || ''
@@ -219,23 +297,67 @@ export default function LabelerTab({
     };
     loadModels();
   }, [modelSource]);
-  
-  // 3D 联合标定框参数共享状态
-  const [boxPos, setBoxPos] = useState({ x: 0.0, y: 0.0, z: -0.5 });
-  const [boxSize, setBoxSize] = useState({ w: 1.2, h: 2.2, d: 1.5 });
-  const [boxYaw, setBoxYaw] = useState(0.3);
 
-  // Canvas 相关 Ref
-  const canvasRef = useRef(null);
-  const offscreenCanvasRef = useRef(null);
-  const lastStaticKeyRef = useRef("");
-  const imageRef = useRef(null);
+
+
+  // 多源标注共识审核状态与方法
+  const [consensusReport, setConsensusReport] = useState(null);
+  const [consensusLoading, setConsensusLoading] = useState(false);
+  const [showConsensusOverlay, setShowConsensusOverlay] = useState(false);
+
+  const runConsensusCheck = async () => {
+    if (!selectedImage) return;
+    setConsensusLoading(true);
+    try {
+      const res = await apiService.getImageConsensus(selectedImage.id);
+      setConsensusReport(res);
+      setShowConsensusOverlay(true);
+      if (res.is_consensus) {
+        showToast("✓ 多版本共识检测通过！无空间几何冲突。", "success");
+      } else {
+        showToast(`⚠️ 检测到 ${res.conflicts.length} 处标注版本冲突！`, "warning");
+      }
+    } catch (err) {
+      showToast(`共识比对计算失败: ${err.message}`, "error");
+    } finally {
+      setConsensusLoading(false);
+    }
+  };
+
+  const handleResolveConsensus = async (strategy) => {
+    if (!selectedImage || !consensusReport) return;
+    try {
+      const res = await apiService.resolveImageConsensus(
+        selectedImage.id,
+        taskType,
+        consensusReport.v1_version,
+        consensusReport.v2_version,
+        strategy,
+        username
+      );
+      if (res.status === 'success') {
+        showToast(`✓ 成功通过策略 [${strategy}] 融合/仲裁该图片标注！`, "success");
+        const data = await apiService.getImageDetails(selectedImage.id);
+        const annotations = data.annotations || [];
+        setBboxes(annotations.map(ann => ({
+          label: ann.label,
+          box: ann.box,
+          polygon: ann.polygon || null,
+          is_ai: ann.is_ai_prelabeled === 1
+        })));
+        setConsensusReport(null);
+        setShowConsensusOverlay(false);
+      }
+    } catch (err) {
+      showToast(`仲裁决策提交失败: ${err.message}`, "error");
+    }
+  };
   const [imgLoaded, setImgLoaded] = useState(false);
   const [isDrawing, setIsDrawing] = useState(false);
   const [startPos, setStartPos] = useState({ x: 0, y: 0 });
   const [currentPos, setCurrentPos] = useState({ x: 0, y: 0 });
   const [rippleAnimVal, setRippleAnimVal] = useState(0); // 涟漪脉冲动效计数器
-  
+
   // 涟漪微动画定时器
   useEffect(() => {
     let animId;
@@ -248,87 +370,6 @@ export default function LabelerTab({
     }
     return () => cancelAnimationFrame(animId);
   }, [polygonPoints, taskType]);
-
-  useEffect(() => {
-    const handleKeyDown = (e) => {
-      // 规避打字冲突：若正在输入，则不拦截键盘事件
-      if (
-        document.activeElement.tagName === 'INPUT' || 
-        document.activeElement.tagName === 'TEXTAREA' ||
-        document.activeElement.getAttribute('contenteditable') === 'true'
-      ) {
-        return;
-      }
-      
-      const key = e.key.toLowerCase();
-      
-      // 1. Space 保存当前标注
-      if (e.key === ' ' || e.code === 'Space') {
-        e.preventDefault();
-        handleSave();
-      }
-      
-      // 2. A / D 或 左右方向键 切换图片
-      if (key === 'a' || e.key === 'ArrowLeft') {
-        e.preventDefault();
-        handlePrevImage();
-      }
-      if (key === 'd' || e.key === 'ArrowRight') {
-        e.preventDefault();
-        handleNextImage();
-      }
-      
-      // 3. Ctrl + Z 撤销
-      if ((e.ctrlKey || e.metaKey) && key === 'z') {
-        e.preventDefault();
-        if (taskType === 'segmentation') {
-          if (polygonPoints.length > 0) {
-            setPolygonPoints(prev => prev.slice(0, -1));
-            showToast("已撤销上一个多边形顶点", "info");
-          } else if (bboxes.length > 0) {
-            setBboxes(prev => prev.slice(0, -1));
-            showToast("已撤销上一个标注多边形", "info");
-          }
-        } else if (taskType === 'detection') {
-          if (bboxes.length > 0) {
-            setBboxes(prev => prev.slice(0, -1));
-            showToast("已撤销上一个矩形标注框", "info");
-          }
-        }
-      }
-      
-      // 4. Tab 快速循环切换类别标签
-      if (e.key === 'Tab') {
-        e.preventDefault();
-        const commonClasses = ['person', 'car', 'dog', 'cat', 'bicycle', 'truck', 'face', 'text', 'box'];
-        
-        if (taskType === 'classification') {
-          const currentIndex = commonClasses.indexOf(classLabel);
-          const nextIndex = (currentIndex + 1) % commonClasses.length;
-          setClassLabel(commonClasses[nextIndex]);
-          showToast(`当前分类类别切换为: ${commonClasses[nextIndex]}`, "info");
-        } else {
-          const currentIndex = commonClasses.indexOf(activeBoxLabel);
-          const nextIndex = (currentIndex + 1) % commonClasses.length;
-          setActiveBoxLabel(commonClasses[nextIndex]);
-          showToast(`画框默认类别切换为: ${commonClasses[nextIndex]}`, "info");
-        }
-      }
-    };
-    
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [
-    selectedImage, 
-    taskType, 
-    classLabel, 
-    activeBoxLabel, 
-    polygonPoints, 
-    bboxes, 
-    images
-  ]);
 
   // 载入图片已有的标注数据并同步锁定该图片资源
   useEffect(() => {
@@ -346,13 +387,12 @@ export default function LabelerTab({
     setIsPanning(false);
     setIsReadOnly(false);
     setLockedByUser(null);
-    
+
     const activeImageId = selectedImage.id;
     const currentTaskType = taskType; // 缓存当前的标注任务类型以做锁隔离
-    
+
     const initializeLockAndFetch = async () => {
       try {
-        // 尝试对本图片在此任务类别维度上进行多人细粒度并发锁定，不干涉其它协作人员其它标定图层
         await apiService.lockImage(activeImageId, username, currentTaskType);
       } catch (err) {
         setIsReadOnly(true);
@@ -364,15 +404,15 @@ export default function LabelerTab({
           showToast(`⚠️ 本图片 ${currentTaskType} 标定类别已被其他协作用户锁定。`, "warning");
         }
       }
-      
+
       try {
         const data = await apiService.getImageDetails(activeImageId);
         const annotations = data.annotations || [];
-        
+
         if (annotations.length > 0) {
           const type = annotations[0].annotation_type;
           setTaskType(type);
-          
+
           if (type === 'classification') {
             setClassLabel(annotations[0].label);
           } else {
@@ -388,16 +428,29 @@ export default function LabelerTab({
         console.error("加载已存标注出错:", err);
       }
     };
-    
+
     initializeLockAndFetch();
-    
-    // 清除函数：当用户切走或卸载组件时，自动在后台解除该任务类别的细粒度独占锁
+
+    const handleBeforeUnload = () => {
+      if (activeImageId && username) {
+        const url = `/api/images/${activeImageId}/unlock`;
+        const payload = JSON.stringify({
+          username: username,
+          annotation_type: currentTaskType
+        });
+        const blob = new Blob([payload], { type: 'application/json' });
+        navigator.sendBeacon(url, blob);
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+
     return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
       apiService.unlockImage(activeImageId, username, currentTaskType).catch(err => {
         console.warn("自动解锁图片失败:", err);
       });
     };
-  }, [selectedImage, username]);
+  }, [selectedImage, username, showToast, taskType]);
 
   // 绘制 Canvas 核心渲染 (离屏双缓冲技术，交互帧率达 60FPS)
   const drawCanvas = () => {
@@ -415,22 +468,19 @@ export default function LabelerTab({
       if (offscreenCanvas.width !== canvas.width || offscreenCanvas.height !== canvas.height) {
         offscreenCanvas.width = canvas.width;
         offscreenCanvas.height = canvas.height;
-        // 重置 key 以强刷
         lastStaticKeyRef.current = "";
       }
     }
-    
+
     // 2. 检查静态缓存状态 key 决定是否重绘静态离屏层
-    const currentStaticKey = `${selectedImage?.id}_${zoom}_${panOffset.x}_${panOffset.y}_${bboxes.length}_${minConfidence}_${canvas.width}_${canvas.height}`;
+    const currentStaticKey = `${selectedImage?.id}_${zoom}_${panOffset.x}_${panOffset.y}_${bboxes.length}_${minConfidence}_${canvas.width}_${canvas.height}_${showConsensusOverlay}_${consensusReport ? consensusReport.consensus_score : 'none'}`;
     const offCtx = offscreenCanvas ? offscreenCanvas.getContext('2d') : ctx;
 
     if (offscreenCanvas && lastStaticKeyRef.current !== currentStaticKey) {
-      // A. 清屏与背景绘制
       offCtx.clearRect(0, 0, offscreenCanvas.width, offscreenCanvas.height);
       offCtx.fillStyle = '#06080d';
       offCtx.fillRect(0, 0, offscreenCanvas.width, offscreenCanvas.height);
-      
-      // B. 绘制网格线
+
       offCtx.strokeStyle = 'rgba(16, 185, 129, 0.03)';
       offCtx.lineWidth = 1;
       for (let i = 0; i < offscreenCanvas.width; i += 30) {
@@ -439,8 +489,7 @@ export default function LabelerTab({
       for (let j = 0; j < offscreenCanvas.height; j += 30) {
         offCtx.beginPath(); offCtx.moveTo(0, j); offCtx.lineTo(offscreenCanvas.width, j); offCtx.stroke();
       }
-      
-      // C. 应用平移缩放变换
+
       offCtx.save();
       const cx = offscreenCanvas.width / 2;
       const cy = offscreenCanvas.height / 2;
@@ -448,43 +497,55 @@ export default function LabelerTab({
       offCtx.translate(cx, cy);
       offCtx.scale(zoom, zoom);
       offCtx.translate(-cx, -cy);
-      
-      // D. 计算自适应尺度并绘制底图
+
       const scale = Math.min(offscreenCanvas.width / img.naturalWidth, offscreenCanvas.height / img.naturalHeight);
       const xOffset = (offscreenCanvas.width - img.naturalWidth * scale) / 2;
       const yOffset = (offscreenCanvas.height - img.naturalHeight * scale) / 2;
-      
+
+      // 实时应用在轨衍生算子链滤镜拟合 (60FPS 极速渲染)
+      if (useCloudOpenCV) {
+        offCtx.filter = 'none';
+      } else if (activeFilter === 'dehaze') {
+        offCtx.filter = `contrast(${1.1 + (filterParams.dehazing_omega - 0.5) * 0.8}) saturate(${1.0 + (filterParams.dehazing_omega - 0.5) * 0.4}) brightness(${1.0 - filterParams.dehazing_tmin * 0.5})`;
+      } else if (activeFilter === 'histogram') {
+        offCtx.filter = `contrast(${1.25 + (filterParams.dehazing_omega - 0.5) * 0.6}) brightness(${1.05 + (filterParams.dehazing_omega - 0.5) * 0.2}) saturate(1.1)`;
+      } else if (activeFilter === 'binarization') {
+        offCtx.filter = `grayscale(1) contrast(300) brightness(${1.0 - (filterParams.binarization_threshold - 127) / 127 * 0.4})`;
+      } else {
+        offCtx.filter = 'none';
+      }
+
       const isLargeImage = img.naturalWidth > 2048 || img.naturalHeight > 2048;
       if (isLargeImage) {
         const tile_size = 256;
-        const z = Math.max(0, Math.min(4, Math.ceil(Math.log2(1 / zoom)))); 
+        const z = Math.max(0, Math.min(4, Math.ceil(Math.log2(1 / zoom))));
         const stepScale = 2 ** z;
-        
+
         const lt = getUntransformedPos(0, 0);
         const rb = getUntransformedPos(canvas.width, canvas.height);
-        
+
         const W = img.naturalWidth;
         const H = img.naturalHeight;
         const X_min = Math.max(0, (lt.x - xOffset) / scale);
         const Y_min = Math.max(0, (lt.y - yOffset) / scale);
         const X_max = Math.min(W, (rb.x - xOffset) / scale);
         const Y_max = Math.min(H, (rb.y - yOffset) / scale);
-        
+
         const x_z_min = X_min / stepScale;
         const y_z_min = Y_min / stepScale;
         const x_z_max = X_max / stepScale;
         const y_z_max = Y_max / stepScale;
-        
+
         const W_z = W / stepScale;
         const H_z = H / stepScale;
         const cols = Math.ceil(W_z / tile_size);
         const rows = Math.ceil(H_z / tile_size);
-        
+
         const col_start = Math.max(0, Math.floor(x_z_min / tile_size));
         const col_end = Math.min(cols - 1, Math.floor(x_z_max / tile_size));
         const row_start = Math.max(0, Math.floor(y_z_min / tile_size));
         const row_end = Math.min(rows - 1, Math.floor(y_z_max / tile_size));
-        
+
         for (let r = row_start; r <= row_end; r++) {
           for (let c = col_start; c <= col_end; c++) {
             const tileImg = getTileImage(selectedImage.id, z, c, r);
@@ -492,7 +553,7 @@ export default function LabelerTab({
             const Y_tile_canvas = (r * tile_size * stepScale) * scale + yOffset;
             const W_tile_canvas = (tile_size * stepScale) * scale;
             const H_tile_canvas = (tile_size * stepScale) * scale;
-            
+
             if (tileImg.complete && tileImg.naturalWidth > 0) {
               offCtx.drawImage(tileImg, X_tile_canvas, Y_tile_canvas, W_tile_canvas, H_tile_canvas);
             } else {
@@ -504,8 +565,11 @@ export default function LabelerTab({
       } else {
         offCtx.drawImage(img, xOffset, yOffset, img.naturalWidth * scale, img.naturalHeight * scale);
       }
-      
-      // E. 渲染已锁定的所有标注（过滤掉低置信度的 AI 预标注）
+
+      // 绘制图像结束后重置滤镜，以防止影响之后的标注边框和立体线段渲染
+      offCtx.filter = 'none';
+
+      // 渲染已锁定的所有标注
       bboxes.forEach((bbox, idx) => {
         if (bbox.is_ai && bbox.confidence !== undefined && bbox.confidence < minConfidence) {
           return;
@@ -515,9 +579,9 @@ export default function LabelerTab({
         const by = ymin * (img.naturalHeight * scale) + yOffset;
         const bw = (xmax - xmin) * (img.naturalWidth * scale);
         const bh = (ymax - ymin) * (img.naturalHeight * scale);
-        
+
         const breatheIntensity = 4 + Math.sin(Date.now() / 250) * 3;
-        
+
         if (bbox.polygon && bbox.polygon.length > 0) {
           offCtx.shadowBlur = breatheIntensity;
           offCtx.shadowColor = bbox.is_ai ? 'rgba(239, 68, 68, 0.8)' : 'rgba(168, 85, 247, 0.8)';
@@ -535,7 +599,7 @@ export default function LabelerTab({
           offCtx.shadowBlur = 0;
           offCtx.fillStyle = bbox.is_ai ? 'rgba(239, 68, 68, 0.15)' : 'rgba(168, 85, 247, 0.15)';
           offCtx.fill();
-          
+
           const labelX = Math.min(...bbox.polygon.map(pt => pt[0] * (img.naturalWidth * scale) + xOffset));
           const labelY = Math.min(...bbox.polygon.map(pt => pt[1] * (img.naturalHeight * scale) + yOffset));
           offCtx.fillStyle = bbox.is_ai ? '#ef4444' : '#a855f7';
@@ -550,23 +614,116 @@ export default function LabelerTab({
           offCtx.shadowBlur = 0;
           offCtx.fillStyle = bbox.is_ai ? 'rgba(239, 68, 68, 0.1)' : 'rgba(99, 102, 241, 0.1)';
           offCtx.fillRect(bx, by, bw, bh);
+
+          const anchorLen = Math.max(6, 10 / zoom);
+          offCtx.strokeStyle = bbox.is_ai ? '#ef4444' : '#6366f1';
+          offCtx.lineWidth = 3.0 / zoom;
+
+          offCtx.beginPath();
+          offCtx.moveTo(bx, by + anchorLen); offCtx.lineTo(bx, by); offCtx.lineTo(bx + anchorLen, by);
+          offCtx.stroke();
+          offCtx.beginPath();
+          offCtx.moveTo(bx + bw - anchorLen, by); offCtx.lineTo(bx + bw, by); offCtx.lineTo(bx + bw, by + anchorLen);
+          offCtx.stroke();
+          offCtx.beginPath();
+          offCtx.moveTo(bx + bw, by + bh - anchorLen); offCtx.lineTo(bx + bw, by + bh); offCtx.lineTo(bx + bw - anchorLen, by + bh);
+          offCtx.stroke();
+          offCtx.beginPath();
+          offCtx.moveTo(bx + anchorLen, by + bh); offCtx.lineTo(bx, by + bh); offCtx.lineTo(bx, by + bh - anchorLen);
+          offCtx.stroke();
+
           offCtx.fillStyle = bbox.is_ai ? '#ef4444' : '#6366f1';
           offCtx.font = `bold ${Math.max(10, 12 / zoom)}px sans-serif`;
           offCtx.fillText(`${bbox.label} [${idx + 1}]`, bx + 5, by + 16);
         }
       });
-      
+
+      // 多源共识双色重叠线框渲染
+      if (showConsensusOverlay && consensusReport && consensusReport.diff_matrix) {
+        consensusReport.diff_matrix.forEach((item) => {
+          if (item.v1_annotation) {
+            const ann = item.v1_annotation;
+            const [ymin, xmin, ymax, xmax] = ann.box;
+            const bx = xmin * (img.naturalWidth * scale) + xOffset;
+            const by = ymin * (img.naturalHeight * scale) + yOffset;
+            const bw = (xmax - xmin) * (img.naturalWidth * scale);
+            const bh = (ymax - ymin) * (img.naturalHeight * scale);
+
+            if (ann.polygon && ann.polygon.length > 0) {
+              offCtx.beginPath();
+              ann.polygon.forEach((pt, i) => {
+                const px = pt[0] * (img.naturalWidth * scale) + xOffset;
+                const py = pt[1] * (img.naturalHeight * scale) + yOffset;
+                if (i === 0) offCtx.moveTo(px, py);
+                else offCtx.lineTo(px, py);
+              });
+              offCtx.closePath();
+              offCtx.strokeStyle = '#00f3ff';
+              offCtx.lineWidth = 1.5 / zoom;
+              offCtx.stroke();
+              offCtx.fillStyle = 'rgba(0, 243, 255, 0.08)';
+              offCtx.fill();
+            } else {
+              offCtx.strokeStyle = '#00f3ff';
+              offCtx.lineWidth = 1.5 / zoom;
+              offCtx.strokeRect(bx, by, bw, bh);
+              offCtx.fillStyle = 'rgba(0, 243, 255, 0.05)';
+              offCtx.fillRect(bx, by, bw, bh);
+            }
+            offCtx.fillStyle = '#00f3ff';
+            offCtx.font = `${Math.max(9, 10 / zoom)}px sans-serif`;
+            const ly = ann.polygon ? Math.min(...ann.polygon.map(pt => pt[1] * (img.naturalHeight * scale) + yOffset)) : by;
+            const lx = ann.polygon ? Math.min(...ann.polygon.map(pt => pt[0] * (img.naturalWidth * scale) + xOffset)) : bx;
+            offCtx.fillText(`V1: ${ann.label}`, lx + 2, ly - 2);
+          }
+
+          if (item.v2_annotation) {
+            const ann = item.v2_annotation;
+            const [ymin, xmin, ymax, xmax] = ann.box;
+            const bx = xmin * (img.naturalWidth * scale) + xOffset;
+            const by = ymin * (img.naturalHeight * scale) + yOffset;
+            const bw = (xmax - xmin) * (img.naturalWidth * scale);
+            const bh = (ymax - ymin) * (img.naturalHeight * scale);
+
+            if (ann.polygon && ann.polygon.length > 0) {
+              offCtx.beginPath();
+              ann.polygon.forEach((pt, i) => {
+                const px = pt[0] * (img.naturalWidth * scale) + xOffset;
+                const py = pt[1] * (img.naturalHeight * scale) + yOffset;
+                if (i === 0) offCtx.moveTo(px, py);
+                else offCtx.lineTo(px, py);
+              });
+              offCtx.closePath();
+              offCtx.strokeStyle = '#ffd700';
+              offCtx.lineWidth = 1.5 / zoom;
+              offCtx.stroke();
+              offCtx.fillStyle = 'rgba(255, 215, 0, 0.08)';
+              offCtx.fill();
+            } else {
+              offCtx.strokeStyle = '#ffd700';
+              offCtx.lineWidth = 1.5 / zoom;
+              offCtx.strokeRect(bx, by, bw, bh);
+              offCtx.fillStyle = 'rgba(255, 215, 0, 0.05)';
+              offCtx.fillRect(bx, by, bw, bh);
+            }
+            offCtx.fillStyle = '#ffd700';
+            offCtx.font = `${Math.max(9, 10 / zoom)}px sans-serif`;
+            const ly = ann.polygon ? Math.min(...ann.polygon.map(pt => pt[1] * (img.naturalHeight * scale) + yOffset)) : by;
+            const lx = ann.polygon ? Math.min(...ann.polygon.map(pt => pt[0] * (img.naturalWidth * scale) + xOffset)) : bx;
+            offCtx.fillText(`V2: ${ann.label}`, lx + 2, ly - 2);
+          }
+        });
+      }
+
       offCtx.restore();
       lastStaticKeyRef.current = currentStaticKey;
     }
 
-    // 3. 将离屏静态层缓冲区极其高效地一次性复制到主屏幕 Canvas
     if (offscreenCanvas && offCtx !== ctx) {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.drawImage(offscreenCanvas, 0, 0);
     }
 
-    // 4. 在前台主 ctx 上，以同样的缩放平移矩阵绘制高频响应的动态交互层
     ctx.save();
     const cx = canvas.width / 2;
     const cy = canvas.height / 2;
@@ -579,13 +736,11 @@ export default function LabelerTab({
     const xOffset = (canvas.width - img.naturalWidth * scale) / 2;
     const yOffset = (canvas.height - img.naturalHeight * scale) / 2;
 
-
-    // 渲染 GrabCut 交互点击种子点
     if (taskType === 'segmentation' && isSemiAuto && semiAutoClicks.length > 0) {
       semiAutoClicks.forEach((click) => {
         const cx = click.x * (img.naturalWidth * scale) + xOffset;
         const cy = click.y * (img.naturalHeight * scale) + yOffset;
-        
+
         ctx.beginPath();
         ctx.arc(cx, cy, 6 / zoom, 0, 2 * Math.PI);
         ctx.fillStyle = click.is_foreground ? '#10b981' : '#ef4444';
@@ -593,7 +748,7 @@ export default function LabelerTab({
         ctx.strokeStyle = '#ffffff';
         ctx.lineWidth = 1.5 / zoom;
         ctx.stroke();
-        
+
         ctx.beginPath();
         ctx.arc(cx, cy, (6 + rippleAnimVal * 10) / zoom, 0, 2 * Math.PI);
         ctx.strokeStyle = click.is_foreground ? `rgba(16,185,129,${1 - rippleAnimVal})` : `rgba(239,68,68,${1 - rippleAnimVal})`;
@@ -601,30 +756,32 @@ export default function LabelerTab({
         ctx.stroke();
       });
     }
-    
-    // 绘制正在拖拽的临时框
+
     if (taskType === 'detection' && isDrawing) {
       ctx.strokeStyle = '#a855f7';
       ctx.lineWidth = 1.5 / zoom;
       ctx.setLineDash([4, 4]);
       ctx.strokeRect(startPos.x, startPos.y, currentPos.x - startPos.x, currentPos.y - startPos.y);
       ctx.setLineDash([]);
+
+      const tempW = Math.round(Math.abs(currentPos.x - startPos.x));
+      const tempH = Math.round(Math.abs(currentPos.y - startPos.y));
+      ctx.fillStyle = '#a855f7';
+      ctx.font = `bold ${Math.max(9, 11 / zoom)}px monospace`;
+      const textX = Math.max(startPos.x, currentPos.x) + 5;
+      const textY = Math.min(startPos.y, currentPos.y) - 5;
+      ctx.fillText(`W:${tempW}px H:${tempH}px`, textX, textY);
     }
-    
-    // 绘制正在描点的临时多边形
+
     if (taskType === 'segmentation' && polygonPoints.length > 0) {
       ctx.beginPath();
       polygonPoints.forEach((pt, i) => {
-        if (i === 0) {
-          ctx.moveTo(pt.x, pt.y);
-        } else {
-          ctx.lineTo(pt.x, pt.y);
-        }
+        if (i === 0) ctx.moveTo(pt.x, pt.y);
+        else ctx.lineTo(pt.x, pt.y);
       });
-      
-      // 绘制悬浮指向鼠标的虚线
+
       ctx.lineTo(currentPos.x, currentPos.y);
-      
+
       const tempPts = [...polygonPoints, currentPos];
       const isCurrentSelfIntersecting = checkSelfIntersection(tempPts);
       ctx.strokeStyle = isCurrentSelfIntersecting ? '#ef4444' : '#a855f7';
@@ -632,18 +789,16 @@ export default function LabelerTab({
       ctx.setLineDash([4, 4]);
       ctx.stroke();
       ctx.setLineDash([]);
-      
-      // 顶点绘制
+
       polygonPoints.forEach((pt, i) => {
         ctx.beginPath();
-        ctx.arc(pt.x, pt.y, 4 / zoom, 0, 2 * Math.PI); // 自适应大小
+        ctx.arc(pt.x, pt.y, 4 / zoom, 0, 2 * Math.PI);
         ctx.fillStyle = isCurrentSelfIntersecting ? '#ef4444' : (i === 0 ? '#ef4444' : '#a855f7');
         ctx.fill();
         ctx.strokeStyle = '#ffffff';
         ctx.lineWidth = 1 / zoom;
         ctx.stroke();
-        
-        // 针对起点首点渲染科技感的呼吸涟漪
+
         if (i === 0) {
           ctx.beginPath();
           ctx.arc(pt.x, pt.y, (4 + rippleAnimVal * 12) / zoom, 0, 2 * Math.PI);
@@ -654,13 +809,12 @@ export default function LabelerTab({
       });
     }
 
-    // === 绘制 3D 边界框在 2D 监控图像上的对齐投影线框 ===
     if (boxPos && boxSize && imageRef.current) {
       const img = imageRef.current;
       const halfW = boxSize.w / 2;
       const halfH = boxSize.h / 2;
       const halfD = boxSize.d / 2;
-      
+
       const localVertices = [
         { x: -halfW, y: -halfH, z: -halfD }, // 0: 左下后
         { x: halfW, y: -halfH, z: -halfD },  // 1: 右下后
@@ -687,11 +841,9 @@ export default function LabelerTab({
         };
       });
 
-      // 投影到 2D 归一化比例坐标
       const projBox = worldVertices.map(v => projectLidarToCamera(v, calibration));
 
       if (projBox.every(v => v.visible)) {
-        // 转换成 Canvas 局部坐标
         const canvasPts = projBox.map(pt => ({
           x: pt.u * (img.naturalWidth * scale) + xOffset,
           y: pt.v * (img.naturalHeight * scale) + yOffset
@@ -701,33 +853,85 @@ export default function LabelerTab({
           ctx.beginPath();
           ctx.moveTo(canvasPts[i].x, canvasPts[i].y);
           ctx.lineTo(canvasPts[j].x, canvasPts[j].y);
-          if (isDash) {
-            ctx.setLineDash([2 / zoom, 2 / zoom]);
-          } else {
-            ctx.setLineDash([]);
-          }
+          if (isDash) ctx.setLineDash([2 / zoom, 2 / zoom]);
+          else ctx.setLineDash([]);
           ctx.stroke();
         };
 
-        // 绘制 3D 边界投影框 (底面三色线以表朝向，Neon Blue)
-        ctx.strokeStyle = '#22d3ee'; // Neon Blue
+        ctx.strokeStyle = '#22d3ee';
         ctx.lineWidth = 1.5 / zoom;
         drawEdge2D(0, 1); drawEdge2D(1, 2); drawEdge2D(2, 3); drawEdge2D(3, 0);
 
-        ctx.strokeStyle = '#a855f7'; // Neon Violet
+        ctx.strokeStyle = '#a855f7';
         ctx.lineWidth = 1.5 / zoom;
         drawEdge2D(4, 5, true); drawEdge2D(5, 6, true); drawEdge2D(6, 7, true); drawEdge2D(7, 4, true);
 
         ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
         ctx.lineWidth = 1 / zoom;
         drawEdge2D(0, 4); drawEdge2D(1, 5); drawEdge2D(2, 6); drawEdge2D(3, 7);
-        ctx.setLineDash([]); // 还原虚线
+        ctx.setLineDash([]);
+
+        canvasPts.forEach((pt, k) => {
+          ctx.beginPath();
+          const isDraggingThis = dragged3DVertexIndex === k;
+          ctx.arc(pt.x, pt.y, (isDraggingThis ? 7 : 4.5) / zoom, 0, 2 * Math.PI);
+          ctx.fillStyle = isDraggingThis ? '#ef4444' : '#ffd700';
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1 / zoom;
+          ctx.fill();
+          ctx.stroke();
+        });
       }
     }
 
-    ctx.restore(); // 恢复变换，确保绝对 HUD 标语不被缩放变形
+    // 绘制雷达时空视界边界透视对齐虚线锥体 (Lidar FOV Projection Cone)
+    if (imageRef.current && calibration) {
+      const img = imageRef.current;
+      const fovPts3D = [
+        { x: 0, y: 0, z: 0 },                       // 0: 雷达中心原点
+        { x: -4.0, y: 10.0, z: calibration.groundZ }, // 1: 左下前视界极值点
+        { x: 4.0, y: 10.0, z: calibration.groundZ },  // 2: 右下前视界极值点
+        { x: -4.0, y: 10.0, z: 1.5 },                 // 3: 左上前视界极值点
+        { x: 4.0, y: 10.0, z: 1.5 }                   // 4: 右上前视界极值点
+      ];
 
-    // 绘制顶层绝对定位的自相交警告标语
+      const projFov = fovPts3D.map(v => projectLidarToCamera(v, calibration));
+      if (projFov.every(v => v.visible)) {
+        const canvasFov = projFov.map(pt => ({
+          x: pt.u * (img.naturalWidth * scale) + xOffset,
+          y: pt.v * (img.naturalHeight * scale) + yOffset
+        }));
+
+        ctx.strokeStyle = 'rgba(34, 211, 238, 0.4)'; // 发光极客青
+        ctx.lineWidth = 1.0 / zoom;
+        ctx.setLineDash([4 / zoom, 4 / zoom]);
+
+        // 绘制从雷达原点向四周发散的视锥棱线
+        ctx.beginPath(); ctx.moveTo(canvasFov[0].x, canvasFov[0].y); ctx.lineTo(canvasFov[1].x, canvasFov[1].y); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(canvasFov[0].x, canvasFov[0].y); ctx.lineTo(canvasFov[2].x, canvasFov[2].y); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(canvasFov[0].x, canvasFov[0].y); ctx.lineTo(canvasFov[3].x, canvasFov[3].y); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(canvasFov[0].x, canvasFov[0].y); ctx.lineTo(canvasFov[4].x, canvasFov[4].y); ctx.stroke();
+
+        // 绘制前方的视界对齐边框面
+        ctx.beginPath();
+        ctx.moveTo(canvasFov[1].x, canvasFov[1].y);
+        ctx.lineTo(canvasFov[2].x, canvasFov[2].y);
+        ctx.lineTo(canvasFov[4].x, canvasFov[4].y);
+        ctx.lineTo(canvasFov[3].x, canvasFov[3].y);
+        ctx.closePath();
+        ctx.stroke();
+
+        ctx.setLineDash([]);
+
+        // 视界边框文字浮标
+        ctx.fillStyle = 'rgba(34, 211, 238, 0.7)';
+        ctx.font = `italic 8px monospace`;
+        ctx.fillText("LIDAR FOV CALIBRATED SPATIAL BOUNDARY", canvasFov[1].x + 4, canvasFov[1].y - 4);
+      }
+    }
+
+    ctx.restore();
+
     if (taskType === 'segmentation' && polygonPoints.length > 0) {
       const tempPts = [...polygonPoints, currentPos];
       const isCurrentSelfIntersecting = checkSelfIntersection(tempPts);
@@ -738,10 +942,11 @@ export default function LabelerTab({
         ctx.font = 'bold 11px sans-serif';
         ctx.textAlign = 'center';
         ctx.fillText('⚠️ 自相交警告：检测到几何连线自相交（非简单多边形），在此状态下无法闭合保存。请按 Ctrl+Z 撤销。', canvas.width / 2, 28);
-        ctx.textAlign = 'start'; // 恢复对齐
+        ctx.textAlign = 'start';
       }
     }
   };
+  drawCanvasRef.current = drawCanvas;
 
   useEffect(() => {
     const updateCanvasSize = () => {
@@ -754,18 +959,18 @@ export default function LabelerTab({
         if (w > 0 && h > 0) {
           canvas.width = w;
           canvas.height = h;
-          drawCanvas();
+          drawCanvasRef.current();
         }
       }
     };
-    
+
     window.addEventListener('resize', updateCanvasSize);
-    
+
     let timer = null;
     if (imgLoaded) {
       timer = setTimeout(updateCanvasSize, 100);
     }
-    
+
     return () => {
       window.removeEventListener('resize', updateCanvasSize);
       if (timer) clearTimeout(timer);
@@ -773,25 +978,23 @@ export default function LabelerTab({
   }, [imgLoaded]);
 
   useEffect(() => {
-    drawCanvas();
-  }, [bboxes, imgLoaded, isDrawing, startPos, currentPos, polygonPoints, taskType, rippleAnimVal, zoom, panOffset, boxPos, boxSize, boxYaw]);
+    drawCanvasRef.current();
+  }, [bboxes, imgLoaded, isDrawing, startPos, currentPos, polygonPoints, taskType, rippleAnimVal, zoom, panOffset, boxPos, boxSize, boxYaw, showConsensusOverlay, consensusReport, dragged3DVertexIndex, calibration]);
 
   // 物理阻尼惯性 Lerp 缓动动力学驱动器
   useEffect(() => {
     let animationFrameId;
-    
+
     const tick = () => {
-      // 1. 若非手动拖拽平移，应用摩擦阻尼惯性滑动
       if (!isPanningRef.current) {
         const vx = velocityRef.current.x;
         const vy = velocityRef.current.y;
-        
+
         if (Math.abs(vx) > 0.05 || Math.abs(vy) > 0.05) {
           targetPanOffsetRef.current = {
             x: targetPanOffsetRef.current.x + vx,
             y: targetPanOffsetRef.current.y + vy
           };
-          // 速度按摩擦因子衰减
           velocityRef.current = {
             x: vx * 0.88,
             y: vy * 0.88
@@ -800,33 +1003,31 @@ export default function LabelerTab({
           velocityRef.current = { x: 0, y: 0 };
         }
       }
-      
-      // 2. 利用线性插值 (Lerp) 平滑趋近目标视图状态
+
       const currentZoom = zoom;
       const currentPan = panOffset;
       const tZoom = targetZoomRef.current;
       const tPan = targetPanOffsetRef.current;
-      
-      const lerpFactor = 0.15; // 阻尼弹性因子
-      
+
+      const lerpFactor = 0.15;
+
       const nextZoom = currentZoom + (tZoom - currentZoom) * lerpFactor;
       const nextPanX = currentPan.x + (tPan.x - currentPan.x) * lerpFactor;
       const nextPanY = currentPan.y + (tPan.y - currentPan.y) * lerpFactor;
-      
+
       const zoomDiff = Math.abs(nextZoom - currentZoom);
       const panDiff = Math.max(Math.abs(nextPanX - currentPan.x), Math.abs(nextPanY - currentPan.y));
-      
-      // 当计算出的微小偏差足够大时，更新组件渲染状态，触发画板 redraw
+
       if (zoomDiff > 0.001 || panDiff > 0.05 || Math.abs(velocityRef.current.x) > 0.05) {
         setZoom(nextZoom);
         setPanOffset({ x: nextPanX, y: nextPanY });
       }
-      
+
       animationFrameId = requestAnimationFrame(tick);
     };
-    
+
     animationFrameId = requestAnimationFrame(tick);
-    
+
     return () => {
       cancelAnimationFrame(animationFrameId);
     };
@@ -838,25 +1039,24 @@ export default function LabelerTab({
       showToast("多边形至少需要 3 个顶点才能闭合！", "warning");
       return;
     }
-    
+
     if (checkSelfIntersection(polygonPoints)) {
       showAlert("几何图形无效", "⚠️ 检测到多边形边缘线存在交叉重叠（自相交），这将导致导出的标签文件无法被标注框架识别。请撤销当前错误描点。");
       return;
     }
-    
+
     const canvas = canvasRef.current;
     const img = imageRef.current;
     const scale = Math.min(canvas.width / img.naturalWidth, canvas.height / img.naturalHeight);
     const xOffset = (canvas.width - img.naturalWidth * scale) / 2;
     const yOffset = (canvas.height - img.naturalHeight * scale) / 2;
-    
-    // 相对坐标归一化
+
     const normalizedPoints = polygonPoints.map(p => {
       const nx = Math.max(0, Math.min(1.0, (p.x - xOffset) / (img.naturalWidth * scale)));
       const ny = Math.max(0, Math.min(1.0, (p.y - yOffset) / (img.naturalHeight * scale)));
       return [nx, ny];
     });
-    
+
     const xs = normalizedPoints.map(p => p[0]);
     const ys = normalizedPoints.map(p => p[1]);
     const minX = Math.min(...xs);
@@ -864,7 +1064,7 @@ export default function LabelerTab({
     const minY = Math.min(...ys);
     const maxY = Math.max(...ys);
     const box = [minY, minX, maxY, maxX];
-    
+
     showPrompt("输入标注类别", "请输入多边形区域的目标标签 (例如: dog, face):", activeBoxLabel || "target", (labelInput) => {
       if (labelInput) {
         const cleanLabel = labelInput.trim();
@@ -884,12 +1084,12 @@ export default function LabelerTab({
 
   useEffect(() => {
     const handleKeyDown = (e) => {
-      const isInputActive = document.activeElement && 
+      const isInputActive = document.activeElement &&
         (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'TEXTAREA');
 
       if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) {
         e.preventDefault();
-        handleSave();
+        handleSaveRef.current?.();
       } else if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) {
         if (taskType === 'segmentation' && polygonPoints.length > 0) {
           e.preventDefault();
@@ -903,14 +1103,14 @@ export default function LabelerTab({
         }
       } else if (!isInputActive && e.key === 'ArrowLeft') {
         e.preventDefault();
-        handlePrevImage();
+        handlePrevImageRef.current?.();
       } else if (!isInputActive && e.key === 'ArrowRight') {
         e.preventDefault();
-        handleNextImage();
+        handleNextImageRef.current?.();
       } else if (taskType === 'segmentation') {
         if (polygonPoints.length >= 3 && (e.key === 'Enter' || e.key === 'Escape')) {
           e.preventDefault();
-          handleClosePolygon();
+          handleClosePolygonRef.current?.();
         }
       }
     };
@@ -918,45 +1118,42 @@ export default function LabelerTab({
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [polygonPoints, bboxes, taskType, selectedImage, images]);
+  }, [polygonPoints, bboxes, taskType, showToast]);
 
-  // 鼠标滚轮缩放事件处理器 (支持以当前鼠标指针为轴的完美无缝缩放，集成阻尼缓动)
   const handleWheel = (e) => {
     if (taskType === 'classification') return;
     e.preventDefault();
-    
+
     const canvas = canvasRef.current;
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
     const mouseX = e.clientX - rect.left;
     const mouseY = e.clientY - rect.top;
-    
+
     const zoomFactor = 1.15;
     let newTargetZoom = targetZoomRef.current;
     if (e.deltaY < 0) {
-      newTargetZoom = Math.min(newTargetZoom * zoomFactor, 10.0); // 最大放大 10 倍
+      newTargetZoom = Math.min(newTargetZoom * zoomFactor, 10.0);
     } else {
-      newTargetZoom = Math.max(newTargetZoom / zoomFactor, 0.5);  // 最小缩小 0.5 倍
+      newTargetZoom = Math.max(newTargetZoom / zoomFactor, 0.5);
     }
-    
+
     if (newTargetZoom === targetZoomRef.current) return;
-    
+
     const cx = canvas.width / 2;
     const cy = canvas.height / 2;
-    
+
     const oldZoom = targetZoomRef.current;
     const oldPanX = targetPanOffsetRef.current.x;
     const oldPanY = targetPanOffsetRef.current.y;
-    
-    // 滚轮缩放坐标补偿平移偏置算法，保证缩放前后鼠标指针钉在同一个图像空间像素点上
+
     const newPanX = mouseX - cx - (mouseX - cx - oldPanX) * (newTargetZoom / oldZoom);
     const newPanY = mouseY - cy - (mouseY - cy - oldPanY) * (newTargetZoom / oldZoom);
-    
+
     targetZoomRef.current = newTargetZoom;
     targetPanOffsetRef.current = { x: newPanX, y: newPanY };
   };
 
-  // 一键重置视图
   const resetView = () => {
     targetZoomRef.current = 1.0;
     targetPanOffsetRef.current = { x: 0, y: 0 };
@@ -968,25 +1165,41 @@ export default function LabelerTab({
 
   const handleMouseDown = (e) => {
     if (taskType === 'classification') return;
-    
-    // === 3D 联合标定对齐反投影联动 (Alt + 鼠标左键点击) ===
+
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    const { x: tx, y: ty } = getUntransformedPos(x, y);
+
+    if (e.button === 0 && !e.altKey) {
+      const pt3dInfo = get3DVerticesProjected();
+      if (pt3dInfo) {
+        const { canvasPts } = pt3dInfo;
+        const touchRadius = 8 / zoom;
+        for (let k = 0; k < canvasPts.length; k++) {
+          const dist = Math.hypot(canvasPts[k].x - tx, canvasPts[k].y - ty);
+          if (dist < touchRadius) {
+            setDragged3DVertexIndex(k);
+            showToast(`已捕获 3D BBox 控制点 [${k}] 开始联动调整`, "info");
+            return;
+          }
+        }
+      }
+    }
+
     if (e.button === 0 && e.altKey) {
       const img = imageRef.current;
       if (!img) return;
-      const canvas = canvasRef.current;
-      const rect = canvas.getBoundingClientRect();
-      const x = e.clientX - rect.left;
-      const y = e.clientY - rect.top;
-      
-      const { x: tx, y: ty } = getUntransformedPos(x, y);
-      
+
       const scale = Math.min(canvas.width / img.naturalWidth, canvas.height / img.naturalHeight);
       const xOffset = (canvas.width - img.naturalWidth * scale) / 2;
       const yOffset = (canvas.height - img.naturalHeight * scale) / 2;
-      
+
       const nx = (tx - xOffset) / (img.naturalWidth * scale);
       const ny = (ty - yOffset) / (img.naturalHeight * scale);
-      
+
       const lidarPos = projectCameraToLidar(nx, ny, calibration);
       setBoxPos(p => ({
         ...p,
@@ -996,19 +1209,12 @@ export default function LabelerTab({
       showToast(`已反投影更新 3D BBox 中心到雷达平面: X=${lidarPos.x.toFixed(2)}m, Y=${lidarPos.y.toFixed(2)}m`, "success");
       return;
     }
-    
-    // 如果处于只读模式且用户尝试左键画框，进行拦截
+
     if (isReadOnly && e.button !== 2) {
       showToast("⚠️ 当前为只读预览模式，无法执行绘制。图片目前正被其他协作用户锁定。", "warning");
       return;
     }
-    
-    const canvas = canvasRef.current;
-    const rect = canvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-    
-    // 鼠标右键按下：进入画布平移拖拽模式 (button === 2)
+
     if (e.button === 2) {
       setIsPanning(true);
       isPanningRef.current = true;
@@ -1016,10 +1222,7 @@ export default function LabelerTab({
       velocityRef.current = { x: 0, y: 0 };
       return;
     }
-    
-    // 鼠标左键按下：执行描点/框选交互，对物理点击点执行反向逆坐标矩阵变换
-    const { x: tx, y: ty } = getUntransformedPos(x, y);
-    
+
     if (taskType === 'segmentation' && isSemiAuto) {
       if (semiAutoMode === 'bbox') {
         setIsDrawing(true);
@@ -1030,23 +1233,20 @@ export default function LabelerTab({
         const scale = Math.min(canvas.width / img.naturalWidth, canvas.height / img.naturalHeight);
         const xOffset = (canvas.width - img.naturalWidth * scale) / 2;
         const yOffset = (canvas.height - img.naturalHeight * scale) / 2;
-        
-        // 转化为相对图像的归一化坐标
+
         const nx = (tx - xOffset) / (img.naturalWidth * scale);
         const ny = (ty - yOffset) / (img.naturalHeight * scale);
-        
-        // 判定前景/背景：左键点击为前景，按 Shift 或 Ctrl 点击为背景
+
         const isForeground = !e.shiftKey && !e.ctrlKey;
         const newClick = { x: nx, y: ny, is_foreground: isForeground };
         const updatedClicks = [...semiAutoClicks, newClick];
         setSemiAutoClicks(updatedClicks);
-        
-        // 触发 GrabCut 分割
+
         runGrabCutInteraction(null, updatedClicks);
       }
       return;
     }
-    
+
     if (taskType === 'detection') {
       setIsDrawing(true);
       setStartPos({ x: tx, y: ty });
@@ -1067,11 +1267,39 @@ export default function LabelerTab({
     const rect = canvas.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
-    
-    // 赛博十字线依然紧跟物理鼠标，保留绝对物理相对坐标
+
     setHoverPos({ x, y });
-    
-    // 如果处于画布平移拖拽状态，动态计算偏移量
+
+    if (dragged3DVertexIndex !== -1) {
+      const img = imageRef.current;
+      if (!img) return;
+      const { x: tx, y: ty } = getUntransformedPos(x, y);
+
+      const scale = Math.min(canvas.width / img.naturalWidth, canvas.height / img.naturalHeight);
+      const xOffset = (canvas.width - img.naturalWidth * scale) / 2;
+      const yOffset = (canvas.height - img.naturalHeight * scale) / 2;
+
+      const nx = (tx - xOffset) / (img.naturalWidth * scale);
+      const ny = (ty - yOffset) / (img.naturalHeight * scale);
+
+      const pt3dInfo = get3DVerticesProjected();
+      if (pt3dInfo) {
+        const { worldVertices } = pt3dInfo;
+        const targetZ = worldVertices[dragged3DVertexIndex].z;
+        const newLidarPos = projectCameraToLidar(nx, ny, { ...calibration, groundZ: targetZ });
+
+        const dx = newLidarPos.x - worldVertices[dragged3DVertexIndex].x;
+        const dy = newLidarPos.y - worldVertices[dragged3DVertexIndex].y;
+
+        setBoxPos(p => ({
+          ...p,
+          x: p.x + dx,
+          y: p.y + dy
+        }));
+      }
+      return;
+    }
+
     if (isPanning) {
       const dx = x - lastPanPos.x;
       const dy = y - lastPanPos.y;
@@ -1083,20 +1311,17 @@ export default function LabelerTab({
       setLastPanPos({ x, y });
       return;
     }
-    
-    // 绘图交互应用逆坐标变换，使其钉在图片原像素坐标上
+
     const { x: tx, y: ty } = getUntransformedPos(x, y);
-    
+
     let finalTx = tx;
     let finalTy = ty;
-    
-    // 磁力吸附与共享边吸附：手工分割标注模式下生效
+
     if (taskType === 'segmentation' && !isSemiAuto) {
       const img = imageRef.current;
-      const snapRadius = 8 / zoom; // 自适应吸附半径
+      const snapRadius = 8 / zoom;
       let foundSnap = false;
-      
-      // 1. 优先吸附到当前正在绘制的多边形的已有顶点上
+
       if (polygonPoints.length > 0) {
         for (const pt of polygonPoints) {
           const dist = Math.hypot(pt.x - tx, pt.y - ty);
@@ -1108,8 +1333,7 @@ export default function LabelerTab({
           }
         }
       }
-      
-      // 2. 其次吸附到其他已存多边形实例的所有顶点上 (顶点级拓扑吸附)
+
       if (!foundSnap && img && bboxes.length > 0) {
         const W = img.naturalWidth;
         const H = img.naturalHeight;
@@ -1130,15 +1354,14 @@ export default function LabelerTab({
           if (foundSnap) break;
         }
       }
-      
-      // 3. 最后吸附到其他已存多边形实例的所有相邻边线上 (线段级共享边吸附)
+
       if (!foundSnap && img && bboxes.length > 0) {
         const W = img.naturalWidth;
         const H = img.naturalHeight;
         let minSegmentDist = snapRadius;
         let snapX = tx;
         let snapY = ty;
-        
+
         for (const b of bboxes) {
           if (b.polygon && b.polygon.length > 1) {
             const len = b.polygon.length;
@@ -1149,18 +1372,18 @@ export default function LabelerTab({
               const y1 = p1[1] * H;
               const x2 = p2[0] * W;
               const y2 = p2[1] * H;
-              
+
               const dx = x2 - x1;
               const dy = y2 - y1;
               const l2 = dx * dx + dy * dy;
               if (l2 === 0) continue;
-              
+
               let t = ((tx - x1) * dx + (ty - y1) * dy) / l2;
-              t = Math.max(0, Math.min(1, t)); // 限制在线段区间内
-              
+              t = Math.max(0, Math.min(1, t));
+
               const projX = x1 + t * dx;
               const projY = y1 + t * dy;
-              
+
               const dist = Math.hypot(projX - tx, projY - ty);
               if (dist < minSegmentDist) {
                 minSegmentDist = dist;
@@ -1177,7 +1400,7 @@ export default function LabelerTab({
         }
       }
     }
-    
+
     if (taskType === 'detection' && isDrawing) {
       setCurrentPos({ x: finalTx, y: finalTy });
     } else if (taskType === 'segmentation' && (polygonPoints.length > 0 || isDrawing)) {
@@ -1186,68 +1409,71 @@ export default function LabelerTab({
   };
 
   const handleMouseUp = (e) => {
-    // 鼠标右键弹起，结束平移拖拽
+    if (dragged3DVertexIndex !== -1) {
+      setDragged3DVertexIndex(-1);
+      showToast("3D BBox 联动对齐微调已完成并应用", "success");
+      return;
+    }
+
     if (e.button === 2) {
       setIsPanning(false);
       isPanningRef.current = false;
       return;
     }
-    
+
     const canvas = canvasRef.current;
     const img = imageRef.current;
-    
-    // 交互式 GrabCut BBox 模式
+
     if (taskType === 'segmentation' && isSemiAuto && semiAutoMode === 'bbox' && isDrawing) {
       setIsDrawing(false);
       const rect = canvas.getBoundingClientRect();
       const { x: tx, y: ty } = getUntransformedPos(e.clientX - rect.left, e.clientY - rect.top);
-      
+
       const scale = Math.min(canvas.width / img.naturalWidth, canvas.height / img.naturalHeight);
       const xOffset = (canvas.width - img.naturalWidth * scale) / 2;
       const yOffset = (canvas.height - img.naturalHeight * scale) / 2;
-      
+
       const x1 = Math.min(startPos.x, tx);
       const y1 = Math.min(startPos.y, ty);
       const x2 = Math.max(startPos.x, tx);
       const y2 = Math.max(startPos.y, ty);
-      
+
       if (x2 - x1 < 8 || y2 - y1 < 8) return;
-      
+
       const ymin = Math.max(0, (y1 - yOffset) / (img.naturalHeight * scale));
       const xmin = Math.max(0, (x1 - xOffset) / (img.naturalWidth * scale));
       const ymax = Math.min(1.0, (y2 - yOffset) / (img.naturalHeight * scale));
       const xmax = Math.min(1.0, (x2 - xOffset) / (img.naturalWidth * scale));
-      
+
       runGrabCutInteraction([ymin, xmin, ymax, xmax], null);
       return;
     }
-    
+
     if (taskType !== 'detection' || !isDrawing) return;
     setIsDrawing(false);
-    
+
     const rect = canvas.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
-    
-    // 应用逆坐标变换获取终点坐标
+
     const { x: tx, y: ty } = getUntransformedPos(x, y);
-    
+
     const scale = Math.min(canvas.width / img.naturalWidth, canvas.height / img.naturalHeight);
     const xOffset = (canvas.width - img.naturalWidth * scale) / 2;
     const yOffset = (canvas.height - img.naturalHeight * scale) / 2;
-    
+
     const x1 = Math.min(startPos.x, tx);
     const y1 = Math.min(startPos.y, ty);
     const x2 = Math.max(startPos.x, tx);
     const y2 = Math.max(startPos.y, ty);
-    
+
     if (x2 - x1 < 8 || y2 - y1 < 8) return;
-    
+
     const ymin = Math.max(0, (y1 - yOffset) / (img.naturalHeight * scale));
     const xmin = Math.max(0, (x1 - xOffset) / (img.naturalWidth * scale));
     const ymax = Math.min(1.0, (y2 - yOffset) / (img.naturalHeight * scale));
     const xmax = Math.min(1.0, (x2 - xOffset) / (img.naturalWidth * scale));
-    
+
     showPrompt("输入标注类别", "请输入该框的标注标签名称 (例如: car, person):", activeBoxLabel || "target", (labelInput) => {
       if (labelInput) {
         const cleanLabel = labelInput.trim();
@@ -1269,7 +1495,7 @@ export default function LabelerTab({
     if (!selectedImage) return;
     setAiLoading(true);
     showToast("云端/本地大模型 AI 推理进行中，请稍候...", "info");
-    
+
     const extra = {};
     if (modelSource === 'api') extra.api_provider = apiProvider;
     if (modelSource === 'onnx') extra.model_path = modelPath;
@@ -1277,10 +1503,10 @@ export default function LabelerTab({
       extra.model_path = modelPath;
       extra.backbone = backbone;
     }
-    
+
     try {
       const res = await apiService.predictPrelabel(selectedImage.id, modelSource, taskType, extra);
-      
+
       if (taskType === 'classification') {
         setClassLabel(res.result.label);
         showToast(`AI 分类推荐标签为：${res.result.label}`, "success");
@@ -1315,22 +1541,22 @@ export default function LabelerTab({
   // 保存标注结果
   const handleSave = async () => {
     if (!selectedImage) return;
-    
+
     if (isReadOnly) {
       showToast("⚠️ 当前处于只读模式，无法保存修改。图片正被其他用户编辑占用。", "error");
       return;
     }
-    
-    const annotations = taskType === 'classification' 
-      ? [{ label: classLabel, is_ai: false, confidence: 1.0 }] 
-      : bboxes.map(b => ({ 
-          label: b.label, 
-          box: b.box, 
+
+    const annotations = taskType === 'classification'
+      ? [{ label: classLabel, is_ai: false, confidence: 1.0 }]
+      : bboxes.map(b => ({
+          label: b.label,
+          box: b.box,
           polygon: b.polygon || null,
           is_ai: b.is_ai,
           confidence: b.confidence !== undefined ? b.confidence : 1.0
         }));
-      
+
     try {
       await apiService.saveAnnotations(selectedImage.id, taskType, annotations, username);
       showToast("当前图像的标注数据已持久化录入数据库", "success");
@@ -1343,7 +1569,7 @@ export default function LabelerTab({
   const handleExport = async (format) => {
     try {
       showToast(`正在后台为您拉起 ${format.toUpperCase()} 格式的数据集打包任务...`, "info");
-      const response = await fetch(`/api/export-dataset?format=${format}`);
+      const response = await apiFetch(`/api/export-dataset?format=${format}`);
       if (!response.ok) {
         throw new Error(`HTTP 异常! 状态码: ${response.status}`);
       }
@@ -1351,13 +1577,12 @@ export default function LabelerTab({
       if (data.status !== "success" || !data.task_id) {
         throw new Error(data.message || "无法拉起导出任务");
       }
-      
+
       const taskId = data.task_id;
-      
-      // 启动定时轮询，不断检测导出任务的进度与状态
+
       const pollInterval = setInterval(async () => {
         try {
-          const statusRes = await fetch(`/api/export-dataset/status?task_id=${taskId}`);
+          const statusRes = await apiFetch(`/api/export-dataset/status?task_id=${taskId}`);
           if (!statusRes.ok) {
             clearInterval(pollInterval);
             showToast(`获取打包状态失败`, "error");
@@ -1367,12 +1592,20 @@ export default function LabelerTab({
           if (statusData.status === "completed") {
             clearInterval(pollInterval);
             showToast("🎉 数据集打包完成，已开始下载 ZIP！", "success");
-            window.location.href = `/api/export-dataset/download?task_id=${taskId}`;
+            const downloadResponse = await apiFetch(`/api/export-dataset/download?task_id=${taskId}`);
+            if (!downloadResponse.ok) {
+              throw new Error(`下载数据集失败，状态码: ${downloadResponse.status}`);
+            }
+            const blobUrl = URL.createObjectURL(await downloadResponse.blob());
+            const anchor = document.createElement('a');
+            anchor.href = blobUrl;
+            anchor.download = `${format}_dataset.zip`;
+            anchor.click();
+            URL.revokeObjectURL(blobUrl);
           } else if (statusData.status === "failed") {
             clearInterval(pollInterval);
             showToast(`打包任务执行失败: ${statusData.message}`, "error");
           } else {
-            // 持续向用户反馈后台打包进度细节
             showToast(`📦 数据集压缩打包中 (${statusData.progress}%): ${statusData.message}`, "info");
           }
         } catch (pollErr) {
@@ -1380,7 +1613,7 @@ export default function LabelerTab({
           showToast(`轮询打包进度遇到异常: ${pollErr.message}`, "error");
         }
       }, 1500);
-      
+
     } catch (err) {
       showToast(`导出失败: ${err.message}`, "error");
     }
@@ -1402,259 +1635,59 @@ export default function LabelerTab({
     }
   };
 
+  handleSaveRef.current = handleSave;
+  handlePrevImageRef.current = handlePrevImage;
+  handleNextImageRef.current = handleNextImage;
+  handleClosePolygonRef.current = handleClosePolygon;
+
   return (
     <div className="labeler-container">
-      
-      {/* 左侧控制：AI 预标注配置 */}
-      <div className="double-bezel-outer">
-        <div className="double-bezel-inner sidebar-panel">
-          <div className="labeler-title-row">
-            <h3 className="labeler-title">AI 辅助预标注</h3>
-            <button 
-              type="button" 
-              onClick={() => { setShowConfigModal(true); loadApiSettings(); }}
-              className="btn-secondary labeler-setup-key-btn"
-            >
-              ⚙️ 设置密钥
-            </button>
-          </div>
-          
-          <div className="flex-column gap-10">
-            <label className="labeler-label-text">模型导入源</label>
-            <select value={modelSource} onChange={(e) => setModelSource(e.target.value)} className="input-field labeler-select-field">
-              <option value="api">市面多模态大模型 API</option>
-              <option value="onnx">本地 ONNX 权重文件</option>
-              <option value="pytorch">本地 PyTorch 权重文件 (.pth)</option>
-            </select>
-          </div>
 
-          {modelSource === 'api' && (
-            <div className="flex-column gap-10">
-              <label className="labeler-label-text">大模型提供商</label>
-              <select value={apiProvider} onChange={(e) => setApiProvider(e.target.value)} className="input-field labeler-select-field">
-                <option value="openai">OpenAI (gpt-4o)</option>
-                <option value="claude">Anthropic (claude-3-5-sonnet)</option>
-                <option value="domestic">国内 DeepSeek 视觉模型</option>
-              </select>
-            </div>
-          )}
+      {/* 左侧控制：AI 预标注配置 (已抽取高解耦子组件) */}
+      <LabelerSidebar
+        modelSource={modelSource}
+        setModelSource={setModelSource}
+        apiProvider={apiProvider}
+        setApiProvider={setApiProvider}
+        modelPath={modelPath}
+        setModelPath={setModelPath}
+        modelsList={modelsList}
+        backbone={backbone}
+        setBackbone={setBackbone}
+        handleAIPredict={handleAIPredict}
+        aiLoading={aiLoading}
+        selectedImage={selectedImage}
+        taskType={taskType}
+        setTaskType={setTaskType}
+        setPolygonPoints={setPolygonPoints}
+        isSemiAuto={isSemiAuto}
+        setIsSemiAuto={setIsSemiAuto}
+        semiAutoMode={semiAutoMode}
+        setSemiAutoMode={setSemiAutoMode}
+        semiAutoClicks={semiAutoClicks}
+        setSemiAutoClicks={setSemiAutoClicks}
+        classLabel={classLabel}
+        setClassLabel={setClassLabel}
+        polygonPoints={polygonPoints}
+        isReadOnly={isReadOnly}
+        setShowConfigModal={setShowConfigModal}
+        loadApiSettings={loadApiSettings}
+      />
 
-          {(modelSource === 'onnx' || modelSource === 'pytorch') && (
-            <div className="flex-column gap-10">
-              <label className="labeler-label-text">选择本地权重</label>
-              <select 
-                className="input-field labeler-select-field" 
-                value={modelPath} 
-                onChange={(e) => setModelPath(e.target.value)}
-              >
-                {modelsList
-                  .filter(m => modelSource === 'onnx' ? m.filename.endsWith('.onnx') : (m.filename.endsWith('.pth') || m.filename.endsWith('.pt')))
-                  .map((m, idx) => (
-                    <option key={idx} value={m.local_path}>{m.filename} ({m.size_mb} MB)</option>
-                  ))
-                }
-                {modelsList.filter(m => modelSource === 'onnx' ? m.filename.endsWith('.onnx') : (m.filename.endsWith('.pth') || m.filename.endsWith('.pt'))).length === 0 && (
-                  <option value="">暂无适用权重，请先上传</option>
-                )}
-              </select>
-            </div>
-          )}
-
-          {modelSource === 'pytorch' && (
-            <div className="flex-column gap-10">
-              <label className="labeler-label-text">网络结构骨架</label>
-              <select value={backbone} onChange={(e) => setBackbone(e.target.value)} className="input-field labeler-select-field">
-                <option value="resnet50">ResNet-50</option>
-                <option value="resnet18">ResNet-18</option>
-                <option value="mobilenet_v3">MobileNet V3</option>
-              </select>
-            </div>
-          )}
-
-          <button 
-            type="button"
-            onClick={handleAIPredict} 
-            className="btn-premium-action" 
-            style={{ width: '100%', justifyContent: 'center' }}
-            disabled={aiLoading || !selectedImage}
-          >
-            <span>{aiLoading ? 'AI 计算中...' : '💡 一键 AI 预标注'}</span>
-            <span className="btn-icon-circle">
-              {aiLoading ? (
-                <span className="spinner-container"></span>
-              ) : (
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                  <polyline points="9 18 15 12 9 6"/>
-                </svg>
-              )}
-            </span>
-          </button>
-
-          <hr className="labeler-hr" />
-          
-          <h3 className="labeler-subtitle">任务类别设置</h3>
-          <div className="tab-select-container">
-            <button 
-              type="button"
-              onClick={() => { setTaskType('classification'); setPolygonPoints([]); }}
-              className={`tab-select-btn ${taskType === 'classification' ? 'active' : ''} labeler-sub-tab-btn`}
-            >
-              分类
-            </button>
-            <button 
-              type="button"
-              onClick={() => { setTaskType('detection'); setPolygonPoints([]); }}
-              className={`tab-select-btn ${taskType === 'detection' ? 'active' : ''} labeler-sub-tab-btn`}
-            >
-              检测
-            </button>
-            <button 
-              type="button"
-              onClick={() => { setTaskType('segmentation'); setPolygonPoints([]); }}
-              className={`tab-select-btn ${taskType === 'segmentation' ? 'active' : ''} labeler-sub-tab-btn`}
-            >
-              分割
-            </button>
-            <button 
-              type="button"
-              onClick={() => { setTaskType('3d_lidar'); setPolygonPoints([]); }}
-              className={`tab-select-btn ${taskType === '3d_lidar' ? 'active' : ''} labeler-sub-tab-btn`}
-            >
-              3D LIDAR
-            </button>
-          </div>
-
-          {taskType === 'classification' && (
-            <div className="labeler-input-group">
-              <label className="labeler-label-text">输入分类标签</label>
-              <input 
-                type="text" 
-                className="input-field labeler-input-field" 
-                value={classLabel} 
-                placeholder="例如: cat"
-                onChange={(e) => setClassLabel(e.target.value)}
-                disabled={isReadOnly}
-              />
-            </div>
-          )}
-          
-          {taskType === 'detection' && (
-            <div className="labeler-instruction-text">
-              🖱️ 矩形框标定：在右侧图像上拖拽鼠标以绘制检测框。
-            </div>
-          )}
-
-          {taskType === 'segmentation' && (
-            <div className="flex-column gap-10 labeler-instruction-text">
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
-                <span style={{ fontSize: '11px', fontWeight: 'bold', color: 'var(--accent-color)' }}>半自动辅助标注 (GrabCut)</span>
-                <input 
-                  type="checkbox" 
-                  checked={isSemiAuto} 
-                  onChange={(e) => {
-                    setIsSemiAuto(e.target.checked);
-                    setPolygonPoints([]);
-                    setSemiAutoClicks([]);
-                  }} 
-                  style={{ cursor: 'pointer' }}
-                />
-              </div>
-              
-              {isSemiAuto ? (
-                <div className="flex-column gap-8" style={{ background: 'rgba(255,255,255,0.02)', padding: '8px', borderRadius: '4px', border: '1px solid rgba(16, 185, 129, 0.15)' }}>
-                  <div style={{ display: 'flex', gap: '6px' }}>
-                    <button
-                      type="button"
-                      onClick={() => { setSemiAutoMode('bbox'); setPolygonPoints([]); setSemiAutoClicks([]); }}
-                      className={`tab-select-btn ${semiAutoMode === 'bbox' ? 'active' : ''}`}
-                      style={{ flex: 1, padding: '3px', fontSize: '10px', height: '22px' }}
-                    >
-                      BBox 框选
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => { setSemiAutoMode('clicks'); setPolygonPoints([]); setSemiAutoClicks([]); }}
-                      className={`tab-select-btn ${semiAutoMode === 'clicks' ? 'active' : ''}`}
-                      style={{ flex: 1, padding: '3px', fontSize: '10px', height: '22px' }}
-                    >
-                      魔棒点击
-                    </button>
-                  </div>
-                  <span style={{ fontSize: '10px', color: '#94a3b8', lineHeight: '1.4', display: 'block' }}>
-                    {semiAutoMode === 'bbox' 
-                      ? '🖱️ 框选：鼠标在右侧图像上拉框包裹目标物体，后端自动提取轮廓。'
-                      : '🖱️ 魔棒：左键点击物体内部添加绿色前景点，Ctrl/Shift+左键添加红色背景点。'}
-                  </span>
-                  {semiAutoClicks.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => { setSemiAutoClicks([]); setPolygonPoints([]); }}
-                      className="btn-secondary"
-                      style={{ width: '100%', fontSize: '10px', padding: '2px 0', height: '20px' }}
-                    >
-                      重置点击种子点
-                    </button>
-                  )}
-                </div>
-              ) : (
-                <span>🖱️ 多边形勾勒：在右侧连续左击连线，按 <b>Enter</b> 闭合，支持 Ctrl+Z 撤销。</span>
-              )}
-              
-              {polygonPoints.length > 0 && (
-                <div className="labeler-seg-action-row">
-                  <button 
-                    type="button"
-                    onClick={() => {
-                      setPolygonPoints(prev => prev.slice(0, -1));
-                      if (isSemiAuto && semiAutoClicks.length > 0) {
-                        setSemiAutoClicks(prev => prev.slice(0, -1));
-                      }
-                    }}
-                    className="btn-secondary labeler-seg-action-btn"
-                  >
-                    撤销顶点
-                  </button>
-                  <button 
-                    type="button"
-                    onClick={() => {
-                      setPolygonPoints([]);
-                      setSemiAutoClicks([]);
-                    }}
-                    className="btn-secondary labeler-seg-clear-btn"
-                  >
-                    全部清除
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-          {taskType === '3d_lidar' && (
-            <div className="labeler-instruction-text" style={{ marginTop: '15px' }}>
-              <span>🛸 3D Lidar 雷达空间标注模块已预留开启。</span>
-              <p style={{ marginTop: '8px', lineHeight: '1.4' }}>
-                当前为 LiDAR 激光雷达点云 3D 标定视口。支持对立体 3D Bounding Box 的中心位置、高宽深尺寸以及偏航航向角 (Yaw) 进行多维度的精密交互微调。
-              </p>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* 中间 Canvas 标注视口 (已抽取高聚合子组件) */}
-      {/* 中间 Canvas 标注视口 (已抽取高聚合子组件) */}
+      {/* 中间 Canvas 标注视口 */}
       {taskType === '3d_lidar' ? (
         <div className="flex-row gap-20" style={{ flex: 1, minHeight: '500px', width: '100%' }}>
           {/* 左侧：2D 监控图片视口，用于辅助标定，并在其上绘制 3D 投影框 */}
-          <div style={{
+          <div className="glass-panel" style={{
             flex: 1,
             display: 'flex',
             flexDirection: 'column',
-            backgroundColor: '#0b0f17',
             padding: '15px',
-            borderRadius: '12px',
-            border: '1px solid rgba(255, 255, 255, 0.08)'
+            border: '1px solid var(--border-color)',
+            boxShadow: 'var(--shadow-sm)'
           }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-              <span style={{ fontSize: '13px', color: '#f3f4f6' }}>📸 2D 监控相机投影视口 (Camera Proj) - Alt+左键点击可重定位 3D BBox</span>
+              <span style={{ fontSize: '13px', color: '#f3f4f6' }}>📸 2D 监控相机投投影视口 (Camera Proj) - Alt+左键点击可重定位 3D BBox</span>
               <button
                 type="button"
                 className="btn-premium-action"
@@ -1666,145 +1699,25 @@ export default function LabelerTab({
             </div>
 
             {showCalibPanel && (
-              <div className="glass-panel" style={{ padding: '12px', marginBottom: '12px', border: '1px dashed rgba(34, 211, 238, 0.4)', borderRadius: '8px', background: 'rgba(6, 8, 13, 0.6)', backdropFilter: 'blur(8px)' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                  <span style={{ fontSize: '11px', color: '#22d3ee', fontWeight: 'bold' }}>📐 标定外参/内参目视半自动微调 (HUD Extrinsic/Intrinsic Calibration)</span>
-                  <button
-                    type="button"
-                    className="btn-premium-action"
-                    style={{ padding: '2px 8px', fontSize: '10px', height: '20px', background: 'rgba(34, 211, 238, 0.15)', borderColor: 'rgba(34, 211, 238, 0.4)' }}
-                    onClick={handleSaveCalibration}
-                  >
-                    <span>保存标定矩阵</span>
-                  </button>
-                </div>
-                
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '10px', fontSize: '10px' }}>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', color: 'rgba(255,255,255,0.6)' }}>
-                      <span>外参平移 Tx (左/右):</span>
-                      <span style={{ color: '#22d3ee', fontWeight: 'bold' }}>{calibration.T.x.toFixed(2)}m</span>
-                    </div>
-                    <input
-                      type="range"
-                      min="-2.0"
-                      max="2.0"
-                      step="0.05"
-                      value={calibration.T.x}
-                      onChange={(e) => setCalibration(p => ({ ...p, T: { ...p.T, x: parseFloat(e.target.value) } }))}
-                      style={{ width: '100%', accentColor: '#22d3ee' }}
-                    />
-                    
-                    <div style={{ display: 'flex', justifyContent: 'space-between', color: 'rgba(255,255,255,0.6)', marginTop: '4px' }}>
-                      <span>外参平移 Ty (下/上):</span>
-                      <span style={{ color: '#22d3ee', fontWeight: 'bold' }}>{calibration.T.y.toFixed(2)}m</span>
-                    </div>
-                    <input
-                      type="range"
-                      min="-2.0"
-                      max="2.0"
-                      step="0.05"
-                      value={calibration.T.y}
-                      onChange={(e) => setCalibration(p => ({ ...p, T: { ...p.T, y: parseFloat(e.target.value) } }))}
-                      style={{ width: '100%', accentColor: '#22d3ee' }}
-                    />
-
-                    <div style={{ display: 'flex', justifyContent: 'space-between', color: 'rgba(255,255,255,0.6)', marginTop: '4px' }}>
-                      <span>外参平移 Tz (后/前):</span>
-                      <span style={{ color: '#22d3ee', fontWeight: 'bold' }}>{calibration.T.z.toFixed(2)}m</span>
-                    </div>
-                    <input
-                      type="range"
-                      min="-3.0"
-                      max="0.0"
-                      step="0.05"
-                      value={calibration.T.z}
-                      onChange={(e) => setCalibration(p => ({ ...p, T: { ...p.T, z: parseFloat(e.target.value) } }))}
-                      style={{ width: '100%', accentColor: '#22d3ee' }}
-                    />
-                  </div>
-
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', color: 'rgba(255,255,255,0.6)' }}>
-                      <span>外参俯仰 Pitch (倾角):</span>
-                      <span style={{ color: '#a855f7', fontWeight: 'bold' }}>{calibration.pitch.toFixed(1)}°</span>
-                    </div>
-                    <input
-                      type="range"
-                      min="-30.0"
-                      max="45.0"
-                      step="0.5"
-                      value={calibration.pitch}
-                      onChange={(e) => setCalibration(p => ({ ...p, pitch: parseFloat(e.target.value) }))}
-                      style={{ width: '100%', accentColor: '#a855f7' }}
-                    />
-                    
-                    <div style={{ display: 'flex', justifyContent: 'space-between', color: 'rgba(255,255,255,0.6)', marginTop: '4px' }}>
-                      <span>地面基准高度 Z:</span>
-                      <span style={{ color: '#a855f7', fontWeight: 'bold' }}>{calibration.groundZ.toFixed(2)}m</span>
-                    </div>
-                    <input
-                      type="range"
-                      min="-3.0"
-                      max="-0.5"
-                      step="0.05"
-                      value={calibration.groundZ}
-                      onChange={(e) => setCalibration(p => ({ ...p, groundZ: parseFloat(e.target.value) }))}
-                      style={{ width: '100%', accentColor: '#a855f7' }}
-                    />
-                  </div>
-
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', color: 'rgba(255,255,255,0.6)' }}>
-                      <span>内参焦距 fx / fy (Focal):</span>
-                      <span style={{ color: '#eab308', fontWeight: 'bold' }}>{calibration.K.fx.toFixed(0)} px</span>
-                    </div>
-                    <input
-                      type="range"
-                      min="200"
-                      max="1000"
-                      step="5"
-                      value={calibration.K.fx}
-                      onChange={(e) => {
-                        const val = parseFloat(e.target.value);
-                        setCalibration(p => ({ ...p, K: { ...p.K, fx: val, fy: val } }));
-                      }}
-                      style={{ width: '100%', accentColor: '#eab308' }}
-                    />
-                    
-                    <div style={{ display: 'flex', justifyContent: 'space-between', color: 'rgba(255,255,255,0.6)', marginTop: '4px' }}>
-                      <span>内参中心 cx (水平):</span>
-                      <span style={{ color: '#eab308', fontWeight: 'bold' }}>{calibration.K.cx.toFixed(0)} px</span>
-                    </div>
-                    <input
-                      type="range"
-                      min="200"
-                      max="450"
-                      step="2"
-                      value={calibration.K.cx}
-                      onChange={(e) => setCalibration(p => ({ ...p, K: { ...p.K, cx: parseFloat(e.target.value) } }))}
-                      style={{ width: '100%', accentColor: '#eab308' }}
-                    />
-
-                    <div style={{ display: 'flex', justifyContent: 'space-between', color: 'rgba(255,255,255,0.6)', marginTop: '4px' }}>
-                      <span>内参中心 cy (垂直):</span>
-                      <span style={{ color: '#eab308', fontWeight: 'bold' }}>{calibration.K.cy.toFixed(0)} px</span>
-                    </div>
-                    <input
-                      type="range"
-                      min="150"
-                      max="330"
-                      step="2"
-                      value={calibration.K.cy}
-                      onChange={(e) => setCalibration(p => ({ ...p, K: { ...p.K, cy: parseFloat(e.target.value) } }))}
-                      style={{ width: '100%', accentColor: '#eab308' }}
-                    />
-                  </div>
-                </div>
-              </div>
+              <CalibrationControlPanel
+                calibration={calibration}
+                setCalibration={setCalibration}
+                handleSaveCalibration={handleSaveCalibration}
+              />
             )}
 
-            <LabelerCanvas 
+            {taskType === '3d_lidar' && (
+              <BBoxTuningPanel
+                boxPos={boxPos}
+                setBoxPos={setBoxPos}
+                boxSize={boxSize}
+                setBoxSize={setBoxSize}
+                boxYaw={boxYaw}
+                setBoxYaw={setBoxYaw}
+              />
+            )}
+
+            <LabelerCanvas
               selectedImage={selectedImage}
               images={images}
               taskType={taskType}
@@ -1825,21 +1738,23 @@ export default function LabelerTab({
               handleWheel={handleWheel}
               resetView={resetView}
               isReadOnly={isReadOnly}
+              useCloudOpenCV={useCloudOpenCV}
+              activeFilter={activeFilter}
+              filterParams={filterParams}
             />
           </div>
 
-          {/* 右侧：3D 激光点云交互视口 */}
-          <div style={{
+          {/* 右侧：3D 激光点云交互视口 (已抽取高解耦子组件) */}
+          <div className="glass-panel" style={{
             flex: 1.2,
             display: 'flex',
             flexDirection: 'column',
-            backgroundColor: '#0b0f17',
             padding: '15px',
-            borderRadius: '12px',
-            border: '1px solid rgba(255, 255, 255, 0.08)'
+            border: '1px solid var(--border-color)',
+            boxShadow: 'var(--shadow-sm)'
           }}>
-            <LidarPoint3DViewer 
-              showToast={showToast} 
+            <LidarPoint3DViewer
+              showToast={showToast}
               boxPos={boxPos}
               setBoxPos={setBoxPos}
               boxSize={boxSize}
@@ -1849,11 +1764,35 @@ export default function LabelerTab({
               imageId={selectedImage?.id}
               calibration={calibration}
               setCalibration={setCalibration}
+              performanceMode={performanceMode}
             />
+
+            <ExtrapolationHUD
+              extrapolateFrames={extrapolateFrames}
+              setExtrapolateFrames={setExtrapolateFrames}
+              extrapolateVLong={extrapolateVLong}
+              setExtrapolateVLong={setExtrapolateVLong}
+              extrapolateVLat={extrapolateVLat}
+              setExtrapolateVLat={setExtrapolateVLat}
+              handleTemporalExtrapolate={handleTemporalExtrapolate}
+              isExtrapolating={isExtrapolating}
+              modelType={modelType}
+              setModelType={setModelType}
+              qNoise={qNoise}
+              setQNoise={setQNoise}
+              rNoise={rNoise}
+              setRNoise={setRNoise}
+              extrapolateALong={extrapolateALong}
+              setExtrapolateALong={setExtrapolateALong}
+              extrapolateALat={extrapolateALat}
+              setExtrapolateALat={setExtrapolateALat}
+            />
+
+            <SeqLockDiagnosticsHUD shmDiag={shmDiag} />
           </div>
         </div>
       ) : (
-        <LabelerCanvas 
+        <LabelerCanvas
           selectedImage={selectedImage}
           images={images}
           taskType={taskType}
@@ -1874,11 +1813,14 @@ export default function LabelerTab({
           handleWheel={handleWheel}
           resetView={resetView}
           isReadOnly={isReadOnly}
+          useCloudOpenCV={useCloudOpenCV}
+          activeFilter={activeFilter}
+          filterParams={filterParams}
         />
       )}
 
-      {/* 右侧面板：已存标注与导出 (已抽取高聚合子组件) */}
-      <AssetSidebar 
+      {/* 右侧面板：已存标注与导出 (已抽取高解耦子组件) */}
+      <AssetSidebar
         selectedImage={selectedImage}
         taskType={taskType}
         classLabel={classLabel}
@@ -1890,10 +1832,17 @@ export default function LabelerTab({
         setMinConfidence={setMinConfidence}
         onClearLowConfAI={handleClearLowConfAI}
         onAcceptAllAI={handleAcceptAllAI}
+        onEstimate3D={handleEstimate3D}
+        consensusReport={consensusReport}
+        consensusLoading={consensusLoading}
+        runConsensusCheck={runConsensusCheck}
+        showConsensusOverlay={showConsensusOverlay}
+        setShowConsensusOverlay={setShowConsensusOverlay}
+        onResolveConsensus={handleResolveConsensus}
       />
 
-      {/* Cloud API settings modal (已抽取高聚合子组件) */}
-      <ApiConfigModal 
+      {/* Cloud API settings modal (已抽取高解耦子组件) */}
+      <ApiConfigModal
         showConfigModal={showConfigModal}
         setShowConfigModal={setShowConfigModal}
         apiConfig={apiConfig}
@@ -1902,79 +1851,35 @@ export default function LabelerTab({
         handleSaveApiSettings={handleSaveApiSettings}
       />
 
-      {/* 快捷键全局 HUD 指示大盘 (抽屉折叠展开样式) */}
-      <div 
-        className={`keyboard-hud-panel ${showKeyboardHelp ? 'expanded' : 'collapsed'}`}
-        style={{
-          position: 'fixed',
-          bottom: '20px',
-          left: '20px',
-          zIndex: 1000,
-          transition: 'all 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'flex-start'
+      {/* 快捷键全局 HUD 指示大盘 */}
+      <KeyboardHelperHUD
+        showKeyboardHelp={showKeyboardHelp}
+        setShowKeyboardHelp={setShowKeyboardHelp}
+        taskType={taskType}
+      />
+
+      {/* 图像处理衍生算子在线实时动态预览与参数微调画板 */}
+      <ProcessorTuningHUD
+        showToast={showToast}
+        activeFilter={activeFilter}
+        setActiveFilter={setActiveFilter}
+        onFilterChange={(mode, updatedParams, cloudEnabled) => {
+          setFilterParams(updatedParams);
+          if (cloudEnabled !== undefined) setUseCloudOpenCV(cloudEnabled);
+          drawCanvas();
         }}
-      >
-        {!showKeyboardHelp ? (
-          <button
-            onClick={() => setShowKeyboardHelp(true)}
-            className="btn-secondary"
-            style={{
-              width: '40px',
-              height: '40px',
-              borderRadius: '50%',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: '18px',
-              background: '#090d16',
-              border: '1.5px solid var(--accent-color)',
-              boxShadow: '0 0 10px rgba(16, 185, 129, 0.4), inset 0 1px 0 rgba(255,255,255,0.05)',
-              cursor: 'pointer'
-            }}
-            title="查看快捷键面板"
-          >
-            ⌨️
-          </button>
-        ) : (
-          <div style={{
-            background: 'rgba(5, 7, 12, 0.95)',
-            border: '1.5px solid var(--accent-color)',
-            boxShadow: '0 8px 32px 0 rgba(0, 0, 0, 0.5), 0 0 15px rgba(16, 185, 129, 0.2)',
-            borderRadius: '10px',
-            padding: '12px 16px',
-            backdropFilter: 'blur(8px)'
-          }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', borderBottom: '1px solid rgba(255,255,255,0.08)', paddingBottom: '6px' }}>
-              <span style={{ fontWeight: 'bold', color: 'var(--accent-color)', fontSize: '12px' }}>⌨️ 快捷键面板</span>
-              <button 
-                onClick={() => setShowKeyboardHelp(false)}
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  color: '#94a3b8',
-                  cursor: 'pointer',
-                  fontSize: '14px',
-                  padding: '0 4px'
-                }}
-              >
-                ✕
-              </button>
-            </div>
-            <div className="keyboard-hud-grid" style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <div className="keyboard-hud-row"><kbd>Space</kbd> <span>保存标注</span></div>
-              <div className="keyboard-hud-row"><kbd>Tab</kbd> <span>切换类别</span></div>
-              <div className="keyboard-hud-row"><kbd>A</kbd> / <kbd>←</kbd> <span>上一张</span></div>
-              <div className="keyboard-hud-row"><kbd>D</kbd> / <kbd>→</kbd> <span>下一张</span></div>
-              <div className="keyboard-hud-row"><kbd>Ctrl</kbd>+<kbd>Z</kbd> <span>撤销顶点</span></div>
-              {taskType === 'segmentation' && (
-                <div className="keyboard-hud-row"><kbd>Enter</kbd> <span>闭合多边形</span></div>
-              )}
-            </div>
-          </div>
-        )}
-      </div>
+        useCloudOpenCV={useCloudOpenCV}
+      />
+
+      {/* 主动学习（Active Learning）在线去重与置信度动态聚类可视化大盘 */}
+      <ActiveLearningHUD showToast={showToast} />
+
+      {/* 多人协作共识仲裁与时序版本回滚大盘 */}
+      <ConsensusDiagnosticsHUD
+        imageId={selectedImage?.id}
+        showToast={showToast}
+        onResolveConsensus={onLabelSaved}
+      />
 
     </div>
   );

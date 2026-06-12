@@ -8,20 +8,32 @@ from typing import Any, Dict, List
 
 from src.config.config_manager import ConfigManager
 from src.db.db_manager import DBManager
+from src.runtime.dependencies import get_runtime_config, get_runtime_db
 
 def get_runs_dir() -> str:
     """从全局配置读取运行状态目录，杜绝硬编码"""
-    config = ConfigManager()
-    return config.get("storage.runs_dir", "data/runs")
+    config = get_runtime_config()
+    return config.get("storage.runs_dir")
 
 def write_video_status(task_id: str, status_dict: dict) -> None:
     """
     跨多进程与多线程的视频处理状态缓存更新，Redis-first 策略。
     同时同步写入 SQL 数据库，实现持久化资产备份。
+    新增：触发本地 WebSocket 长连接实时广播与 Redis Task Progress 高速订阅发布。
     """
+    # 0. 整理任务进度事件报文
+    progress_event = {
+        "event": "video_task_progress",
+        "task_id": task_id,
+        "status": status_dict.get("status", "processing"),
+        "progress": status_dict.get("progress", 0.0),
+        "message": status_dict.get("message", ""),
+        "processed_video_path": status_dict.get("processed_video_path", "")
+    }
+
     # 1. 同步更新至数据库做长生命周期持久化
     try:
-        db = DBManager(ConfigManager())
+        db = get_runtime_db()
         db.update_video_task(
             task_id=task_id,
             status=status_dict.get("status", "processing"),
@@ -32,15 +44,27 @@ def write_video_status(task_id: str, status_dict: dict) -> None:
     except Exception as db_err:
         print(f"Warning: Failed to write video status to Database ({db_err})")
 
-    # 2. Redis 高速读写缓存
+    # 1.5 触发本地进程内单例 WebSocket 广播 (降级单机/本地线程池模式)
+    try:
+        from src.api.websocket_manager import WebSocketConnectionManager
+        ws_manager = WebSocketConnectionManager()
+        ws_manager.broadcast_sync(progress_event)
+    except Exception as ws_ex:
+        print(f"Warning: Failed to broadcast video status via local websocket: {ws_ex}")
+
+    # 2. Redis 高速读写缓存及频道发布 (Celery 多节点模式)
     from src.config.redis_client import get_redis_client
     r = get_redis_client()
     if r is not None:
         try:
-            r.set(f"shujucaiji:video_status:{task_id}", json.dumps(status_dict, ensure_ascii=False), ex=86400)
+            expire_seconds = int(get_runtime_config().get("storage.cleanup.temp_upload_max_age_seconds"))
+            r.set(f"shujucaiji:video_status:{task_id}", json.dumps(status_dict, ensure_ascii=False), ex=expire_seconds)
+
+            # 发布至 Redis 频道
+            r.publish("shujucaiji:task_progress", json.dumps(progress_event, ensure_ascii=False))
             return
         except Exception as e:
-            print(f"Warning: Failed to write video status for {task_id} to Redis ({e}). Falling back to local file...")
+            print(f"Warning: Failed to write video status for {task_id} to Redis/Publish ({e}). Falling back to local file...")
 
     # 3. 本地临时 JSON 文件缓冲降级
     runs_dir = get_runs_dir()
@@ -81,7 +105,7 @@ def read_video_status(task_id: str) -> dict:
 
     # 3. 终极降级读取：从关系数据库持久化大盘中读取历史任务状态，规避缓存丢失问题
     try:
-        db = DBManager(ConfigManager())
+        db = get_runtime_db()
         db_task = db.get_video_task_by_id(task_id)
         if db_task:
             return {
@@ -108,8 +132,13 @@ def is_redis_available(broker_url: str) -> bool:
     """自动检测 Redis MQ 是否可用"""
     try:
         parsed = urlparse(broker_url)
-        host = parsed.hostname or "127.0.0.1"
-        port = parsed.port or 6379
+        if parsed.scheme == "redis+sentinel":
+            first_node = parsed.netloc.split(",", 1)[0]
+            host, port_text = first_node.rsplit(":", 1) if ":" in first_node else (first_node, "26379")
+            port = int(port_text)
+        else:
+            host = parsed.hostname or "127.0.0.1"
+            port = parsed.port or 6379
         s = socket.create_connection((host, port), timeout=1.0)
         s.close()
         return True
@@ -123,10 +152,10 @@ def run_video_processing_logic(video_path: str, pipeline_configs: list, task_id:
     """
     from src.processor.pipeline import ImageProcessingPipeline
     from src.processor.video_processor import VideoProcessor
-    
-    config = ConfigManager()
-    db = DBManager(config)
-    
+
+    config = get_runtime_config()
+    db = get_runtime_db()
+
     write_video_status(task_id, {
         "status": "processing",
         "progress": 0.0,
@@ -135,23 +164,23 @@ def run_video_processing_logic(video_path: str, pipeline_configs: list, task_id:
         "message": "Task scheduled. Initializing video pipeline...",
         "processed_video_path": ""
     })
-    
+
     try:
         # 1. 组装预处理管道
         pipeline = ImageProcessingPipeline.from_config_list(config, pipeline_configs, db=db)
-        
+
         # 2. 确定输出视频保存目录及路径
-        processed_dir = config.get("storage.processed_data_dir", "data/processed")
+        processed_dir = config.get("storage.processed_data_dir")
         os.makedirs(processed_dir, exist_ok=True)
-        
-        output_prefix = config.get("processors.video_processing.output_prefix", "proc_")
+
+        output_prefix = config.get("processors.video_processing.output_prefix")
         filename = os.path.basename(video_path)
         output_path = os.path.join(processed_dir, f"{output_prefix}{filename}")
-        
+
         # 3. 本地降级运行模式下的视频规格防御性校验
-        max_pixels = int(config.get("processors.video_processing.local_max_total_pixels", 500000000))
+        max_pixels = int(config.get("processors.video_processing.local_max_total_pixels"))
         adaptive_fps_step = 1
-        
+
         try:
             import cv2
             cap = cv2.VideoCapture(video_path)
@@ -161,10 +190,10 @@ def run_video_processing_logic(video_path: str, pipeline_configs: list, task_id:
                 frames = cap.get(cv2.CAP_PROP_FRAME_COUNT)
                 total_px = w * h * frames
                 cap.release()
-                
+
                 # 若视频超限，则自适应设置跳帧抽稀步长以降低本地 CPU 与 IO 瓶颈，防系统饥饿
                 if total_px > max_pixels:
-                    adaptive_fps_step = int(config.get("processors.video_processing.local_adaptive_fps_step", 3))
+                    adaptive_fps_step = int(config.get("processors.video_processing.local_adaptive_fps_step"))
                     print(f"[VideoDispatcher Warning] Video total pixels ({total_px:.0f}) exceeds local limit ({max_pixels}). Applying local adaptive FPS skipping step: {adaptive_fps_step} to avoid thread starvation.")
         except Exception as cv_err:
             print(f"Warning: Failed to pre-verify video dimensions: {cv_err}")
@@ -181,11 +210,11 @@ def run_video_processing_logic(video_path: str, pipeline_configs: list, task_id:
                 "message": f"Processing frame {current}/{total} ({progress}%)" + (f" [Skipping Step: {adaptive_fps_step}]" if adaptive_fps_step > 1 else ""),
                 "processed_video_path": ""
             })
-            
+
         # 5. 执行视频处理
         video_proc = VideoProcessor(config)
         video_proc.process_video(video_path, pipeline, output_path, on_progress=on_progress, adaptive_fps_step=adaptive_fps_step)
-        
+
         # 5. 更新成功状态
         write_video_status(task_id, {
             "status": "completed",
@@ -195,7 +224,7 @@ def run_video_processing_logic(video_path: str, pipeline_configs: list, task_id:
             "message": "Video processing completed successfully.",
             "processed_video_path": output_path
         })
-        
+
     except Exception as e:
         write_video_status(task_id, {
             "status": "failed",
@@ -223,7 +252,7 @@ class VideoTaskDispatcher:
 
     def __init__(self, config_manager: ConfigManager):
         self.config = config_manager
-        self.broker_url = self.config.get("celery.broker_url", "redis://127.0.0.1:6379/0")
+        self.broker_url = self.config.get("celery.broker_url")
 
     @classmethod
     def get_executor(cls, config: ConfigManager) -> ThreadPoolExecutor:
@@ -232,22 +261,22 @@ class VideoTaskDispatcher:
             return cls._executor
         with cls._executor_lock:
             if cls._executor is None:
-                max_workers = int(config.get("processors.video_processing.max_workers", 2))
+                max_workers = int(config.get("processors.video_processing.max_workers"))
                 cls._executor = ThreadPoolExecutor(
                     max_workers=max_workers,
                     thread_name_prefix="LocalVideoWorker"
                 )
             return cls._executor
-        
+
     def dispatch(self, video_path: str, pipeline_configs: list, task_id: str) -> str:
         """
         分发异步视频预处理任务。
-        
+
         Args:
             video_path (str): 输入视频文件的本地路径
             pipeline_configs (list): 需要被应用于视频的预处理 Pipeline 配置
             task_id (str): 分配给当前任务的唯一 UUID
-            
+
         Returns:
             str: "celery" 代表使用外置 Celery worker 执行，"local" 代表本地常驻后台守护线程执行
         """
@@ -269,7 +298,7 @@ class VideoTaskDispatcher:
         })
 
         use_celery = is_redis_available(self.broker_url)
-        
+
         if use_celery:
             try:
                 # 动态导入，防止本地环境中 Celery 相关依赖未完全拉起导致的引用问题
@@ -279,7 +308,7 @@ class VideoTaskDispatcher:
                 return "celery"
             except Exception as e:
                 print(f"Warning: Failed to dispatch video task to Celery ({e}). Falling back to local thread...")
-                
+
         # 降级分发，以线程池本地拉起异步视频预处理
         executor = self.get_executor(self.config)
         executor.submit(

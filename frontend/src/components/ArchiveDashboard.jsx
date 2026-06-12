@@ -1,8 +1,15 @@
-import React, { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
+import './ArchiveDashboard.css';
+
 import { apiService } from '../services/api';
 import { gsap } from 'gsap';
+import { useStatus } from '../context/StatusContext';
+import SystemHealthPanel from './SystemHealthPanel';
+import { FileWarning, RefreshCw, Search, ShieldCheck, Trash2 } from 'lucide-react';
 
-export default function ArchiveDashboard({ showToast, showAlert, showConfirm }) {
+export default function ArchiveDashboard() {
+  const { showToast, showConfirm } = useStatus();
+
   // 表单状态
   const [path, setPath] = useState('');
   const [retentionDays, setRetentionDays] = useState(30);
@@ -14,17 +21,21 @@ export default function ArchiveDashboard({ showToast, showAlert, showConfirm }) 
   const [taskStatus, setTaskStatus] = useState(null); // cleaning, auditing, completed, failed
   const [progress, setProgress] = useState(0);
   const [statusMessage, setStatusMessage] = useState('');
-  
+
   // 最终的报告数据
   const [reportData, setReportData] = useState(null);
   const [hoveredPoint, setHoveredPoint] = useState(null);
+  const [integrityReport, setIntegrityReport] = useState(null);
+  const [integrityLoading, setIntegrityLoading] = useState(false);
+  const [integrityCleaning, setIntegrityCleaning] = useState(false);
+  const [previewPoint, setPreviewPoint] = useState(null); // 新增物理穿透预览状态
 
   const pollIntervalRef = useRef(null);
   const statsContainerRef = useRef(null);
   const scatterSvgRef = useRef(null);
 
   // 载入最近一次历史归档审计数据
-  const loadLatestReport = async () => {
+  const loadLatestReport = useCallback(async () => {
     try {
       const data = await apiService.getLatestAuditReport();
       if (data && data.stats && data.stats.total_checked > 0) {
@@ -33,19 +44,33 @@ export default function ArchiveDashboard({ showToast, showAlert, showConfirm }) 
     } catch (err) {
       console.error("加载审计报告失败:", err);
     }
-  };
+  }, []);
+
+  const loadStorageIntegrity = useCallback(async () => {
+    setIntegrityLoading(true);
+    try {
+      const data = await apiService.scanMissingImageRecords();
+      setIntegrityReport(data);
+    } catch (err) {
+      console.error("Storage integrity scan failed:", err);
+      showToast(`存储完整性扫描失败: ${err.message}`, "error");
+    } finally {
+      setIntegrityLoading(false);
+    }
+  }, [showToast]);
 
   useEffect(() => {
     loadLatestReport();
+    loadStorageIntegrity();
     return () => {
       if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
     };
-  }, []);
+  }, [loadLatestReport, loadStorageIntegrity]);
 
   // 轮询任务进度
   const startPollingStatus = (taskId) => {
     if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
-    
+
     pollIntervalRef.current = setInterval(async () => {
       try {
         const status = await apiService.getAuditStatus(taskId);
@@ -105,15 +130,41 @@ export default function ArchiveDashboard({ showToast, showAlert, showConfirm }) 
   };
 
   // 报告数据改变时，触发散点入场动画
+  const handleCleanupMissingRecords = async () => {
+    const missingCount = integrityReport?.missing_count || 0;
+    if (missingCount <= 0) {
+      showToast("当前没有需要清理的缺失文件记录。", "info");
+      return;
+    }
+
+    showConfirm(
+      "清理缺失文件记录",
+      `将从数据库中删除 ${missingCount} 条已找不到物理文件的图片记录，并同步删除其标注、雷达标注和锁记录。此操作不会删除任何仍存在的磁盘文件。是否继续？`,
+      async () => {
+        setIntegrityCleaning(true);
+        try {
+          const result = await apiService.cleanupMissingImageRecords(true);
+          showToast(`已清理 ${result.deleted_count} 条缺失文件记录。`, "success");
+          await loadStorageIntegrity();
+          loadLatestReport();
+        } catch (err) {
+          showToast(`缺失文件记录清理失败: ${err.message}`, "error");
+        } finally {
+          setIntegrityCleaning(false);
+        }
+      }
+    );
+  };
+
   useEffect(() => {
     if (reportData && reportData.report_data && reportData.report_data.length > 0) {
       // 这里的 GSAP Stagger 可以实现极佳的赛博朋克风小点生长动画
-      gsap.fromTo(".scatter-dot", 
+      gsap.fromTo(".scatter-dot",
         { scale: 0, opacity: 0 },
-        { 
-          scale: 1, 
-          opacity: 0.8, 
-          duration: 0.6, 
+        {
+          scale: 1,
+          opacity: 0.8,
+          duration: 0.6,
           stagger: {
             amount: 0.5,
             grid: "auto",
@@ -220,13 +271,10 @@ export default function ArchiveDashboard({ showToast, showAlert, showConfirm }) 
 
             // 配色逻辑
             let color = '#00F6FF'; // 正常点 - 青色/冰蓝
-            let shadowColor = 'rgba(0, 246, 255, 0.4)';
             if (pt.is_duplicate) {
               color = '#FF3E6C'; // 重复图片 - 霓虹红
-              shadowColor = 'rgba(255, 62, 108, 0.5)';
             } else if (pt.is_blurry) {
               color = '#FF8C00'; // 模糊图片 - 霓虹橙
-              shadowColor = 'rgba(255, 140, 0, 0.5)';
             }
 
             const isHovered = hoveredPoint && hoveredPoint.id === pt.id;
@@ -248,6 +296,7 @@ export default function ArchiveDashboard({ showToast, showAlert, showConfirm }) 
                 }}
                 onMouseEnter={() => setHoveredPoint(pt)}
                 onMouseLeave={() => setHoveredPoint(null)}
+                onClick={() => setPreviewPoint(pt)}
               />
             );
           })}
@@ -295,16 +344,208 @@ export default function ArchiveDashboard({ showToast, showAlert, showConfirm }) 
     );
   };
 
+  const handleRestore = async (id) => {
+    try {
+      await apiService.restoreImage(id);
+      showToast("资产找回恢复成功！状态已设为 unlabeled", "success");
+      setPreviewPoint(null);
+      loadLatestReport();
+    } catch (err) {
+      showToast(`找回失败: ${err.message}`, "error");
+    }
+  };
+
+  const handleDelete = async (id) => {
+    showConfirm(
+      "彻底物理粉碎数据资产",
+      "⚠️ 该操作将不可逆地物理删除磁盘上的原始图片文件及所有历史标注记录，防范数据冗余。是否继续粉碎？",
+      async () => {
+        try {
+          await apiService.deleteImage(id);
+          showToast("该数据资产已成功彻底物理粉碎并回收！", "success");
+          setPreviewPoint(null);
+          loadLatestReport();
+        } catch (err) {
+          showToast(`粉碎失败: ${err.message}`, "error");
+        }
+      }
+    );
+  };
+
+  const renderPreviewModal = () => {
+    if (!previewPoint) return null;
+
+    let stateColor = '#00F6FF';
+    let statusText = '健康/独特';
+    if (previewPoint.is_duplicate) {
+      stateColor = '#FF3E6C';
+      statusText = `冗余重复 (相似于 ID:${previewPoint.duplicate_with})`;
+    } else if (previewPoint.is_blurry) {
+      stateColor = '#FF8C00';
+      statusText = '低清晰度/模糊';
+    }
+
+    return (
+      <div style={{
+        position: 'fixed',
+        top: 0, left: 0, right: 0, bottom: 0,
+        backgroundColor: 'rgba(5, 8, 15, 0.85)',
+        backdropFilter: 'blur(10px)',
+        zIndex: 9999,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center'
+      }} onClick={() => setPreviewPoint(null)}>
+        <div className="glass-panel" style={{
+          width: '500px',
+          background: 'rgba(10, 15, 30, 0.95)',
+          border: '1px solid rgba(0, 246, 255, 0.25)',
+          boxShadow: '0 0 30px rgba(0, 246, 255, 0.15)',
+          borderRadius: '16px',
+          padding: '24px',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '20px',
+          position: 'relative'
+        }} onClick={e => e.stopPropagation()}>
+
+          <button style={{
+            position: 'absolute',
+            top: '15px', right: '15px',
+            background: 'none', border: 'none',
+            color: 'rgba(255,255,255,0.4)',
+            fontSize: '20px', cursor: 'pointer',
+            transition: 'color 0.2s'
+          }} onClick={() => setPreviewPoint(null)}>✕</button>
+
+          <div style={{ borderBottom: '1px solid rgba(255,255,255,0.08)', paddingBottom: '10px' }}>
+            <h4 style={{ margin: 0, fontSize: '1rem', color: '#00f6ff', fontFamily: 'Orbitron, sans-serif', letterSpacing: '0.5px' }}>
+              ASSET PENETRATION AUDIT HUD | 资产物理穿透审计
+            </h4>
+            <div style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,0.4)', marginTop: '2px' }}>
+              图像指纹: {previewPoint.filename} (ID: {previewPoint.id})
+            </div>
+          </div>
+
+          <div style={{
+            width: '100%',
+            height: '240px',
+            borderRadius: '8px',
+            overflow: 'hidden',
+            border: '2px solid rgba(255,255,255,0.05)',
+            background: '#04060b',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            boxShadow: 'inset 0 0 20px rgba(0,0,0,0.8)'
+          }}>
+            <img
+              src={`/api/images/${previewPoint.id}/binary`}
+              alt="Asset Preview"
+              style={{
+                maxWidth: '100%',
+                maxHeight: '100%',
+                objectFit: 'contain'
+              }}
+              onError={(e) => {
+                e.target.src = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='100' height='100' viewBox='0 0 24 24' fill='none' stroke='rgba(255,255,255,0.2)' stroke-width='1.5'><rect x='3' y='3' width='18' height='18' rx='2'/><circle cx='8.5' cy='8.5' r='1.5'/><path d='M21 15l-5-5L5 21'/></svg>";
+              }}
+            />
+          </div>
+
+          <div style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(2, 1fr)',
+            gap: '12px',
+            background: 'rgba(255,255,255,0.02)',
+            padding: '12px',
+            borderRadius: '8px',
+            border: '1px solid rgba(255,255,255,0.05)'
+          }}>
+            <div style={{ display: 'flex', flexDirection: 'column' }}>
+              <span style={{ fontSize: '0.7rem', color: 'rgba(255,255,255,0.4)' }}>香农特征熵 (复杂度)</span>
+              <span style={{ fontSize: '0.9rem', fontFamily: 'monospace', color: '#10B981', fontWeight: 'bold' }}>
+                {previewPoint.entropy}
+              </span>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column' }}>
+              <span style={{ fontSize: '0.7rem', color: 'rgba(255,255,255,0.4)' }}>清晰度变差 (Laplacian)</span>
+              <span style={{ fontSize: '0.9rem', fontFamily: 'monospace', color: '#FF8C00', fontWeight: 'bold' }}>
+                {previewPoint.blurriness}
+              </span>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gridColumn: 'span 2' }}>
+              <span style={{ fontSize: '0.7rem', color: 'rgba(255,255,255,0.4)' }}>大盘健康评估</span>
+              <span style={{ fontSize: '0.85rem', color: stateColor, fontWeight: 'bold' }}>
+                {statusText}
+              </span>
+            </div>
+          </div>
+
+          <div style={{
+            display: 'flex',
+            gap: '12px',
+            marginTop: '5px'
+          }}>
+            <button
+              onClick={() => handleRestore(previewPoint.id)}
+              style={{
+                flex: 1,
+                padding: '10px',
+                borderRadius: '8px',
+                border: '1px solid #00F6FF',
+                background: 'rgba(0, 246, 255, 0.05)',
+                color: '#00F6FF',
+                fontSize: '0.85rem',
+                fontWeight: 'bold',
+                cursor: 'pointer',
+                boxShadow: '0 0 10px rgba(0, 246, 255, 0.1)',
+                transition: 'all 0.2s'
+              }}
+            >
+              🔄 找回并重刷
+            </button>
+            <button
+              onClick={() => handleDelete(previewPoint.id)}
+              style={{
+                flex: 1,
+                padding: '10px',
+                borderRadius: '8px',
+                border: '1px solid #FF3E6C',
+                background: 'rgba(255, 62, 108, 0.05)',
+                color: '#FF3E6C',
+                fontSize: '0.85rem',
+                fontWeight: 'bold',
+                cursor: 'pointer',
+                boxShadow: '0 0 10px rgba(255, 62, 108, 0.1)',
+                transition: 'all 0.2s'
+              }}
+            >
+              🔥 彻底物理粉碎
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  const missingImages = integrityReport?.missing_images || [];
+  const missingCount = integrityReport?.missing_count || 0;
+  const totalImages = integrityReport?.total_images || 0;
+
   return (
     <div className="archive-dashboard-container" style={{ display: 'flex', flexDirection: 'column', gap: '20px', padding: '10px 0' }}>
-      
+
+      {/* 赛博朋克全局底座健康监控 HUD */}
+      <SystemHealthPanel showToast={showToast} />
+
       {/* 顶部标题与描述栏 */}
       <div className="glass-panel crawler-title-sec" style={{ position: 'relative', overflow: 'hidden' }}>
         <div style={{ position: 'absolute', top: 0, right: 0, bottom: 0, width: '30%', background: 'linear-gradient(90deg, transparent, rgba(0, 246, 255, 0.04))', pointerEvents: 'none' }} />
         <h2 style={{ margin: 0, fontSize: '1.25rem', display: 'flex', alignItems: 'center', gap: '10px', color: '#00f6ff', textShadow: '0 0 10px rgba(0,246,255,0.2)' }}>
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
-          </g>
+          </svg>
           数据资产一键清洗归档 Pipeline
         </h2>
         <p className="crawler-desc" style={{ margin: '8px 0 0 0', fontSize: '0.85rem', color: 'rgba(255,255,255,0.6)' }}>
@@ -313,11 +554,115 @@ export default function ArchiveDashboard({ showToast, showAlert, showConfirm }) 
       </div>
 
       {/* 参数输入与启动模块 */}
+      <div className="glass-panel" style={{
+        padding: '18px',
+        border: missingCount > 0 ? '1px solid rgba(255, 140, 0, 0.35)' : '1px solid rgba(16, 185, 129, 0.28)',
+        background: missingCount > 0 ? 'rgba(255, 140, 0, 0.035)' : 'rgba(16, 185, 129, 0.025)'
+      }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', gap: '16px', alignItems: 'flex-start', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: '12px', alignItems: 'flex-start', minWidth: '260px', flex: 1 }}>
+            <div style={{
+              width: '38px',
+              height: '38px',
+              borderRadius: '8px',
+              display: 'grid',
+              placeItems: 'center',
+              color: missingCount > 0 ? '#FF8C00' : '#10B981',
+              background: missingCount > 0 ? 'rgba(255, 140, 0, 0.10)' : 'rgba(16, 185, 129, 0.10)',
+              border: missingCount > 0 ? '1px solid rgba(255, 140, 0, 0.30)' : '1px solid rgba(16, 185, 129, 0.30)'
+            }}>
+              {missingCount > 0 ? <FileWarning size={20} /> : <ShieldCheck size={20} />}
+            </div>
+            <div>
+              <h3 style={{ margin: 0, fontSize: '0.98rem', color: 'var(--text-primary)', letterSpacing: '0.4px' }}>
+                存储完整性哨兵
+              </h3>
+              <p style={{ margin: '6px 0 0 0', color: 'var(--text-secondary)', fontSize: '0.78rem', lineHeight: 1.55 }}>
+                扫描数据库中仍有记录、但磁盘文件已经不存在的图片资产。清理操作只删除数据库记录及其标注，不会触碰仍存在的物理文件。
+              </p>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+            <div style={{ textAlign: 'right', minWidth: '122px' }}>
+              <div style={{ fontSize: '1.45rem', fontWeight: 800, color: missingCount > 0 ? '#FF8C00' : '#10B981', fontFamily: 'monospace', lineHeight: 1 }}>
+                {integrityLoading ? '...' : missingCount}
+              </div>
+              <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', marginTop: '4px' }}>
+                缺失记录 / 总记录 {totalImages}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={loadStorageIntegrity}
+              disabled={integrityLoading || integrityCleaning}
+              className="btn-secondary"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', height: '34px', padding: '0 12px' }}
+              title="重新扫描缺失文件记录"
+            >
+              {integrityLoading ? <RefreshCw size={14} className="animate-spin" /> : <Search size={14} />}
+              扫描
+            </button>
+            <button
+              type="button"
+              onClick={handleCleanupMissingRecords}
+              disabled={missingCount <= 0 || integrityLoading || integrityCleaning}
+              className="btn-primary"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                height: '34px',
+                padding: '0 12px',
+                opacity: missingCount <= 0 ? 0.55 : 1,
+                cursor: missingCount <= 0 ? 'not-allowed' : 'pointer'
+              }}
+              title="清理缺失文件记录"
+            >
+              <Trash2 size={14} />
+              {integrityCleaning ? '清理中' : '清理'}
+            </button>
+          </div>
+        </div>
+
+        {missingImages.length > 0 && (
+          <div style={{ marginTop: '14px', display: 'grid', gap: '8px' }}>
+            {missingImages.slice(0, 5).map((item) => (
+              <div key={item.id} style={{
+                display: 'grid',
+                gridTemplateColumns: '72px minmax(0, 1fr)',
+                gap: '10px',
+                alignItems: 'center',
+                padding: '8px 10px',
+                borderRadius: '7px',
+                background: 'rgba(0, 0, 0, 0.16)',
+                border: '1px solid rgba(255, 255, 255, 0.06)'
+              }}>
+                <span style={{ fontSize: '0.72rem', color: '#FF8C00', fontFamily: 'monospace' }}>ID {item.id}</span>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: '0.76rem', color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {item.filename}
+                  </div>
+                  <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginTop: '2px' }}>
+                    {item.local_path}
+                  </div>
+                </div>
+              </div>
+            ))}
+            {integrityReport?.truncated && (
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textAlign: 'right' }}>
+                结果较多，仅显示前 {missingImages.length} 条。
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
       <div className="glass-panel" style={{ padding: '20px' }}>
         <h3 style={{ margin: '0 0 15px 0', fontSize: '0.95rem', color: '#cbd5e1', letterSpacing: '0.5px' }}>
           PIPELINE CONFIGURATION & TRIGGERS
         </h3>
-        
+
         <form onSubmit={handleStartAudit} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '15px', alignItems: 'end' }}>
           <div>
             <label className="input-label" style={{ display: 'block', fontSize: '0.75rem', marginBottom: '5px', color: 'rgba(255,255,255,0.5)' }}>
@@ -427,7 +772,7 @@ export default function ArchiveDashboard({ showToast, showAlert, showConfirm }) 
         <>
           {/* 健康大盘 HUD 统计卡片 */}
           <div ref={statsContainerRef} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '15px' }}>
-            
+
             <div className="glass-panel hud-stats-card" style={{ padding: '15px', position: 'relative', borderLeft: '4px solid #00F6FF' }}>
               <div style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,0.4)', letterSpacing: '0.5px' }}>TOTAL CHECKED</div>
               <div style={{ fontSize: '1.75rem', fontWeight: 'bold', fontFamily: 'Orbitron, monospace', color: '#fff', marginTop: '5px' }}>
@@ -487,6 +832,7 @@ export default function ArchiveDashboard({ showToast, showAlert, showConfirm }) 
         </div>
       )}
 
+      {previewPoint && renderPreviewModal()}
     </div>
   );
 }

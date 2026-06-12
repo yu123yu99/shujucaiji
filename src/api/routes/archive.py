@@ -6,12 +6,15 @@ import datetime
 import threading
 import numpy as np
 from typing import Dict, Any, List
-from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Request
 from pydantic import BaseModel
 
 from src.config.config_manager import ConfigManager
 from src.api.rate_limiter import heavy_rate_limiter
+from src.api.dependencies import get_config, get_db
 from src.db.db_manager import DBManager
+from src.security.auth import require_admin_access
+from src.storage.quarantine import QuarantineManager
 
 router = APIRouter(prefix="/archive", tags=["archive"])
 
@@ -49,6 +52,7 @@ def run_expiration_cleanup(config: ConfigManager, db: DBManager, retention_days:
     cleaned_count = 0
     now = datetime.datetime.utcnow()
     cutoff_time = now - datetime.timedelta(days=retention_days)
+    quarantine = QuarantineManager(config)
 
     # 1. 清理临时分片上传目录
     temp_upload_dir = config.get("storage.temp_upload_dir", "data/temp_uploads")
@@ -60,11 +64,7 @@ def run_expiration_cleanup(config: ConfigManager, db: DBManager, retention_days:
                 # 获取修改时间
                 mtime = datetime.datetime.fromtimestamp(os.path.getmtime(file_path))
                 if (now - mtime).total_seconds() > temp_max_age:
-                    if os.path.isdir(file_path):
-                        import shutil
-                        shutil.rmtree(file_path)
-                    else:
-                        os.remove(file_path)
+                    quarantine.quarantine(file_path, reason="expired_archive_upload")
                     cleaned_count += 1
             except Exception as e:
                 print(f"[Archive Clean] Failed to remove temp upload item {file_path}: {e}")
@@ -83,7 +83,7 @@ def run_expiration_cleanup(config: ConfigManager, db: DBManager, retention_days:
             # 物理删除文件
             if file_path and os.path.exists(file_path):
                 try:
-                    os.remove(file_path)
+                    quarantine.quarantine(file_path, reason="expired_discarded_image")
                 except OSError as e:
                     print(f"[Archive Clean] Failed to delete physical file {file_path}: {e}")
             # 数据库记录删除
@@ -125,13 +125,11 @@ def hamming_distance(hash1: str, hash2: str) -> int:
     return sum(c1 != c2 for c1, c2 in zip(bin1, bin2))
 
 # 异步后台审计任务核心逻辑
-def execute_audit_task(task_id: str, config: ConfigManager, req: AuditRequest):
-    db = DBManager(config)
-    
+def execute_audit_task(task_id: str, config: ConfigManager, db: DBManager, req: AuditRequest):
     # 初始化限值参数，读取自全局配置或请求输入，消除硬编码
     blur_threshold = req.blur_threshold if req.blur_threshold is not None else float(config.get("processors.blur_detection.default_threshold", 100.0))
     dup_threshold = req.duplicate_threshold if req.duplicate_threshold is not None else int(config.get("processors.duplicate_detection.default_threshold", 5))
-    
+
     with audit_tasks_lock:
         AUDIT_TASKS[task_id] = {
             "status": "cleaning",
@@ -144,7 +142,7 @@ def execute_audit_task(task_id: str, config: ConfigManager, req: AuditRequest):
     try:
         # Step 1: 清理过期物理垃圾
         cleaned_files = run_expiration_cleanup(config, db, req.retention_days)
-        
+
         with audit_tasks_lock:
             AUDIT_TASKS[task_id]["status"] = "auditing"
             AUDIT_TASKS[task_id]["progress"] = 20
@@ -205,14 +203,14 @@ def execute_audit_task(task_id: str, config: ConfigManager, req: AuditRequest):
             # 读取物理文件
             if not os.path.exists(local_path):
                 continue
-                
+
             image = cv2.imread(local_path)
             if image is None:
                 continue
 
             # 1) 计算 aHash
             curr_hash = compute_ahash(image)
-            
+
             # 2) 相似度排重
             is_duplicate = False
             dup_with_id = None
@@ -222,7 +220,7 @@ def execute_audit_task(task_id: str, config: ConfigManager, req: AuditRequest):
                     is_duplicate = True
                     dup_with_id = prev["id"]
                     break
-            
+
             if is_duplicate:
                 duplicates_found += 1
             else:
@@ -273,7 +271,7 @@ def execute_audit_task(task_id: str, config: ConfigManager, req: AuditRequest):
             AUDIT_TASKS[task_id]["message"] = "数据清洗归档与健康审计 Pipeline 运行完毕。"
             AUDIT_TASKS[task_id]["stats"] = stats
             AUDIT_TASKS[task_id]["report_data"] = report_data
-            
+
             # 将最后一次报告结果缓存于内存，以便直接获取大屏展示
             LATEST_REPORT = {
                 "timestamp": datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
@@ -288,16 +286,19 @@ def execute_audit_task(task_id: str, config: ConfigManager, req: AuditRequest):
             AUDIT_TASKS[task_id]["message"] = f"归档清洗 Pipeline 异常中止: {str(e)}"
 
 
-@router.post("/audit", dependencies=[Depends(heavy_rate_limiter)])
-def start_audit_pipeline(req: AuditRequest, background_tasks: BackgroundTasks):
+@router.post(
+    "/audit",
+    dependencies=[Depends(heavy_rate_limiter), Depends(require_admin_access)],
+)
+def start_audit_pipeline(req: AuditRequest, background_tasks: BackgroundTasks, request: Request):
     """一键触发数据归档清理与健康审计 Pipeline，启动后台线程异步计算以防网关超时"""
     task_id = str(uuid.uuid4())
-    
-    # 动态载入 ConfigManager
-    config = ConfigManager()
-    
-    background_tasks.add_task(execute_audit_task, task_id, config, req)
-    
+
+    config = get_config(request)
+    db = get_db(request)
+
+    background_tasks.add_task(execute_audit_task, task_id, config, db, req)
+
     return {
         "success": True,
         "task_id": task_id,
@@ -310,10 +311,10 @@ def get_audit_status(task_id: str):
     """根据任务 ID 查询归档健康审计的后台计算进度与数据"""
     with audit_tasks_lock:
         task_info = AUDIT_TASKS.get(task_id)
-        
+
     if not task_info:
         raise HTTPException(status_code=404, detail="未查询到指定的归档审计任务")
-        
+
     return task_info
 
 

@@ -90,6 +90,11 @@ def test_storage_cleanup_worker(tmp_path):
     config.set("storage.export_dir", os.path.join(base_test_dir, "exports"))
     config.set("storage.runs_dir", os.path.join(base_test_dir, "runs"))
     config.set("storage.temp_upload_dir", os.path.join(base_test_dir, "temp_uploads"))
+    config.set("storage.cleanup.quarantine.dir", os.path.join(base_test_dir, "quarantine"))
+    config.set(
+        "storage.cleanup.quarantine.audit_log",
+        os.path.join(base_test_dir, "logs", "cleanup_audit.jsonl"),
+    )
     config.set("training.gpu_lock_file", os.path.join(base_test_dir, "locks", "finetune.lock"))
     config.set("database.sqlite_path", os.path.join(base_test_dir, "test_db.db"))
     config.set("database.db_type", "sqlite")

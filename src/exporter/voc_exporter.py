@@ -118,7 +118,7 @@ class VocDatasetExporter(BaseDatasetExporter):
             tree.write(xml_path, encoding="utf-8", xml_declaration=True)
 
         try:
-            zip_path = os.path.join(self.export_dir, "voc_dataset_export.zip")
+            zip_path = self._new_export_zip_path("voc")
             with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as zip_file:
                 for root, _, files in os.walk(voc_dir):
                     for file in files:

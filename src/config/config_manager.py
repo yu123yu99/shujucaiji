@@ -7,7 +7,15 @@ from urllib.parse import unquote, urlparse
 class ConfigManager:
     _instance = None
     _config: Dict[str, Any] = {}
+    _config_path: str | None = None
     _lock = threading.Lock()
+    _sensitive_key_suffixes = (
+        ".password",
+        ".api_key",
+        ".admin_api_key",
+        ".access_key",
+        ".secret_key",
+    )
 
     def __new__(cls, *args, **kwargs):
         if not cls._instance:
@@ -15,9 +23,14 @@ class ConfigManager:
         return cls._instance
 
     def __init__(self, config_path: str = "config.yaml"):
-        # 确保只加载一次
-        if not self._config:
+        if not self._config or self._is_explicit_non_default_path(config_path):
             self.load_config(config_path)
+
+    def _normalize_config_path(self, config_path: str) -> str:
+        return os.path.abspath(os.fspath(config_path))
+
+    def _is_explicit_non_default_path(self, config_path: str) -> bool:
+        return self._normalize_config_path(config_path) != self._normalize_config_path("config.yaml")
 
     def _get_from_mapping(self, data: Dict[str, Any], key_path: str, default: Any = None) -> Any:
         value: Any = data
@@ -62,10 +75,23 @@ class ConfigManager:
             else:
                 dict1[k] = v
 
+    def _normalize_value(self, key_path: str, value: Any, default: Any = None) -> Any:
+        if (
+            isinstance(value, str)
+            and value.startswith("YOUR_")
+            and self._is_sensitive_key(key_path)
+        ):
+            return default
+        return value
+
+    def _is_sensitive_key(self, key_path: str) -> bool:
+        return any(key_path.endswith(suffix) for suffix in self._sensitive_key_suffixes)
+
     def load_config(self, config_path: str) -> None:
         if not os.path.exists(config_path):
             raise FileNotFoundError(f"Configuration file not found at: {os.path.abspath(config_path)}")
 
+        self._config_path = self._normalize_config_path(config_path)
         with open(config_path, "r", encoding="utf-8") as f:
             try:
                 self._config = yaml.safe_load(f) or {}
@@ -95,16 +121,21 @@ class ConfigManager:
             "models.api.domestic.api_key": "DEEPSEEK_API_KEY",
             "celery.broker_url": "REDIS_URL",
             "celery.result_backend": "REDIS_URL",
+            "server.auth.api_key": "SYSTEM_API_KEY",
+            "server.auth.admin_api_key": "SYSTEM_ADMIN_API_KEY",
         }
         if key_path in standard_env_mappings:
             env_val_std = os.getenv(standard_env_mappings[key_path])
             if env_val_std is not None:
-                return env_val_std
+                return self._normalize_value(key_path, env_val_std, default)
 
         # 2. 转换点分隔路径为标准环境变量格式，例如 server.port -> SERVER_PORT
         env_key = key_path.replace(".", "_").upper()
         env_val = os.getenv(env_key)
         if env_val is not None:
+            if self._is_sensitive_key(key_path):
+                return self._normalize_value(key_path, env_val, default)
+
             # 基础类型自适应转换
             if env_val.lower() == "true":
                 return True
@@ -115,15 +146,15 @@ class ConfigManager:
                     return float(env_val)
                 return int(env_val)
             except ValueError:
-                return env_val
+                return self._normalize_value(key_path, env_val, default)
 
         # 3. 兼容 Docker / PaaS 常见的统一数据库连接串注入。
         database_url_value = self._get_database_url_value(key_path)
         if database_url_value is not None:
-            return database_url_value
+            return self._normalize_value(key_path, database_url_value, default)
 
         # 4. 回退从内存 YAML 配置中读取
-        return self._get_from_mapping(self._config, key_path, default)
+        return self._normalize_value(key_path, self._get_from_mapping(self._config, key_path, default), default)
 
     @property
     def raw_config(self) -> Dict[str, Any]:

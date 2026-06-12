@@ -8,7 +8,6 @@ export default function LabelerCanvas({
   selectedImage,
   images,
   taskType,
-  imgLoaded,
   setImgLoaded,
   canvasRef,
   imageRef,
@@ -25,7 +24,10 @@ export default function LabelerCanvas({
   panOffset,
   handleWheel,
   resetView,
-  isReadOnly = false
+  isReadOnly = false,
+  useCloudOpenCV = false,
+  activeFilter = 'raw',
+  filterParams = {}
 }) {
   const [isSmallScreen, setIsSmallScreen] = React.useState(
     typeof window !== 'undefined' ? window.innerWidth < 1200 : false
@@ -58,14 +60,14 @@ export default function LabelerCanvas({
     <div className="double-bezel-outer">
       <div className="double-bezel-inner main-display-panel">
         <div className="labeler-header">
-          <button 
+          <button
             onClick={handlePrevImage}
             disabled={currentIndex <= 0}
             className="btn-secondary labeler-nav-btn"
           >
             ◀ 上一张
           </button>
-          
+
           <div className="labeler-header-info">
             <span className="labeler-header-title">
               正在标注: {selectedImage.filename.substring(0, 20)}{selectedImage.filename.length > 20 ? '...' : ''}
@@ -74,8 +76,8 @@ export default function LabelerCanvas({
               当前模式: {taskType === 'classification' ? '图像分类' : taskType === 'detection' ? '目标检测' : taskType === 'segmentation' ? '实例分割' : '3D点云联合标定'} | 进度: {currentIndex + 1} / {images.length}
             </span>
           </div>
-          
-          <button 
+
+          <button
             onClick={handleNextImage}
             disabled={currentIndex >= images.length - 1}
             className="btn-secondary labeler-nav-btn"
@@ -85,7 +87,7 @@ export default function LabelerCanvas({
         </div>
 
         {/* Canvas 绘图区域 */}
-        <div 
+        <div
           className="canvas-wrapper"
           onWheel={handleWheel}
           onContextMenu={(e) => e.preventDefault()} // 彻底屏蔽 Canvas 的右键菜单，确保右键平移极其顺滑
@@ -97,14 +99,17 @@ export default function LabelerCanvas({
             </div>
           )}
           <div className="scanning-overlay"></div>
-          <img 
+          <img
             ref={imageRef}
-            src={`/api/images/${selectedImage.id}/binary`}
+            src={useCloudOpenCV && activeFilter !== 'raw'
+              ? `/api/images/${selectedImage.id}/filter?filter_type=${activeFilter}&omega=${filterParams.dehazing_omega || 0.95}&tmin=${filterParams.dehazing_tmin || 0.1}&threshold=${filterParams.binarization_threshold || 127}`
+              : `/api/images/${selectedImage.id}/binary`
+            }
             alt="src"
             style={{ display: 'none' }}
             onLoad={() => { setImgLoaded(true); }}
           />
-          <canvas 
+          <canvas
             ref={canvasRef}
             onPointerDown={handleMouseDown}
             onPointerMove={handleMouseMove}
@@ -203,12 +208,12 @@ export default function LabelerCanvas({
             <span className="labeler-bottom-hint">
               {taskType === '3d_lidar'
                 ? '💡 按住 Alt 键左击图片任一点，3D BBox 将自动向地面反投影重定位到该点'
-                : taskType === 'segmentation' 
-                  ? '💡 鼠标左击连续描点，Enter闭合；滚轮缩放，鼠标右键按下拖拽平移画布' 
+                : taskType === 'segmentation'
+                  ? '💡 鼠标左击连续描点，Enter闭合；滚轮缩放，鼠标右键按下拖拽平移画布'
                   : '💡 鼠标左键拖拽框选；滚轮缩放，鼠标右键按下拖拽平移画布'}
             </span>
             {hasTransformed && (
-              <button 
+              <button
                 onClick={resetView}
                 className="btn-secondary"
                 style={{ padding: '2px 8px', fontSize: '10px', height: '22px', border: '1px solid rgba(16, 185, 129, 0.45)', color: 'var(--accent-color)' }}
@@ -218,9 +223,9 @@ export default function LabelerCanvas({
               </button>
             )}
           </div>
-          
-          <button 
-            onClick={handleSave} 
+
+          <button
+            onClick={handleSave}
             className={`btn-premium-action labeler-save-btn ${isReadOnly ? 'btn-disabled' : ''}`}
             disabled={isReadOnly}
             style={isReadOnly ? { opacity: 0.5, cursor: 'not-allowed', background: '#1c1b22', border: '1px solid rgba(255,255,255,0.08)' } : {}}
@@ -239,4 +244,3 @@ export default function LabelerCanvas({
     </div>
   );
 }
-

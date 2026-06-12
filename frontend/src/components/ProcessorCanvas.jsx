@@ -1,4 +1,3 @@
-import React from 'react';
 import HlsVideoPlayer from './HlsVideoPlayer';
 
 /**
@@ -16,7 +15,6 @@ export default function ProcessorCanvas({
   livePreviewActive,
   setLivePreviewActive,
   selectedYoloModel,
-  setSelectedYoloModel,
   processedVideoPath,
   processedVideoHlsPath,
   videoProgress
@@ -28,9 +26,9 @@ export default function ProcessorCanvas({
           <h3 className="processor-viewport-title">双视口效果比对</h3>
           {activeMode === 'video' && selectedVideo && (
             <div className="processor-video-preview-toggle-row">
-              <input 
-                type="checkbox" 
-                id="live_preview_toggle" 
+              <input
+                type="checkbox"
+                id="live_preview_toggle"
                 checked={livePreviewActive}
                 onChange={(e) => {
                   setLivePreviewActive(e.target.checked);
@@ -43,7 +41,7 @@ export default function ProcessorCanvas({
             </div>
           )}
         </div>
-        
+
         {activeMode === 'image' ? (
           /* ========================================================
              图片处理视口
@@ -62,9 +60,9 @@ export default function ProcessorCanvas({
                     <span style={{ color: 'var(--accent-color)', fontWeight: 'bold' }}>对比比例: {compareSliderVal}%</span>
                   </span>
                   <div className="viewport-frame active" style={{ flex: 1, position: 'relative', overflow: 'hidden', minHeight: '350px', background: '#020305' }}>
-                    
+
                     {/* 1. 原始图片（作为打底） */}
-                    <img 
+                    <img
                       src={`/api/images/${selectedImage.id}/binary`}
                       alt="original"
                       className="viewport-image"
@@ -75,20 +73,20 @@ export default function ProcessorCanvas({
                     </div>
 
                     {/* 2. 处理后图片（利用 clipPath 进行裁切可见度） */}
-                    <img 
-                      src={processedPath} 
+                    <img
+                      src={processedPath}
                       alt="processed"
                       className="viewport-image"
-                      style={{ 
-                        width: '100%', 
-                        height: '100%', 
-                        objectFit: 'contain', 
-                        pointerEvents: 'none', 
-                        position: 'absolute', 
-                        top: 0, 
+                      style={{
+                        width: '100%',
+                        height: '100%',
+                        objectFit: 'contain',
+                        pointerEvents: 'none',
+                        position: 'absolute',
+                        top: 0,
                         left: 0,
                         clipPath: `inset(0 0 0 ${compareSliderVal}%)`,
-                        zIndex: 2 
+                        zIndex: 2
                       }}
                     />
                     <div style={{ position: 'absolute', top: '12px', right: '12px', background: 'rgba(16, 185, 129, 0.18)', border: '1px solid rgba(16, 185, 129, 0.35)', padding: '4px 10px', borderRadius: '4px', fontSize: '9px', color: 'var(--accent-color)', textShadow: '0 0 6px rgba(16, 185, 129, 0.4)', zIndex: 3, letterSpacing: '0.08em', fontWeight: 600 }}>
@@ -96,45 +94,45 @@ export default function ProcessorCanvas({
                     </div>
 
                     {/* 3. 中线发光柱 */}
-                    <div style={{ 
-                      position: 'absolute', 
-                      top: 0, 
-                      bottom: 0, 
-                      left: `${compareSliderVal}%`, 
-                      width: '1.5px', 
-                      background: 'var(--accent-color)', 
+                    <div style={{
+                      position: 'absolute',
+                      top: 0,
+                      bottom: 0,
+                      left: `${compareSliderVal}%`,
+                      width: '1.5px',
+                      background: 'var(--accent-color)',
                       boxShadow: '0 0 12px var(--accent-color)',
-                      zIndex: 4, 
-                      pointerEvents: 'none' 
+                      zIndex: 4,
+                      pointerEvents: 'none'
                     }}></div>
 
                     {/* 4. 控制拉帘的隐藏 slider */}
-                    <input 
-                      type="range" 
-                      min="0" 
-                      max="100" 
-                      value={compareSliderVal} 
+                    <input
+                      type="range"
+                      min="0"
+                      max="100"
+                      value={compareSliderVal}
                       onChange={(e) => setCompareSliderVal(parseInt(e.target.value))}
                       style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', opacity: 0, cursor: 'ew-resize', zIndex: 5 }}
                     />
 
                     {/* 5. 拖拽把手 */}
-                    <div style={{ 
-                      position: 'absolute', 
-                      top: '50%', 
-                      left: `${compareSliderVal}%`, 
-                      transform: 'translate(-50%, -50%)', 
-                      width: '30px', 
-                      height: '30px', 
-                      borderRadius: '50%', 
-                      background: '#0a0e17', 
-                      border: '1.5px solid var(--accent-color)', 
-                      boxShadow: '0 0 15px rgba(16, 185, 129, 0.6), inset 0 1px 0 rgba(255,255,255,0.1)', 
-                      display: 'flex', 
-                      alignItems: 'center', 
-                      justifyContent: 'center', 
-                      pointerEvents: 'none', 
-                      zIndex: 4 
+                    <div style={{
+                      position: 'absolute',
+                      top: '50%',
+                      left: `${compareSliderVal}%`,
+                      transform: 'translate(-50%, -50%)',
+                      width: '30px',
+                      height: '30px',
+                      borderRadius: '50%',
+                      background: '#0a0e17',
+                      border: '1.5px solid var(--accent-color)',
+                      boxShadow: '0 0 15px rgba(16, 185, 129, 0.6), inset 0 1px 0 rgba(255,255,255,0.1)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      pointerEvents: 'none',
+                      zIndex: 4
                     }}>
                       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--accent-color)" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
                         <path d="M8 7l-5 5 5 5M16 17l5-5-5-5"/>
@@ -151,7 +149,7 @@ export default function ProcessorCanvas({
                   <div className="viewport-box">
                     <span className="processor-viewport-box-label">原始图片: {selectedImage.filename}</span>
                     <div className="viewport-frame">
-                      <img 
+                      <img
                         src={`/api/images/${selectedImage.id}/binary`}
                         alt="original"
                         className="viewport-image"
@@ -193,11 +191,11 @@ export default function ProcessorCanvas({
                 <span className="processor-viewport-box-label">
                   {livePreviewActive ? '🎨 实时 AI 融合推理检测画面:' : `原始采集视频: ${selectedVideo.filename}`}
                 </span>
-                
+
                 {livePreviewActive ? (
                   // 融合检测流 (流光边框激活)
                   <div className="viewport-frame active glow-border-active">
-                    <img 
+                    <img
                       src={`/api/video-feed?video_path=${encodeURIComponent(selectedVideo.local_path)}&model_path=${encodeURIComponent(selectedYoloModel)}`}
                       alt="AI live preview"
                       className="viewport-image"
@@ -218,7 +216,7 @@ export default function ProcessorCanvas({
                 ) : (
                   // 常规原视频
                   <div className="viewport-frame">
-                    <HlsVideoPlayer 
+                    <HlsVideoPlayer
                       src={`/api/video-stream?path=${encodeURIComponent(selectedVideo.local_path)}`}
                       hlsSrc={selectedVideo.hls_path}
                       className="processor-video-element"
@@ -241,15 +239,15 @@ export default function ProcessorCanvas({
                     </div>
                   )}
                   {processedVideoPath ? (
-                    <HlsVideoPlayer 
-                      src={processedVideoPath} 
+                    <HlsVideoPlayer
+                      src={processedVideoPath}
                       hlsSrc={processedVideoHlsPath}
                       className="processor-video-element"
                     />
                   ) : (
                     <div className="processor-empty-preview-hint" style={{ textAlign: 'center', padding: '24px' }}>
-                      {livePreviewActive 
-                        ? '实时预览开启中，如果需要渲染物理视频文件，请先关闭实时预览并执行 Pipeline。' 
+                      {livePreviewActive
+                        ? '实时预览开启中，如果需要渲染物理视频文件，请先关闭实时预览并执行 Pipeline。'
                         : '添加 Pipeline 算子并点击“执行预处理”开始离线多帧渲染。'}
                     </div>
                   )}

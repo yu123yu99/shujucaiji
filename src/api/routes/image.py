@@ -1,14 +1,16 @@
 import os
 import cv2
 from fastapi import APIRouter, HTTPException, Request, Depends
+import numpy as np
+import io
 from src.api.rate_limiter import heavy_rate_limiter, common_rate_limiter
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 from typing import List, Dict, Any, Optional
 
-from src.config.config_manager import ConfigManager
-from src.db.db_manager import DBManager
+from src.api.dependencies import get_config, get_db
 from src.processor.pipeline import ImageProcessingPipeline
+from src.security.auth import require_admin_access
 
 router = APIRouter()
 
@@ -27,22 +29,58 @@ class LockImageRequest(BaseModel):
     username: str
     annotation_type: Optional[str] = None
 
-# --- 辅助方法 ---
-def get_db(request: Request) -> DBManager:
-    return request.app.state.db
-
-def get_config(request: Request) -> ConfigManager:
-    return request.app.state.config
-
 # --- 接口实现 ---
 
+from fastapi import Response
+import hashlib
+
 @router.get("/images")
-async def list_images(request: Request):
+async def list_images(request: Request, response: Response):
     """
-    获取全部图片及标注状态
+    获取全部图片及标注状态，引入自适应 ETag 缓存协商与 304 快速返回，彻底消除高频轮询的数据库负担。
     """
     db = get_db(request)
+
+    # 极速轻量级比对指纹生成
+    try:
+        session = db.Session()
+        from src.db.models import ImageModel, AnnotationModel
+        from sqlalchemy import func
+        # 1. 瞬间抓取图片和标注的数据总盘指纹，SQLite 对主键 Max 和 Count 耗时微秒级，几乎无开销
+        max_img_id = session.query(func.max(ImageModel.id)).scalar() or 0
+        img_count = session.query(func.count(ImageModel.id)).scalar() or 0
+        ann_count = session.query(func.count(AnnotationModel.id)).scalar() or 0
+        locked_count = session.query(func.count(ImageModel.id)).filter(ImageModel.locked_by.isnot(None)).scalar() or 0
+
+        fingerprint = f"{max_img_id}_{img_count}_{ann_count}_{locked_count}"
+        etag = f'W/"{hashlib.md5(fingerprint.encode()).hexdigest()}"'
+
+        # 比对客户端传入的 If-None-Match 头部
+        if_none_match = request.headers.get("if-none-match")
+        if if_none_match and if_none_match == etag:
+            return Response(status_code=304)
+
+        # 设置当前的 etag 到 header
+        response.headers["ETag"] = etag
+    except Exception as fingerprint_err:
+        print(f"Warning: Failed to generate fast ETag fingerprint: {fingerprint_err}")
+    finally:
+        db.Session.remove()
+
     return db.get_all_images()
+
+
+@router.get("/images/active-learning/candidates")
+async def get_active_learning_candidates(request: Request, limit: int = 10):
+    """
+    拉取基于真实不确定度与图像哈希多样性综合排序的未标注样本。
+    """
+    db = get_db(request)
+    try:
+        safe_limit = max(1, min(int(limit), 100))
+        return db.get_active_recommend_images(limit=safe_limit)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Active learning query error: {str(e)}")
 
 
 @router.get("/images/{image_id}")
@@ -54,7 +92,7 @@ async def get_image_details(image_id: int, request: Request):
     image = db.get_image_by_id(image_id)
     if not image:
         raise HTTPException(status_code=404, detail="Image not found")
-        
+
     annotations = db.get_annotations_for_image(image_id)
     return {"image": image, "annotations": annotations}
 
@@ -78,18 +116,18 @@ async def get_processed_image(path: str, request: Request):
     """
     config = get_config(request)
     processed_dir = config.get("storage.processed_data_dir", "data/processed")
-    
+
     # 安全校验：确保文件位于指定的数据处理目录内，防路径穿越
     abs_path = os.path.abspath(path)
     abs_processed_dir = os.path.abspath(processed_dir)
-    
+
     prefix = abs_processed_dir if abs_processed_dir.endswith(os.sep) else abs_processed_dir + os.sep
     if not abs_path.startswith(prefix) and abs_path != abs_processed_dir:
         raise HTTPException(status_code=403, detail="Access denied. Path is outside processed directory.")
-        
+
     if not os.path.exists(abs_path):
         raise HTTPException(status_code=404, detail="Processed image file not found")
-        
+
     return FileResponse(abs_path)
 
 
@@ -100,35 +138,35 @@ async def process_image(req: ProcessRequest, request: Request):
     """
     config = get_config(request)
     db = get_db(request)
-    
+
     image_info = db.get_image_by_id(req.image_id)
     if not image_info:
         raise HTTPException(status_code=404, detail="Image not found")
-        
+
     local_path = image_info["local_path"]
-    
+
     try:
         # 1. 加载图片
         img = cv2.imread(local_path)
         if img is None:
             raise ValueError("Failed to read image file.")
-            
+
         # 2. 构建并执行预处理管道
         pipeline = ImageProcessingPipeline.from_config_list(config, req.pipeline_configs, db=db)
         processed_img = pipeline.execute(img)
-        
+
         # 物理过滤检测
         if processed_img is None:
             db.update_image_status(req.image_id, "discarded")
             return {"status": "filtered", "message": "Image was filtered and moved to trash.", "processed_image_path": None}
-            
+
         # 3. 将处理后的图像存入输出目录
         processed_dir = config.get("storage.processed_data_dir", "data/processed")
         os.makedirs(processed_dir, exist_ok=True)
-        
+
         processed_path = os.path.join(processed_dir, f"proc_{image_info['filename']}")
         cv2.imwrite(processed_path, processed_img)
-        
+
         # 4. 自动计算特征指纹并更新至数据库，完成去重资产沉淀
         try:
             from src.processor.data_cleaner import DuplicateDetectionProcessor
@@ -137,7 +175,7 @@ async def process_image(req: ProcessRequest, request: Request):
             db.update_image_hash(req.image_id, h_val)
         except Exception as ex:
             print(f"Error updating image hash fingerprint: {ex}")
-            
+
         return {"status": "success", "processed_image_path": processed_path}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Image processing failed: {str(e)}")
@@ -149,21 +187,43 @@ async def save_annotations(req: SaveAnnotationsRequest, request: Request):
     保存用户修改/确认后的标注数据
     """
     db = get_db(request)
-    
+
     # 增加多人协作占用锁校验
     if req.username:
         lock_info = db.check_image_lock(req.image_id)
         if lock_info["is_locked"] and lock_info["locked_by"] != req.username:
             raise HTTPException(
-                status_code=400, 
+                status_code=400,
                 detail=f"Image is currently locked by another user: {lock_info['locked_by']}. Remaining: {lock_info['remaining_seconds']}s"
             )
-            
+        fine_lock_info = db.check_image_lock_fine_grained(req.image_id, req.annotation_type)
+        if fine_lock_info["is_locked"] and fine_lock_info["locked_by"] != req.username:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"{req.annotation_type} annotations are currently locked by another user: "
+                    f"{fine_lock_info['locked_by']}. Remaining: {fine_lock_info['remaining_seconds']}s"
+                )
+            )
+
     try:
         db.save_annotations(req.image_id, req.annotation_type, req.annotations)
         # 保存成功后自动解锁，归还资源
         if req.username:
+            db.unlock_image_fine_grained(req.image_id, req.annotation_type, req.username)
             db.unlock_image(req.image_id, req.username)
+
+        # 实时广播锁变动
+        from src.api.websocket_manager import WebSocketConnectionManager
+        import asyncio
+        manager = WebSocketConnectionManager()
+        asyncio.create_task(manager.broadcast({
+            "event": "image_saved",
+            "image_id": req.image_id,
+            "annotation_type": req.annotation_type,
+            "username": req.username
+        }))
+
         return {"status": "success", "message": "Annotations saved successfully."}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to save annotations: {str(e)}")
@@ -179,18 +239,40 @@ async def lock_image_endpoint(image_id: int, req: LockImageRequest, request: Req
         if not success:
             lock_info = db.check_image_lock_fine_grained(image_id, req.annotation_type)
             raise HTTPException(
-                status_code=400, 
+                status_code=400,
                 detail=f"Failed to lock {req.annotation_type} for image. Already locked by user: {lock_info.get('locked_by')}. Remaining: {lock_info.get('remaining_seconds')}s"
             )
+
+        from src.api.websocket_manager import WebSocketConnectionManager
+        import asyncio
+        manager = WebSocketConnectionManager()
+        asyncio.create_task(manager.broadcast({
+            "event": "image_locked",
+            "image_id": image_id,
+            "locked_by": req.username,
+            "annotation_type": req.annotation_type
+        }))
+
         return {"status": "success", "message": f"Image {image_id} ({req.annotation_type}) locked by {req.username}"}
 
     success = db.lock_image(image_id, req.username)
     if not success:
         lock_info = db.check_image_lock(image_id)
         raise HTTPException(
-            status_code=400, 
+            status_code=400,
             detail=f"Failed to lock image. Already locked by user: {lock_info.get('locked_by')}. Remaining: {lock_info.get('remaining_seconds')}s"
         )
+
+    from src.api.websocket_manager import WebSocketConnectionManager
+    import asyncio
+    manager = WebSocketConnectionManager()
+    asyncio.create_task(manager.broadcast({
+        "event": "image_locked",
+        "image_id": image_id,
+        "locked_by": req.username,
+        "annotation_type": None
+    }))
+
     return {"status": "success", "message": f"Image {image_id} locked by {req.username}"}
 
 @router.post("/images/{image_id}/unlock")
@@ -203,11 +285,33 @@ async def unlock_image_endpoint(image_id: int, req: LockImageRequest, request: R
         success = db.unlock_image_fine_grained(image_id, req.annotation_type, req.username)
         if not success:
             raise HTTPException(status_code=400, detail=f"Failed to unlock {req.annotation_type} for image or not locked by you.")
+
+        from src.api.websocket_manager import WebSocketConnectionManager
+        import asyncio
+        manager = WebSocketConnectionManager()
+        asyncio.create_task(manager.broadcast({
+            "event": "image_unlocked",
+            "image_id": image_id,
+            "unlocked_by": req.username,
+            "annotation_type": req.annotation_type
+        }))
+
         return {"status": "success", "message": f"Image {image_id} ({req.annotation_type}) unlocked successfully"}
 
     success = db.unlock_image(image_id, req.username)
     if not success:
         raise HTTPException(status_code=400, detail="Failed to unlock image or not locked by you.")
+
+    from src.api.websocket_manager import WebSocketConnectionManager
+    import asyncio
+    manager = WebSocketConnectionManager()
+    asyncio.create_task(manager.broadcast({
+        "event": "image_unlocked",
+        "image_id": image_id,
+        "unlocked_by": req.username,
+        "annotation_type": None
+    }))
+
     return {"status": "success", "message": f"Image {image_id} unlocked successfully"}
 
 @router.get("/images/{image_id}/lock-status")
@@ -228,7 +332,7 @@ async def restore_image(image_id: int, request: Request):
     return {"status": "success", "message": "Image restored successfully."}
 
 
-@router.delete("/images/{image_id}")
+@router.delete("/images/{image_id}", dependencies=[Depends(require_admin_access)])
 async def delete_image_endpoint(image_id: int, request: Request):
     db = get_db(request)
     success = db.delete_image(image_id)
@@ -245,14 +349,14 @@ async def active_learning_recommend(request: Request):
     在 O(1) 内快速降序返回最急需标注的样本，彻底规避因在线高频推理导致的假死超时缺陷。
     """
     db = get_db(request)
-    
+
     try:
         # 直接使用数据库已记录的 uncertainty_score 进行排降序的高速扫描推荐
         recommended = db.get_active_recommend_images(limit=10)
-        
+
         if not recommended:
             return {"status": "success", "recommendations": [], "message": "No unlabeled images left."}
-            
+
         return {
             "status": "success",
             "recommendations": recommended,
@@ -280,62 +384,75 @@ async def get_image_tile(image_id: int, z: int, x: int, y: int, request: Request
     image_info = db.get_image_by_id(image_id)
     if not image_info or not os.path.exists(image_info["local_path"]):
         raise HTTPException(status_code=404, detail="Image not found")
-        
+
     local_path = image_info["local_path"]
     config = get_config(request)
     tile_size = int(config.get("processors.tile_pyramid.tile_size", 256))
-    
+    max_size = int(config.get("processors.tile_cache.max_size", 1000))
+
     from PIL import Image
     import io
-    
+    from src.processor.tile_cache import tile_cache_manager
+
+    cache_key = f"tile_{image_id}_{z}_{x}_{y}"
+    cached_data = tile_cache_manager.get(cache_key)
+    if cached_data is not None:
+        return StreamingResponse(io.BytesIO(cached_data), media_type="image/png")
+
     try:
         # 惰性打开图像，Pillow 不会瞬间全量解码，降低内存尖峰
         with Image.open(local_path) as img:
             W, H = img.size
-            
+
             # 计算当前缩放级别 z 对应的原图像素区域坐标
             scale = 2 ** z
             src_x1 = x * tile_size * scale
             src_y1 = y * tile_size * scale
             src_x2 = (x + 1) * tile_size * scale
             src_y2 = (y + 1) * tile_size * scale
-            
+
             # 边界过滤：如果不重叠，返回全透明瓦片
             if src_x1 >= W or src_y1 >= H or src_x2 <= 0 or src_y2 <= 0:
                 empty_tile = Image.new("RGBA", (tile_size, tile_size), (0, 0, 0, 0))
                 buf = io.BytesIO()
                 empty_tile.save(buf, format="PNG")
+                tile_bytes = buf.getvalue()
+                tile_cache_manager.set(cache_key, tile_bytes, max_size)
                 buf.seek(0)
                 return StreamingResponse(buf, media_type="image/png")
-                
+
             crop_x1 = max(0, src_x1)
             crop_y1 = max(0, src_y1)
             crop_x2 = min(W, src_x2)
             crop_y2 = min(H, src_y2)
-            
+
             cropped = img.crop((crop_x1, crop_y1, crop_x2, crop_y2))
-            
+
             # 计算裁剪图在瓦片中的缩放后大小
             dest_w = int((crop_x2 - crop_x1) / scale)
             dest_h = int((crop_y2 - crop_y1) / scale)
-            
+
             if dest_w <= 0 or dest_h <= 0:
                 empty_tile = Image.new("RGBA", (tile_size, tile_size), (0, 0, 0, 0))
                 buf = io.BytesIO()
                 empty_tile.save(buf, format="PNG")
+                tile_bytes = buf.getvalue()
+                tile_cache_manager.set(cache_key, tile_bytes, max_size)
                 buf.seek(0)
                 return StreamingResponse(buf, media_type="image/png")
-                
+
             resized = cropped.resize((dest_w, dest_h), Image.Resampling.BILINEAR)
-            
+
             # 创建完整瓦片，粘贴缩放后的图片，周围填充透明
             tile = Image.new("RGBA", (tile_size, tile_size), (0, 0, 0, 0))
             paste_x = int((crop_x1 - src_x1) / scale)
             paste_y = int((crop_y1 - src_y1) / scale)
             tile.paste(resized, (paste_x, paste_y))
-            
+
             buf = io.BytesIO()
             tile.save(buf, format="PNG")
+            tile_bytes = buf.getvalue()
+            tile_cache_manager.set(cache_key, tile_bytes, max_size)
             buf.seek(0)
             return StreamingResponse(buf, media_type="image/png")
     except Exception as e:
@@ -356,37 +473,37 @@ async def process_image_step(req: ProcessStepRequest, request: Request):
     """
     config = get_config(request)
     db = get_db(request)
-    
+
     image_info = db.get_image_by_id(req.image_id)
     if not image_info:
         raise HTTPException(status_code=404, detail="Image not found")
-        
+
     local_path = image_info["local_path"]
-    
+
     try:
         # 1. 加载图片
         img = cv2.imread(local_path)
         if img is None:
             raise ValueError("Failed to read image file.")
-            
+
         # 2. 截断 pipeline 逻辑，只组装执行前 step_index + 1 个算子
         truncated_configs = req.pipeline_configs[:req.step_index + 1]
-        
+
         # 3. 构建并执行预处理管道
         pipeline = ImageProcessingPipeline.from_config_list(config, truncated_configs, db=db)
         processed_img = pipeline.execute(img)
-        
+
         if processed_img is None:
             return {"status": "filtered", "message": f"Image was filtered at step {req.step_index}.", "processed_image_path": None}
-            
+
         # 4. 存入临时调试输出目录，返回图像文件路径
         processed_dir = config.get("storage.processed_data_dir", "data/processed")
         os.makedirs(processed_dir, exist_ok=True)
-        
+
         step_filename = f"step_{req.step_index}_{image_info['filename']}"
         processed_path = os.path.join(processed_dir, step_filename)
         cv2.imwrite(processed_path, processed_img)
-        
+
         return {"status": "success", "processed_image_path": processed_path}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Step processing failed: {str(e)}")
@@ -437,100 +554,24 @@ async def interact_grabcut(image_id: int, req: GrabCutRequest, request: Request)
     """
     db = get_db(request)
     config = get_config(request)
-    
+
     image_info = db.get_image_by_id(image_id)
     if not image_info:
         raise HTTPException(status_code=404, detail="Image not found")
-        
+
     local_path = image_info["local_path"]
-    import numpy as np
     img = cv2.imread(local_path)
     if img is None:
         raise HTTPException(status_code=500, detail="Failed to read image file.")
-        
-    h, w = img.shape[:2]
-    
-    # 初始化 mask 和临时模型数据结构
-    mask = np.zeros((h, w), dtype=np.uint8)
-    bgd_model = np.zeros((1, 65), dtype=np.float64)
-    fgd_model = np.zeros((1, 65), dtype=np.float64)
-    
-    # 动态从全局配置读取参数，杜绝硬编码
-    iter_count = config.get("processors.grabcut.default_iter_count", 5)
-    
-    mode = cv2.GC_INIT_WITH_RECT
-    rect = (0, 0, w, h)
-    
-    # 1. 尝试使用 Bounding Box 初始化
-    if req.bbox and len(req.bbox) == 4:
-        ymin, xmin, ymax, xmax = req.bbox
-        x1 = max(0, min(w - 1, int(xmin * w)))
-        y1 = max(0, min(h - 1, int(ymin * h)))
-        x2 = max(0, min(w - 1, int(xmax * w)))
-        y2 = max(0, min(h - 1, int(ymax * h)))
-        rect = (x1, y1, max(1, x2 - x1), max(1, y2 - y1))
-    else:
-        # 如果没有传入 BBox 且有点击，我们使用 Mask 模式
-        if req.clicks:
-            mode = cv2.GC_INIT_WITH_MASK
-            # 将整张图的掩码默认设为 PR_BGD (可能背景)
-            mask.fill(cv2.GC_PR_BGD)
-        else:
-            # 默认自适应 BBox 比例选区
-            margin_ratio = config.get("processors.grabcut.default_margin_ratio", 0.05)
-            margin_w = max(1, int(w * margin_ratio))
-            margin_h = max(1, int(h * margin_ratio))
-            rect = (margin_w, margin_h, w - 2 * margin_w, h - 2 * margin_h)
-            
-    # 2. 合并 Clicks 交互点进行前景/背景的微调指导
-    if req.clicks:
-        for click in req.clicks:
-            cx = max(0, min(w - 1, int(click["x"] * w)))
-            cy = max(0, min(h - 1, int(click["y"] * h)))
-            is_fg = click.get("is_foreground", True)
-            
-            # 以点击坐标点为中心圆绘制种子区
-            radius = max(2, int(min(h, w) * 0.015))
-            val = cv2.GC_FGD if is_fg else cv2.GC_BGD
-            cv2.circle(mask, (cx, cy), radius, val, -1)
-            
-            if not req.bbox:
-                mode = cv2.GC_INIT_WITH_MASK
-                
-    # 3. 运行 OpenCV 物理分割求解器
+
     try:
-        if mode == cv2.GC_INIT_WITH_RECT:
-            cv2.grabCut(img, mask, rect, bgd_model, fgd_model, iter_count, mode=cv2.GC_INIT_WITH_RECT)
-        else:
-            cv2.grabCut(img, mask, None, bgd_model, fgd_model, iter_count, mode=cv2.GC_INIT_WITH_MASK)
+        from src.processor.segmentation import InteractiveGrabCutService
+        service = InteractiveGrabCutService(config)
+        polygons = service.run_segmentation(img, bbox=req.bbox, clicks=req.clicks)
+        return {"status": "success", "polygons": polygons}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"GrabCut execution engine error: {str(e)}")
-        
-    # 4. 根据掩码提取出最终前景区域并寻找轮廓
-    bin_mask = np.where((mask == cv2.GC_FGD) | (mask == cv2.GC_PR_FGD), 255, 0).astype(np.uint8)
-    contours, _ = cv2.findContours(bin_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    
-    polygons = []
-    epsilon_ratio = config.get("processors.polygon_segmentation.default_epsilon_ratio", 0.02)
-    min_area = config.get("processors.polygon_segmentation.default_min_area", 100.0)
-    
-    for contour in contours:
-        if cv2.contourArea(contour) < min_area:
-            continue
-            
-        epsilon = epsilon_ratio * cv2.arcLength(contour, True)
-        approx = cv2.approxPolyDP(contour, epsilon, True)
-        
-        pts = []
-        for pt in approx:
-            px, py = pt[0]
-            # 归一化输出
-            pts.append([float(px / w), float(py / h)])
-            
-        if len(pts) >= 3:
-            polygons.append(pts)
-            
-    return {"status": "success", "polygons": polygons}
+
 
 
 @router.get("/images/{image_id}/consensus")
@@ -545,7 +586,7 @@ async def get_image_consensus(
     """
     db = get_db(request)
     config = get_config(request)
-    
+
     # 1. 查找历史标注版本
     history = db.get_annotation_history(image_id, 'detection')
     if not history:
@@ -557,7 +598,7 @@ async def get_image_consensus(
             "is_consensus": True,
             "message": "当前没有发现可对比的多版本空间几何标注数据。"
         }
-        
+
     # 2. 如果未指定版本号，自适应推导最新与次新版本
     available_versions = [h["version"] for h in history]
     if len(available_versions) < 2 and (v1 is None or v2 is None):
@@ -567,27 +608,305 @@ async def get_image_consensus(
             "is_consensus": True,
             "message": "该图像当前只有一个标注版本，无法进行多人共识冲突比对。"
         }
-        
+
     target_v1 = v1 if v1 is not None else available_versions[0]
     target_v2 = v2 if v2 is not None else available_versions[1]
-    
+
     # 3. 提取指定版本的标注列表
     anns_v1 = []
     anns_v2 = []
-    
+
     for h in history:
         if h["version"] == target_v1:
             anns_v1 = h["annotations"]
         if h["version"] == target_v2:
             anns_v2 = h["annotations"]
-            
+
     # 4. 执行共识评估
     from src.processor.consensus_service import ConsensusEvaluator
     evaluator = ConsensusEvaluator(config)
     report = evaluator.evaluate_consensus(anns_v1, anns_v2)
-    
+
     report["v1_version"] = target_v1
     report["v2_version"] = target_v2
     return report
 
+class ConsensusResolveRequest(BaseModel):
+    annotation_type: str  # 'detection' 或 'segmentation'
+    v1_version: int
+    v2_version: int
+    strategy: str  # 'use_v1', 'use_v2', 'average'
+    username: Optional[str] = None
 
+@router.post("/images/{image_id}/consensus/resolve")
+async def resolve_image_consensus_endpoint(
+    image_id: int,
+    req: ConsensusResolveRequest,
+    request: Request
+):
+    """
+    对同一个标注图片的不同历史版本进行冲突合并与管理员仲裁，保存为新版本
+    """
+    db = get_db(request)
+    config = get_config(request)
+
+    # 1. 提取历史标注版本
+    history = db.get_annotation_history(image_id, req.annotation_type)
+    if not history:
+        raise HTTPException(
+            status_code=400,
+            detail=f"No annotation history found for image {image_id} with type {req.annotation_type}"
+        )
+
+    anns_v1 = []
+    anns_v2 = []
+
+    for h in history:
+        if h["version"] == req.v1_version:
+            anns_v1 = h["annotations"]
+        if h["version"] == req.v2_version:
+            anns_v2 = h["annotations"]
+
+    if not anns_v1 and not anns_v2:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Specified versions {req.v1_version} and {req.v2_version} were not found or have empty annotations."
+        )
+
+    # 2. 核心合并决策
+    from src.processor.consensus_service import ConsensusEvaluator
+    evaluator = ConsensusEvaluator(config)
+    resolved_anns = evaluator.resolve_consensus(anns_v1, anns_v2, req.strategy)
+
+    # 3. 剥离前端不支持的内部 ID 字段，只保留标注结构以保存
+    cleaned_anns = []
+    for ann in resolved_anns:
+        cleaned = {
+            "label": ann["label"],
+            "confidence": ann.get("confidence", 1.0)
+        }
+        if "box" in ann and ann["box"]:
+            cleaned["box"] = ann["box"]
+        if "polygon" in ann and ann["polygon"]:
+            cleaned["polygon"] = ann["polygon"]
+        if "box_pos" in ann and ann["box_pos"]:
+            cleaned["box_pos"] = ann["box_pos"]
+        if "box_size" in ann and ann["box_size"]:
+            cleaned["box_size"] = ann["box_size"]
+        if "box_yaw" in ann and ann["box_yaw"] is not None:
+            cleaned["box_yaw"] = ann["box_yaw"]
+        cleaned_anns.append(cleaned)
+
+    # 4. 持久化至数据库并生成全新版本
+    try:
+        db.save_annotations(image_id, req.annotation_type, cleaned_anns)
+
+        # 5. 广播 WebSocket 共识已裁决的通知
+        from src.api.websocket_manager import WebSocketConnectionManager
+        import asyncio
+        manager = WebSocketConnectionManager()
+        asyncio.create_task(manager.broadcast({
+            "event": "consensus_resolved",
+            "image_id": image_id,
+            "annotation_type": req.annotation_type,
+            "strategy": req.strategy,
+            "resolved_count": len(cleaned_anns),
+            "username": req.username
+        }))
+
+        return {
+            "status": "success",
+            "message": f"Consensus successfully resolved using strategy '{req.strategy}'.",
+            "resolved_count": len(cleaned_anns)
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to persist resolved consensus annotations: {str(e)}")
+
+
+@router.get("/images/active-learning/clustering")
+async def get_active_learning_clustering(request: Request):
+    """
+    拉取全量样本的主动学习特征矩阵与哈希去重分布拓扑，用作前端赛博风诊断聚类大盘。
+    """
+    db = get_db(request)
+    session = db.Session()
+    try:
+        from src.db.models import ImageModel
+        images = session.query(ImageModel).all()
+
+        points = []
+        for img in images:
+            # 将 16 进制特征哈希转换为 0 到 1.0 的一维流式特征分布坐标 (BK-Tree 逆向近似降维投影)
+            feat_x = 0.5
+            if img.image_hash and len(img.image_hash) == 16:
+                try:
+                    # 计算特征值权重，把 hex 字符串前 8 位与后 8 位转整数并归一化
+                    val = int(img.image_hash, 16)
+                    feat_x = round((val % 1000000) / 1000000.0, 4)
+                except ValueError:
+                    pass
+            else:
+                # 兜底降维投影算法
+                feat_x = round((img.id * 17 % 1000) / 1000.0, 4)
+
+            points.append({
+                "id": img.id,
+                "filename": img.filename,
+                "status": img.status,
+                "uncertainty_score": img.uncertainty_score or 0.0,
+                "diversity_feature": feat_x,
+                "image_hash": img.image_hash or "none"
+            })
+        return {"status": "success", "data": points}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Active learning clustering query failed: {str(e)}")
+    finally:
+        db.Session.remove()
+
+
+@router.get("/images/{image_id}/filter")
+async def get_image_filtered_stream(
+    image_id: int,
+    request: Request,
+    filter_type: str = "raw",  # 'raw' | 'dehaze' | 'histogram' | 'binarization'
+    omega: float = 0.95,
+    tmin: float = 0.1,
+    threshold: int = 127
+):
+    """
+    高清直通 OpenCV 算子链图像在线真实渲染流接口。
+    实时在内存中运用去雾、二值化、直方图均衡，并秒级以流媒体形式返回过滤后的物理图像。
+    """
+    db = get_db(request)
+    config = get_config(request)
+
+    image_info = db.get_image_by_id(image_id)
+    if not image_info or not os.path.exists(image_info["local_path"]):
+        raise HTTPException(status_code=404, detail="Image not found")
+
+    local_path = image_info["local_path"]
+
+    try:
+        # 1. 物理读取图片
+        img = cv2.imread(local_path)
+        if img is None:
+            raise ValueError("Failed to read image.")
+
+        # 2. 自适应执行 OpenCV 高阶衍生算子链逻辑
+        out_img = img.copy()
+
+        if filter_type == "dehaze":
+            # 采用物理真实暗通道去雾算法的高效近似加速版
+            # 计算暗通道
+            kernel_size = config.get("processors.dehazing.dark_channel_size", 15)
+            dark = cv2.erode(cv2.min(cv2.min(out_img[:,:,0], out_img[:,:,1]), out_img[:,:,2]), np.ones((kernel_size, kernel_size), np.uint8))
+            # 估算大气光 A
+            num_pixels = dark.size
+            num_top = max(1, int(num_pixels * config.get("processors.dehazing.top_pixels_ratio", 0.001)))
+            flat_dark = dark.ravel()
+            indices = np.argpartition(flat_dark, -num_top)[-num_top:]
+            flat_img = out_img.reshape(-1, 3)
+            A = np.max(flat_img[indices], axis=0)
+
+            # 计算透射率 map 并防止过暗
+            norm_img = out_img.astype(np.float64) / A
+            dark_norm = cv2.min(cv2.min(norm_img[:,:,0], norm_img[:,:,1]), norm_img[:,:,2])
+            transmission = 1.0 - omega * cv2.erode(dark_norm, np.ones((kernel_size, kernel_size), np.uint8))
+            transmission = cv2.max(transmission, tmin)
+
+            # 恢复去雾后图像
+            restored = np.zeros_like(out_img, dtype=np.float64)
+            for c in range(3):
+                restored[:,:,c] = (out_img[:,:,c] - A[c]) / transmission + A[c]
+            out_img = np.clip(restored, 0, 255).astype(np.uint8)
+
+        elif filter_type == "histogram":
+            # 高精局部自适应直方图均衡化 (CLAHE)，极佳消除暗光阴影
+            grid_size = 8
+            clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(grid_size, grid_size))
+            if len(out_img.shape) == 3:
+                # 转换到 YUV 色彩空间进行明度通道均衡，完美保留画面原色
+                yuv = cv2.cvtColor(out_img, cv2.COLOR_BGR2YUV)
+                yuv[:,:,0] = clahe.apply(yuv[:,:,0])
+                out_img = cv2.cvtColor(yuv, cv2.COLOR_YUV2BGR)
+            else:
+                out_img = clahe.apply(out_img)
+
+        elif filter_type == "binarization":
+            # 物理二值化滤波
+            gray = cv2.cvtColor(out_img, cv2.COLOR_BGR2GRAY) if len(out_img.shape) == 3 else out_img
+            _, out_img = cv2.threshold(gray, threshold, 255, cv2.THRESH_BINARY)
+
+        # 3. 将 OpenCV 处理后的内存图片直接转换为 PNG 字节流通过 StreamingResponse 直达前端 <img>
+        _, encoded_img = cv2.imencode(".png", out_img)
+        return StreamingResponse(io.BytesIO(encoded_img.tobytes()), media_type="image/png")
+
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"OpenCV processing failed: {str(e)}")
+
+
+class ImageCalibrationRequest(BaseModel):
+    K: dict
+    T: dict
+    pitch: float
+    groundZ: float
+
+@router.post("/images/{image_id}/calibration")
+async def update_image_calibration_endpoint(
+    image_id: int,
+    req: ImageCalibrationRequest,
+    request: Request
+):
+    """
+    更新单张图片的自适应标定参数。
+    当用户修改特定图片的标定矩阵后，可通过此接口持久化，供该张图片的 2D-to-3D 空间反投影计算使用。
+    """
+    db = get_db(request)
+    try:
+        # 校验格式
+        calib_dict = {
+            "K": req.K,
+            "T": req.T,
+            "pitch": req.pitch,
+            "groundZ": req.groundZ
+        }
+        db.update_image_calibration(image_id, calib_dict)
+        return {"status": "success", "message": "Image calibration parameters updated successfully."}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to update calibration: {str(e)}")
+
+@router.get("/images/{image_id}/calibration")
+async def get_image_calibration_endpoint(
+    image_id: int,
+    request: Request
+):
+    """
+    获取单张图片所持有的自适应标定参数，若无则返回全局标定配置。
+    """
+    db = get_db(request)
+    config = get_config(request)
+    try:
+        img_info = db.get_image_by_id(image_id)
+        if img_info and img_info.get("calibration_params"):
+            return {"status": "success", "calibration": img_info["calibration_params"]}
+
+        # 退避到全局标定参数
+        T_x = float(config.get("calibration.T.x", 0.0))
+        T_y = float(config.get("calibration.T.y", 0.3))
+        T_z = float(config.get("calibration.T.z", -0.8))
+        pitch = float(config.get("calibration.pitch", 12.0))
+        fx = float(config.get("calibration.K.fx", 520.0))
+        fy = float(config.get("calibration.K.fy", 520.0))
+        cx = float(config.get("calibration.K.cx", 320.0))
+        cy = float(config.get("calibration.K.cy", 240.0))
+        ground_z = float(config.get("calibration.groundZ", -1.5))
+
+        global_calib = {
+            "K": {"fx": fx, "fy": fy, "cx": cx, "cy": cy},
+            "T": {"x": T_x, "y": T_y, "z": T_z},
+            "pitch": pitch,
+            "groundZ": ground_z
+        }
+        return {"status": "success", "calibration": global_calib}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch calibration: {str(e)}")

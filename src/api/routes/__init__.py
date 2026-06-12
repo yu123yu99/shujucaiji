@@ -1,14 +1,17 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from .crawler import router as crawler_router
 from .image import router as image_router
 from .video import router as video_router
-from .finetune import router as finetune_router
+from .finetune import router as finetune_router, websocket_router as finetune_websocket_router
 from .config import router as config_router
 from .archive import router as archive_router
 from .lidar import router as lidar_router
+from .upload import router as upload_router
+from .dataset import router as dataset_router
+from src.security.auth import require_api_access
 
-# 聚合所有子模块路由，保持向主入口 main.py 的完美兼容性
-router = APIRouter()
+# 在聚合路由边界统一认证，避免后续新增接口漏加安全依赖。
+router = APIRouter(dependencies=[Depends(require_api_access)])
 
 router.include_router(crawler_router)
 router.include_router(image_router)
@@ -17,3 +20,8 @@ router.include_router(finetune_router)
 router.include_router(config_router)
 router.include_router(archive_router)
 router.include_router(lidar_router)
+router.include_router(upload_router)
+router.include_router(dataset_router)
+
+api_websocket_router = APIRouter()
+api_websocket_router.include_router(finetune_websocket_router)

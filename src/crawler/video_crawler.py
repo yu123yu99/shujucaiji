@@ -8,6 +8,7 @@ from typing import List
 from src.config.config_manager import ConfigManager
 from src.crawler.base_crawler import BaseCrawler
 from src.crawler.m3u8_downloader import M3U8Downloader
+from src.security.http_client import SafeHttpClient, iter_content_limited, read_text_limited
 
 class GeneralVideoCrawler(BaseCrawler):
     """
@@ -16,7 +17,7 @@ class GeneralVideoCrawler(BaseCrawler):
     所有网络请求参数、超时、延迟等均从 ConfigManager 中读取。
     支持动态代理池、随机User-Agent与带随机抖动的自适应延时。
     """
-    
+
     def __init__(self, config_manager: ConfigManager):
         self.config = config_manager
         self.headers = self.config.get("crawler.headers", {})
@@ -25,7 +26,10 @@ class GeneralVideoCrawler(BaseCrawler):
         self.max_retries = self.config.get("crawler.max_retries", 3)
         self.retry_backoff_factor = self.config.get("crawler.retry_backoff_factor", 2.0)
         self.retry_initial_delay = self.config.get("crawler.retry_initial_delay", 1.0)
-        
+        self.http_client = SafeHttpClient(self.config)
+        self.max_html_bytes = int(self.config.get("crawler.security.max_html_bytes"))
+        self.max_video_bytes = int(self.config.get("crawler.security.max_video_bytes"))
+
         # 允许的视频扩展名，从配置动态读取，消除硬编码
         self.allowed_extensions = set(self.config.get("crawler.allowed_video_extensions", ['.mp4', '.webm', '.avi', '.mov', '.mkv', '.ogg']))
 
@@ -58,10 +62,10 @@ class GeneralVideoCrawler(BaseCrawler):
     def crawl(self, url: str, save_dir: str = None) -> List[str]:
         if not save_dir:
             save_dir = self.config.get("storage.raw_data_dir", "data/raw")
-            
+
         os.makedirs(save_dir, exist_ok=True)
         saved_paths = []
-        
+
         # 1. 获取网页内容
         html_content = self._fetch_html(url)
         if not html_content:
@@ -69,20 +73,20 @@ class GeneralVideoCrawler(BaseCrawler):
 
         # 2. 解析网页中的视频链接
         video_urls = self._extract_video_urls(url, html_content)
-        
+
         # 为了防止下载过多超大视频造成阻塞，限制每次爬取视频文件数，参数从全局配置读取，消除硬编码
         max_videos_to_download = int(self.config.get("crawler.max_videos_to_download", 5))
         video_urls = video_urls[:max_videos_to_download]
-        
+
         # 3. 下载并保存视频
         for i, video_url in enumerate(video_urls):
             if i > 0:
                 self._delay_with_jitter()
-                
+
             local_path = self._download_video(video_url, save_dir)
             if local_path:
                 saved_paths.append(local_path)
-                
+
         return saved_paths
 
     def _fetch_html(self, url: str) -> str:
@@ -91,9 +95,22 @@ class GeneralVideoCrawler(BaseCrawler):
             try:
                 headers = self._get_random_headers()
                 proxies = self._get_random_proxy()
-                response = requests.get(url, headers=headers, proxies=proxies, timeout=self.timeout)
+                response = self.http_client.get(
+                    url,
+                    headers=headers,
+                    proxies=proxies,
+                    timeout=self.timeout,
+                    stream=True,
+                )
                 if response.status_code == 200:
-                    return response.text
+                    try:
+                        return read_text_limited(
+                            response,
+                            chunk_size=int(self.config.get("crawler.download_chunk_size")),
+                            max_bytes=self.max_html_bytes,
+                        )
+                    finally:
+                        response.close()
                 print(f"Failed to fetch {url}, status code: {response.status_code}")
             except requests.RequestException as e:
                 print(f"Attempt {attempt + 1} failed for {url}: {e}")
@@ -107,7 +124,7 @@ class GeneralVideoCrawler(BaseCrawler):
     def _extract_video_urls(self, base_url: str, html: str) -> List[str]:
         soup = BeautifulSoup(html, 'html.parser')
         video_urls = set()
-        
+
         # 1) 解析 <video> 标签的 src
         for video in soup.find_all('video'):
             src = video.get('src')
@@ -116,7 +133,7 @@ class GeneralVideoCrawler(BaseCrawler):
                 parsed = urlparse(full_url)
                 if parsed.scheme in ('http', 'https'):
                     video_urls.add(full_url)
-                    
+
         # 2) 解析 <source> 标签的 src
         for source in soup.find_all('source'):
             src = source.get('src')
@@ -129,7 +146,7 @@ class GeneralVideoCrawler(BaseCrawler):
                     type_attr = source.get('type', '')
                     if ext.lower() in self.allowed_extensions or 'video' in type_attr.lower():
                         video_urls.add(full_url)
-                        
+
         # 3) 解析 <a> 标签中直接指向视频文件的链接
         for a in soup.find_all('a'):
             href = a.get('href')
@@ -140,7 +157,7 @@ class GeneralVideoCrawler(BaseCrawler):
                     _, ext = os.path.splitext(parsed.path)
                     if ext.lower() in self.allowed_extensions:
                         video_urls.add(full_url)
-                        
+
         return list(video_urls)
 
     def _download_video(self, video_url: str, save_dir: str) -> str:
@@ -149,18 +166,18 @@ class GeneralVideoCrawler(BaseCrawler):
         parsed_url = urlparse(video_url)
         _, ext = os.path.splitext(parsed_url.path)
         ext = ext.lower()
-        
+
         is_m3u8 = (ext == ".m3u8")
         target_ext = ".mp4" if is_m3u8 else ext
-        
+
         if target_ext not in self.allowed_extensions and not is_m3u8:
             target_ext = ".mp4"  # 缺省扩展名
-            
+
         # 生成唯一的文件名
         url_hash = hashlib.md5(video_url.encode('utf-8')).hexdigest()
         filename = f"vid_{url_hash}{target_ext}"
         local_path = os.path.join(save_dir, filename)
-        
+
         if os.path.exists(local_path):
             return local_path
 
@@ -183,30 +200,79 @@ class GeneralVideoCrawler(BaseCrawler):
             downloader = M3U8Downloader(self.config)
             return downloader.download(video_url, save_dir)
 
-        # 下载普通整视频文件
+        # 下载普通整视频文件，引入临时 .tmp 文件与 HTTP Range 断点续传机制
+        tmp_path = local_path + ".tmp"
         for attempt in range(self.max_retries):
             try:
                 headers = self._get_random_headers()
                 proxies = self._get_random_proxy()
+
+                # 检查本地是否存在未完成的分片临时文件
+                existing_size = 0
+                if os.path.exists(tmp_path):
+                    existing_size = os.path.getsize(tmp_path)
+
+                if existing_size > 0:
+                    headers["Range"] = f"bytes={existing_size}-"
+                    print(f"[Video Crawler] 发现残缺临时视频文件（{existing_size / 1048576:.2f} MB），尝试 HTTP Range 断点续传...")
+
                 # 开启 stream=True 避免大视频将内存撑爆
-                response = requests.get(video_url, headers=headers, proxies=proxies, timeout=self.timeout, stream=True)
-                if response.status_code == 200:
-                    chunk_size = int(self.config.get("crawler.video_download_chunk_size", 1048576))
-                    with open(local_path, 'wb') as f:
-                        for chunk in response.iter_content(chunk_size=chunk_size):  # 默认 1MB chunk
+                response = self.http_client.get(
+                    video_url,
+                    headers=headers,
+                    proxies=proxies,
+                    timeout=self.timeout,
+                    stream=True,
+                )
+
+                chunk_size = int(self.config.get("crawler.video_download_chunk_size", 1048576))
+                remaining_bytes = self.max_video_bytes - existing_size
+                if remaining_bytes <= 0:
+                    response.close()
+                    raise ValueError("Existing partial video exceeds the configured size limit.")
+                response_chunks = iter_content_limited(
+                    response,
+                    chunk_size=chunk_size,
+                    max_bytes=remaining_bytes,
+                )
+
+                if response.status_code == 206 and existing_size > 0:
+                    print(f"[Video Crawler] 服务器支持 Range 断点续传，继续追加下载...")
+                    with open(tmp_path, 'ab') as f:
+                        for chunk in response_chunks:
                             if chunk:
                                 f.write(chunk)
+                elif response.status_code == 200:
+                    if existing_size > 0:
+                        print(f"[Video Crawler] 服务器不支持 Range 断点续传，重置从零下载...")
+                    with open(tmp_path, 'wb') as f:
+                        for chunk in response_chunks:
+                            if chunk:
+                                f.write(chunk)
+                else:
+                    if response.status_code == 416:  # 范围越界，可能文件事实上已经传完
+                        if os.path.exists(tmp_path):
+                            import shutil
+                            try:
+                                shutil.move(tmp_path, local_path)
+                                return local_path
+                            except Exception:
+                                pass
+                    print(f"[Video Crawler] HTTP 错误代码 {response.status_code}，重试中...")
+                    continue
+
+                # 下载成功结束，安全将临时文件重命名为成品视频文件
+                if os.path.exists(tmp_path) and os.path.getsize(tmp_path) > 0:
+                    import shutil
+                    shutil.move(tmp_path, local_path)
+                    response.close()
                     return local_path
-            except requests.RequestException:
+            except (requests.RequestException, ValueError) as e:
+                print(f"Attempt {attempt + 1} failed download for {video_url}: {e}")
                 if attempt < self.max_retries - 1:
                     sleep_time = self.retry_initial_delay * (self.retry_backoff_factor ** attempt)
-                    # 引入 10% 随机扰动以规避重试检测
                     sleep_time = sleep_time * (0.9 + 0.2 * random.random())
                     time.sleep(sleep_time)
-                    
-        if os.path.exists(local_path):
-            try:
-                os.remove(local_path)
-            except OSError:
-                pass
+
+        # 下载失败，绝对不删 .tmp 临时分片缓存，以备下一次继续断点续传
         return ""

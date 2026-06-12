@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { gsap } from 'gsap';
 import { useGSAP } from '@gsap/react';
 
@@ -18,7 +18,7 @@ export function CustomToast({ toast, onClose }) {
 
   useGSAP(() => {
     if (toast) {
-      gsap.fromTo(".custom-toast", 
+      gsap.fromTo(".custom-toast",
         { y: 35, opacity: 0, scale: 0.95 },
         { y: 0, opacity: 1, scale: 1, duration: 0.35, ease: "power3.out" }
       );
@@ -82,11 +82,11 @@ export function CustomDialog({ dialog }) {
 
   useGSAP(() => {
     if (dialog) {
-      gsap.fromTo(".dialog-overlay", 
+      gsap.fromTo(".dialog-overlay",
         { opacity: 0 },
         { opacity: 1, duration: 0.25, ease: "power2.out" }
       );
-      gsap.fromTo(".dialog-panel", 
+      gsap.fromTo(".dialog-panel",
         { scale: 0.9, y: 30, opacity: 0 },
         { scale: 1, y: 0, opacity: 1, duration: 0.4, ease: "back.out(1.6)" }
       );
@@ -106,11 +106,11 @@ export function CustomDialog({ dialog }) {
         <div className="dialog-panel glass-panel">
           {/* 顶部流光条 */}
           <div className="dialog-shimmer-bar"></div>
-          
+
           <div className="dialog-header">
             <h4 className="dialog-title">{dialog.title}</h4>
           </div>
-          
+
           <div className="dialog-body">
             <p className="dialog-message">{dialog.message}</p>
             {dialog.type === 'prompt' && (
@@ -126,7 +126,7 @@ export function CustomDialog({ dialog }) {
               </form>
             )}
           </div>
-          
+
           <div className="dialog-footer">
             {dialog.type !== 'alert' && (
               <button

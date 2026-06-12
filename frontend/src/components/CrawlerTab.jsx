@@ -1,20 +1,21 @@
-import React, { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { gsap } from 'gsap';
 import { useGSAP } from '@gsap/react';
 import { apiService } from '../services/api';
 import CrawlerForm from './CrawlerForm';
 import AssetGallery from './AssetGallery';
-import '../App.css';
+import { queryAnimationTargets } from '../utils/animationTargets';
+import './CrawlerTab.css';
 
 /**
  * 即时数据爬取与离线批量自动标注 Container 主组件
  * 遵循 SOLID 规范之单一职责原则，将原本大文件拆解，专注于轮询状态更新、数据通信和视图拼装
  */
-export default function CrawlerTab({ 
-  images = [], 
-  onImagesLoaded, 
-  onImageSelected, 
-  refreshImagesTrigger, 
+export default function CrawlerTab({
+  images = [],
+  onImagesLoaded,
+  onImageSelected,
+  refreshImagesTrigger,
   onVideoSelected,
   showToast,
   showAlert,
@@ -25,7 +26,9 @@ export default function CrawlerTab({
   const [loading, setLoading] = useState(false);
   const [crawlMode, setCrawlMode] = useState('image'); // image, video
   const [videos, setVideos] = useState([]);
-  
+  const [uploadLoading, setUploadLoading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(null);
+
   const [imgSubTab, setImgSubTab] = useState('library'); // library, trash
   const [actionLoading, setActionLoading] = useState(false);
 
@@ -39,10 +42,18 @@ export default function CrawlerTab({
   const [models, setModels] = useState([]);
   const [prelabelStatus, setPrelabelStatus] = useState(null);
   const [prelabelLoading, setPrelabelLoading] = useState(false);
+  const [apiProvidersConfig, setApiProvidersConfig] = useState({
+    openai: true,
+    claude: true,
+    domestic: true
+  });
 
   // 1. 卡片列表刷新、Tab切换时的交错 stagger 入场动画 (引入更高端的回弹机械感)
   useGSAP(() => {
-    gsap.fromTo(".image-card, .video-card", 
+    const targets = queryAnimationTargets(containerRef, ".image-card, .video-card");
+    if (targets.length === 0) return;
+
+    gsap.fromTo(targets,
       { opacity: 0, y: 22, scale: 0.92 },
       { opacity: 1, y: 0, scale: 1, stagger: 0.025, duration: 0.45, ease: "back.out(1.5)" }
     );
@@ -51,7 +62,10 @@ export default function CrawlerTab({
   // 2. 批量标注启动后的动效
   useGSAP(() => {
     if (prelabelStatus && prelabelStatus.status === 'processing') {
-      gsap.from(".tech-progress-bar, .crawler-progress-desc", {
+      const targets = queryAnimationTargets(containerRef, ".tech-progress-bar, .crawler-progress-desc");
+      if (targets.length === 0) return;
+
+      gsap.from(targets, {
         opacity: 0,
         y: 5,
         stagger: 0.05,
@@ -60,7 +74,27 @@ export default function CrawlerTab({
     }
   }, { dependencies: [prelabelStatus?.status === 'processing'], scope: containerRef });
 
-  const loadModels = async () => {
+  const loadImages = useCallback(async () => {
+    try {
+      const data = await apiService.getImages();
+      if (onImagesLoaded) {
+        onImagesLoaded(data);
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  }, [onImagesLoaded]);
+
+  const loadVideos = useCallback(async () => {
+    try {
+      const data = await apiService.getVideos();
+      setVideos(data);
+    } catch (err) {
+      console.error(err);
+    }
+  }, []);
+
+  const loadModels = useCallback(async () => {
     try {
       const data = await apiService.getModels();
       setModels(data);
@@ -71,9 +105,9 @@ export default function CrawlerTab({
       console.error("加载模型列表失败:", err);
       showToast("加载预训练模型权重失败", "error");
     }
-  };
+  }, [showToast]);
 
-  const pollPrelabelStatus = () => {
+  const pollPrelabelStatus = useCallback(() => {
     const interval = setInterval(async () => {
       try {
         const status = await apiService.getAutoPrelabelStatus();
@@ -95,11 +129,25 @@ export default function CrawlerTab({
       }
     }, 1500);
     return interval;
-  };
+  }, [loadImages, showToast]);
+
+  const loadApiConfig = useCallback(async () => {
+    try {
+      const settings = await apiService.getApiSettings();
+      setApiProvidersConfig({
+        openai: !!settings?.openai?.api_key,
+        claude: !!settings?.claude?.api_key,
+        domestic: !!settings?.domestic?.api_key
+      });
+    } catch (err) {
+      console.error("加载 API 配置失败:", err);
+    }
+  }, []);
 
   useEffect(() => {
     loadModels();
-  }, []);
+    loadApiConfig();
+  }, [loadModels, loadApiConfig]);
 
   useEffect(() => {
     let interval = null;
@@ -119,7 +167,7 @@ export default function CrawlerTab({
     return () => {
       if (interval) clearInterval(interval);
     };
-  }, []);
+  }, [pollPrelabelStatus]);
 
   const handleStartPrelabel = async () => {
     setPrelabelLoading(true);
@@ -145,17 +193,6 @@ export default function CrawlerTab({
       showToast(`启动自动标注任务失败: ${err.message}`, "error");
       setPrelabelLoading(false);
       setPrelabelStatus(null);
-    }
-  };
-
-  const loadImages = async () => {
-    try {
-      const data = await apiService.getImages();
-      if (onImagesLoaded) {
-        onImagesLoaded(data);
-      }
-    } catch (err) {
-      console.error(err);
     }
   };
 
@@ -189,29 +226,20 @@ export default function CrawlerTab({
     });
   };
 
-  const loadVideos = async () => {
-    try {
-      const data = await apiService.getVideos();
-      setVideos(data);
-    } catch (err) {
-      console.error(err);
-    }
-  };
-
   useEffect(() => {
     if (crawlMode === 'image') {
       loadImages();
     } else {
       loadVideos();
     }
-  }, [refreshImagesTrigger, crawlMode]);
+  }, [refreshImagesTrigger, crawlMode, loadImages, loadVideos]);
 
   const handleCrawl = async (e) => {
     e.preventDefault();
     if (!url) return;
     setLoading(true);
     showToast(crawlMode === 'image' ? '正在采集网页图片资源，请稍候...' : '正在下载归档视频文件，请稍候...', 'info');
-    
+
     try {
       if (crawlMode === 'image') {
         const res = await apiService.crawlImages(url);
@@ -236,13 +264,34 @@ export default function CrawlerTab({
     }
   };
 
+  const handleImageUpload = async (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+
+    setUploadLoading(true);
+    setUploadProgress(0);
+    showToast("正在导入本地图像样本...", "info");
+
+    try {
+      const result = await apiService.uploadImage(file, setUploadProgress);
+      showToast(`图像已导入图库：${result.filename}`, "success");
+      await loadImages();
+    } catch (err) {
+      showToast(`图像导入失败: ${err.message}`, "error");
+    } finally {
+      setUploadLoading(false);
+      setUploadProgress(null);
+      event.target.value = "";
+    }
+  };
+
   const activeImages = images.filter(img => img.status !== 'discarded');
   const discardedImages = images.filter(img => img.status === 'discarded');
 
   return (
     <div ref={containerRef} className="crawler-container">
       {/* 左侧爬虫输入面板 (已抽取为高内聚子组件) */}
-      <CrawlerForm 
+      <CrawlerForm
         crawlMode={crawlMode}
         setCrawlMode={setCrawlMode}
         url={url}
@@ -266,10 +315,14 @@ export default function CrawlerTab({
         handleStartPrelabel={handleStartPrelabel}
         prelabelStatus={prelabelStatus}
         setPrelabelStatus={setPrelabelStatus}
+        apiProvidersConfig={apiProvidersConfig}
+        uploadLoading={uploadLoading}
+        uploadProgress={uploadProgress}
+        handleImageUpload={handleImageUpload}
       />
 
       {/* 右侧采集资源显示网格 (已抽取为高内聚子组件) */}
-      <AssetGallery 
+      <AssetGallery
         crawlMode={crawlMode}
         imgSubTab={imgSubTab}
         setImgSubTab={setImgSubTab}

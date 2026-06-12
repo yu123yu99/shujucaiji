@@ -1,0 +1,254 @@
+/* ========================================================
+   Figma 风格多人在线协作头像气泡与动态 HUD 悬浮卡片样式
+   ======================================================== */
+.collaboration-hud {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 9px 14px;
+  margin: 4px 0;
+  border-radius: var(--radius-md);
+  background: rgba(17, 21, 27, 0.72);
+  border: 1px solid var(--border-color);
+  box-shadow: var(--shadow-sm);
+  font-family: inherit;
+}
+
+.collaboration-hud-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.collaboration-hud-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: var(--success);
+  box-shadow: none;
+}
+
+.collaboration-hud-dot.active {
+  background-color: #ef4444;
+  box-shadow: none;
+  animation: hud-dot-pulse 1.5s infinite;
+}
+
+@keyframes hud-dot-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+
+.collaboration-hud-text {
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.85);
+  font-weight: 500;
+}
+
+.collaboration-hud-list {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.collaboration-hud-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  padding: 4px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.collaboration-hud-item:hover {
+  background: rgba(45, 212, 191, 0.08);
+  border-color: rgba(45, 212, 191, 0.28);
+  transform: translateY(-1px);
+}
+
+.collaboration-hud-thumb {
+  width: 24px;
+  height: 24px;
+  object-fit: cover;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.collaboration-hud-user {
+  font-size: 12px;
+  color: var(--accent-color);
+  font-weight: 600;
+}
+
+.collaboration-hud-lock-icon {
+  font-size: 11px;
+}
+
+.collaboration-avatars-container {
+  display: flex;
+  align-items: center;
+  gap: 0px; /* 头像轻微重叠效果 */
+  margin-left: auto;
+}
+
+.collaboration-avatar-wrapper {
+  position: relative;
+  cursor: pointer;
+  z-index: 10;
+  transition: transform 0.25s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+}
+
+.collaboration-avatar-wrapper:hover {
+  transform: translateY(-2px);
+  z-index: 50; /* 悬浮时处于最上层 */
+}
+
+/* 头像重叠视觉差 */
+.collaboration-avatar-wrapper:not(:first-child) {
+  margin-left: -8px;
+}
+
+.collaboration-avatar-bubble {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 2px solid #05070c;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #05070c;
+  font-family: 'Orbitron', 'Outfit', sans-serif;
+  font-weight: 800;
+  font-size: 11px;
+  letter-spacing: 0.5px;
+  user-select: none;
+  transition: border-color 0.2s;
+}
+
+.collaboration-avatar-wrapper:hover .collaboration-avatar-bubble {
+  border-color: #ffffff;
+}
+
+/* LIVE 脉冲呼吸绿点 */
+.collaboration-avatar-live-indicator {
+  position: absolute;
+  bottom: 0px;
+  right: 0px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1.5px solid #05070c;
+  animation: pulse-live 1.8s infinite ease-in-out;
+}
+
+@keyframes pulse-live {
+  0% { transform: scale(0.9); opacity: 0.8; box-shadow: 0 0 0 0 currentColor; }
+  50% { transform: scale(1.2); opacity: 1; box-shadow: 0 0 8px 1.5px currentColor; }
+  100% { transform: scale(0.9); opacity: 0.8; box-shadow: 0 0 0 0 currentColor; }
+}
+
+/* 协作悬浮详细卡片 */
+.collaboration-avatar-card {
+  position: absolute;
+  bottom: 45px;
+  right: -50px;
+  width: 250px;
+  background: rgba(8, 12, 22, 0.95) !important;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1.5px solid rgba(255, 255, 255, 0.08) !important;
+  border-radius: var(--radius-md);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: var(--shadow-md) !important;
+  z-index: 100;
+  pointer-events: none;
+  animation: card-appear 0.28s cubic-bezier(0.19, 1, 0.22, 1) forwards;
+  transform-origin: bottom center;
+}
+
+@keyframes card-appear {
+  from { opacity: 0; transform: translateY(10px) scale(0.95); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.collaboration-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.collaboration-live-tag {
+  font-size: 8px;
+  font-family: 'Orbitron', monospace;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid currentColor;
+  letter-spacing: 0.5px;
+  animation: blink-live 1.2s infinite steps(2, start);
+}
+
+@keyframes blink-live {
+  to { visibility: hidden; }
+}
+
+.collaboration-card-user {
+  font-size: 11px;
+  font-weight: bold;
+  color: #fff;
+}
+
+.collaboration-card-body {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.collaboration-card-thumb {
+  width: 65px;
+  height: 50px;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1.5px solid rgba(255, 255, 255, 0.08);
+}
+
+.collaboration-card-details {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+}
+
+.collaboration-detail-title {
+  font-size: 11px;
+  font-weight: bold;
+  color: #e2e8f0;
+  word-break: break-all;
+}
+
+.collaboration-detail-desc {
+  font-size: 9px;
+  color: #94a3b8;
+}
+
+.collaboration-detail-time {
+  font-size: 9px;
+  color: #64748b;
+  font-family: monospace;
+}
+
+.collaboration-card-footer {
+  font-size: 9px;
+  color: #10b981;
+  font-weight: bold;
+  text-align: center;
+  padding-top: 6px;
+  letter-spacing: 0.3px;
+}

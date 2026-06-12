@@ -162,7 +162,7 @@ class CocoDatasetExporter(BaseDatasetExporter):
                             break
                         f.write(buf)
             
-            f.write('\n],\n"categories": [\n')
+            f.write('\n],\n"categories": ')
             
             # 写入类别元信息
             categories_list = []
@@ -180,7 +180,7 @@ class CocoDatasetExporter(BaseDatasetExporter):
 
         # 4. 打包 ZIP
         try:
-            zip_path = os.path.join(self.export_dir, "coco_dataset_export.zip")
+            zip_path = self._new_export_zip_path("coco")
             with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as zip_file:
                 for root, _, files in os.walk(coco_dir):
                     for file in files:
@@ -191,4 +191,3 @@ class CocoDatasetExporter(BaseDatasetExporter):
             shutil.rmtree(temp_dir, ignore_errors=True)
             
         return zip_path
-

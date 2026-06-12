@@ -1,5 +1,6 @@
 import os
 import cv2
+import uuid
 from abc import ABC, abstractmethod
 from typing import List, Dict, Any
 from src.config.config_manager import ConfigManager
@@ -15,6 +16,9 @@ class BaseDatasetExporter(ABC):
         self.db = db_manager
         self.export_dir = self.config.get("storage.export_dir", "data/exports")
         os.makedirs(self.export_dir, exist_ok=True)
+
+    def _new_export_zip_path(self, format_name: str) -> str:
+        return os.path.join(self.export_dir, f"{format_name}_dataset_{uuid.uuid4().hex}.zip")
 
     @abstractmethod
     def export(self) -> str:

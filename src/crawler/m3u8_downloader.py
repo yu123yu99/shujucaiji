@@ -8,6 +8,7 @@ import subprocess
 from urllib.parse import urljoin, urlparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from src.config.config_manager import ConfigManager
+from src.security.http_client import SafeHttpClient, close_response, iter_content_limited, read_text_limited
 
 class M3U8Downloader:
     """
@@ -17,12 +18,12 @@ class M3U8Downloader:
     """
     def __init__(self, config_manager: ConfigManager):
         self.config = config_manager
-        
+
         # M3U8 专用配置读取
         self.max_workers = int(self.config.get("crawler.m3u8.max_workers", 4))
         self.ts_timeout = float(self.config.get("crawler.m3u8.ts_timeout_seconds", 10.0))
         self.ffmpeg_path = self.config.get("crawler.m3u8.ffmpeg_path", "")
-        
+
         # 通用爬虫参数读取，保持与主爬虫一致，消除硬编码
         self.headers = self.config.get("crawler.headers", {})
         self.timeout = self.config.get("crawler.timeout_seconds", 15)
@@ -30,6 +31,9 @@ class M3U8Downloader:
         self.retry_delay = self.config.get("crawler.delay_seconds", 1.0)
         self.ua_pool = self.config.get("crawler.ua_pool", [])
         self.proxies = self.config.get("crawler.proxies", [])
+        self.http_client = SafeHttpClient(self.config)
+        self.max_manifest_bytes = int(self.config.get("crawler.security.max_html_bytes"))
+        self.max_video_bytes = int(self.config.get("crawler.security.max_video_bytes"))
 
     def _get_headers(self) -> dict:
         import random
@@ -51,42 +55,45 @@ class M3U8Downloader:
         返回最终合并后的本地视频物理绝对路径。
         """
         os.makedirs(save_dir, exist_ok=True)
-        
+
         # 1. 递归解析并获取真实的 TS 链接列表
         ts_urls = self._parse_m3u8(m3u8_url)
         if not ts_urls:
             print(f"[M3U8Downloader] 错误: 解析 {m3u8_url} 失败，未发现有效分片。")
             return ""
-            
+
         print(f"[M3U8Downloader] 成功解析，发现 {len(ts_urls)} 个 TS 视频分片，并发并发线程数: {self.max_workers}")
 
-        # 2. 建立临时工作区
-        temp_dir_name = f"temp_m3u8_{uuid.uuid4().hex[:12]}"
+        # 2. 建立临时工作区（采用 URL 的唯一 MD5 哈希作为物理名称以支撑断点续传状态机）
+        url_hash = hashlib.md5(m3u8_url.encode('utf-8')).hexdigest()
+        temp_dir_name = f"temp_m3u8_{url_hash}"
         temp_dir = os.path.join(save_dir, temp_dir_name)
         os.makedirs(temp_dir, exist_ok=True)
 
+        is_completed = False
         try:
             # 3. 多线程异步分片下载
             download_success = self._download_segments_concurrently(ts_urls, temp_dir)
             if not download_success:
-                print("[M3U8Downloader] 错误: 部分视频切片下载失败。")
+                print("[M3U8Downloader] 错误: 部分视频切片下载失败。已保留现有切片，以便下次执行时断点续传。")
                 return ""
-                
+
             # 4. 合并分片
-            url_hash = hashlib.md5(m3u8_url.encode('utf-8')).hexdigest()
             filename = f"vid_{url_hash}.mp4"
             target_path = os.path.join(save_dir, filename)
-            
+
             merge_ok = self._merge_segments(temp_dir, len(ts_urls), target_path)
             if merge_ok and os.path.exists(target_path) and os.path.getsize(target_path) > 0:
                 print(f"[M3U8Downloader] 合并完成，成功输出归档视频: {target_path}")
+                is_completed = True
                 return target_path
             else:
                 print("[M3U8Downloader] 错误: 视频合并处理异常。")
                 return ""
         finally:
-            # 5. 清理临时分片目录
-            if os.path.exists(temp_dir):
+            # 5. 清理临时分片目录：只有在成功完成视频合并后，才物理移除临时工作区以回收磁盘
+            # 下载失败或合并异常时保持工作区不删，为断点续传提供物理缓冲
+            if is_completed and os.path.exists(temp_dir):
                 shutil.rmtree(temp_dir)
 
     def _parse_m3u8(self, url: str) -> list:
@@ -95,27 +102,39 @@ class M3U8Downloader:
         """
         headers = self._get_headers()
         proxies = self._get_proxy()
-        
+
         try:
-            response = requests.get(url, headers=headers, proxies=proxies, timeout=self.timeout)
+            response = self.http_client.get(
+                url,
+                headers=headers,
+                proxies=proxies,
+                timeout=self.timeout,
+                stream=True,
+            )
             if response.status_code != 200:
                 return []
-            
-            lines = [line.strip() for line in response.text.split("\n") if line.strip()]
+
+            manifest = read_text_limited(
+                response,
+                chunk_size=int(self.config.get("crawler.download_chunk_size")),
+                max_bytes=self.max_manifest_bytes,
+            )
+            close_response(response)
+            lines = [line.strip() for line in manifest.split("\n") if line.strip()]
             if not lines or lines[0] != "#EXTM3U":
                 return []
-                
+
             # 检查是否为嵌套的 Master Playlist（包含其他的子 .m3u8 链路）
             sub_playlist = None
             for line in lines:
                 if not line.startswith("#") and ".m3u8" in line:
                     sub_playlist = urljoin(url, line)
                     break
-                    
+
             if sub_playlist:
                 print(f"[M3U8Downloader] 检测到多码率 Master Playlist，递归向下抓取子流: {sub_playlist}")
                 return self._parse_m3u8(sub_playlist)
-                
+
             # 解析真正的 TS 分片地址
             ts_urls = []
             for line in lines:
@@ -131,22 +150,33 @@ class M3U8Downloader:
         下载单个 TS 视频切片，带指数退避重试保护。
         """
         dest_path = os.path.join(temp_dir, f"part_{index}.ts")
-        
+
         # 若已下载过（例如断点/重试时），直接跳过
         if os.path.exists(dest_path) and os.path.getsize(dest_path) > 0:
             return True
-            
+
         headers = self._get_headers()
         proxies = self._get_proxy()
-        
+
         for attempt in range(self.max_retries):
             try:
-                response = requests.get(segment_url, headers=headers, proxies=proxies, timeout=self.ts_timeout, stream=True)
+                response = self.http_client.get(
+                    segment_url,
+                    headers=headers,
+                    proxies=proxies,
+                    timeout=self.ts_timeout,
+                    stream=True,
+                )
                 if response.status_code == 200:
                     with open(dest_path, "wb") as f:
-                        for chunk in response.iter_content(chunk_size=65536):
+                        for chunk in iter_content_limited(
+                            response,
+                            chunk_size=int(self.config.get("crawler.download_chunk_size")),
+                            max_bytes=self.max_video_bytes,
+                        ):
                             if chunk:
                                 f.write(chunk)
+                    close_response(response)
                     return True
             except Exception as e:
                 # 指数退避重试
@@ -160,13 +190,13 @@ class M3U8Downloader:
         使用进程内并发线程池，高速、异步下载所有 TS 分片。
         """
         success_flags = [False] * len(ts_urls)
-        
+
         with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
             future_to_index = {
-                executor.submit(self._download_segment, url, i, temp_dir): i 
+                executor.submit(self._download_segment, url, i, temp_dir): i
                 for i, url in enumerate(ts_urls)
             }
-            
+
             for future in as_completed(future_to_index):
                 index = future_to_index[future]
                 try:
@@ -175,7 +205,7 @@ class M3U8Downloader:
                 except Exception as exc:
                     print(f"[M3U8Downloader] 切片 {index} 下载抛出未捕获异常: {exc}")
                     success_flags[index] = False
-                    
+
         return all(success_flags)
 
     def _merge_segments(self, temp_dir: str, total_segments: int, target_path: str) -> bool:
@@ -188,7 +218,7 @@ class M3U8Downloader:
         use_ffmpeg = False
         if self.ffmpeg_path and os.path.exists(self.ffmpeg_path):
             use_ffmpeg = True
-            
+
         if use_ffmpeg:
             try:
                 # 写入 file_list.txt
@@ -198,7 +228,7 @@ class M3U8Downloader:
                         # windows 路径中需要将反斜杠替换为正斜杠，以供 ffmpeg concat 正确识别
                         part_file = f"part_{i}.ts"
                         lf.write(f"file '{part_file}'\n")
-                
+
                 cmd = [
                     self.ffmpeg_path,
                     "-f", "concat",
@@ -208,13 +238,13 @@ class M3U8Downloader:
                     "-y",
                     target_path
                 ]
-                
+
                 # 执行 FFmpeg 命令，屏蔽控制台弹窗与多余日志输出
                 startupinfo = None
                 if os.name == 'nt':
                     startupinfo = subprocess.STARTUPINFO()
                     startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-                    
+
                 proc = subprocess.run(cmd, startupinfo=startupinfo, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
                 if proc.returncode == 0:
                     return True

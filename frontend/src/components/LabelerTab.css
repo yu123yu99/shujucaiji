@@ -1,0 +1,319 @@
+/* ========================================================
+   LabelerTab 特有样式
+   ======================================================== */
+.labeler-title-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.labeler-title {
+  font-size: 16px;
+  margin: 0;
+}
+
+.labeler-setup-key-btn {
+  padding: 4px 8px;
+  font-size: 11px;
+  height: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  border-color: rgba(255,255,255,0.1);
+  background: rgba(255,255,255,0.02);
+}
+
+.labeler-label-text {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.labeler-select-field {
+  padding: 6px 8px;
+  font-size: 12px;
+}
+
+.labeler-ai-btn {
+  padding: 8px;
+  font-size: 12px;
+  border-color: var(--accent-color);
+  justify-content: center;
+}
+
+.labeler-hr {
+  border: none;
+  border-top: 1px solid var(--border-color);
+  margin: 8px 0;
+}
+
+.labeler-subtitle {
+  font-size: 16px;
+  margin: 0;
+}
+
+.labeler-sub-tab-btn {
+  padding: 6px 2px;
+  font-size: 11px;
+}
+
+.labeler-input-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.labeler-input-field {
+  padding: 6px 8px;
+}
+
+.labeler-instruction-text {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-top: 8px;
+  line-height: 1.4;
+}
+
+.labeler-seg-action-row {
+  display: flex;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.labeler-seg-action-btn {
+  padding: 4px 8px;
+  font-size: 11px;
+  height: auto;
+  flex: 1;
+  justify-content: center;
+}
+
+.labeler-seg-clear-btn {
+  padding: 4px 8px;
+  font-size: 11px;
+  height: auto;
+  flex: 1;
+  justify-content: center;
+  color: var(--danger);
+  border-color: rgba(239, 68, 68, 0.2);
+}
+
+.labeler-empty-viewport {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+}
+
+.labeler-nav-btn {
+  padding: 4px 10px;
+  font-size: 11px;
+}
+
+.labeler-header-info {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.labeler-header-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.labeler-header-subtitle {
+  font-size: 10px;
+  color: var(--accent-color);
+  font-weight: 500;
+  margin-top: 2px;
+}
+
+.labeler-canvas-element {
+  cursor: crosshair;
+}
+
+.labeler-canvas-element-default {
+  cursor: default;
+}
+
+.labeler-bottom-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 12px;
+}
+
+.labeler-bottom-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.labeler-save-btn {
+  padding: 8px 24px;
+}
+
+.labeler-assets-box {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: rgba(0,0,0,0.15);
+  padding: 10px;
+  min-height: 180px;
+}
+
+.labeler-asset-class-item {
+  padding: 8px 12px;
+  background: rgba(16, 185, 129, 0.08);
+  border-radius: 4px;
+  border-left: 3px solid var(--accent-color);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.labeler-asset-class-value {
+  color: #fff;
+  font-weight: bold;
+}
+
+.labeler-asset-empty-text {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin: auto;
+  text-align: center;
+}
+
+.labeler-asset-bbox-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 10px;
+  border-radius: 4px;
+  font-size: 12px;
+}
+
+.labeler-asset-bbox-item.is-ai {
+  background: rgba(239, 68, 68, 0.05);
+  border-left: 3px solid #ef4444;
+}
+
+.labeler-asset-bbox-item.is-manual {
+  background: rgba(255, 255, 255, 0.02);
+  border-left: 3px solid var(--accent-color);
+}
+
+.labeler-asset-bbox-info {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.labeler-asset-bbox-label {
+  font-weight: 700;
+}
+
+.labeler-asset-bbox-label.is-ai {
+  color: #ef4444;
+}
+
+.labeler-asset-bbox-label.is-manual {
+  color: #f8fafc;
+}
+
+.labeler-asset-bbox-coords {
+  color: var(--text-muted);
+  font-size: 9px;
+  display: block;
+  margin-top: 2px;
+}
+
+.labeler-asset-bbox-delete-btn {
+  background: none;
+  border: none;
+  color: var(--danger);
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.labeler-assets-hr {
+  border: none;
+  border-top: 1px solid var(--border-color);
+  margin: 4px 0;
+}
+
+.labeler-export-title {
+  font-size: 16px;
+  margin: 0;
+}
+
+.labeler-export-desc {
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.4;
+  margin: 0;
+}
+
+.labeler-export-btn {
+  font-size: 12px;
+  padding: 8px;
+  justify-content: center;
+}
+
+/* Modal dialog config */
+.labeler-config-dialog-panel {
+  max-width: 520px;
+}
+
+.labeler-config-body {
+  max-height: 420px;
+  overflow-y: auto;
+}
+
+.labeler-config-desc {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+
+.labeler-config-group {
+  border: 1px solid rgba(255, 255, 255, 0.04);
+  padding: 10px;
+  border-radius: 6px;
+}
+
+.labeler-config-group-title {
+  font-size: 12px;
+  font-weight: bold;
+}
+
+.labeler-config-group-title.openai {
+  color: var(--accent-color);
+}
+
+.labeler-config-group-title.claude {
+  color: var(--accent-color);
+}
+
+.labeler-config-group-title.domestic {
+  color: var(--accent-color);
+}
+
+.labeler-config-input {
+  padding: 6px 10px;
+  font-size: 12px;
+}
+
+.labeler-config-close-btn {
+  padding: 8px 16px;
+  font-size: 13px;
+}
+
+.labeler-config-save-btn {
+  padding: 8px 16px;
+  font-size: 13px;
+}

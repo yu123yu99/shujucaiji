@@ -1,4 +1,4 @@
-import React from 'react';
+import { ImagePlus, Upload } from 'lucide-react';
 
 /**
  * 采集控制与离线自动预标注配置表单组件
@@ -27,8 +27,14 @@ export default function CrawlerForm({
   prelabelLoading,
   handleStartPrelabel,
   prelabelStatus,
-  setPrelabelStatus
+  setPrelabelStatus,
+  apiProvidersConfig = { openai: true, claude: true, domestic: true },
+  uploadLoading = false,
+  uploadProgress = null,
+  handleImageUpload
 }) {
+  const currentProviderKey = prelabelApiProvider === 'anthropic' ? 'claude' : prelabelApiProvider;
+  const isApiMissing = prelabelModelSource === 'api' && !apiProvidersConfig[currentProviderKey];
   return (
     <div className="double-bezel-outer">
       <div className="double-bezel-inner sidebar-panel">
@@ -38,7 +44,7 @@ export default function CrawlerForm({
           </svg>
           即时数据爬取
         </h3>
-        
+
         {/* 模式选择 */}
         <div className="tab-select-container">
           <button
@@ -58,8 +64,8 @@ export default function CrawlerForm({
         </div>
 
         <p className="crawler-desc">
-          {crawlMode === 'image' 
-            ? '输入包含图片的网页 URL，系统将自动嗅探并下载其中的主流格式图片并录入。' 
+          {crawlMode === 'image'
+            ? '输入包含图片的网页 URL，系统将自动嗅探并下载其中的主流格式图片并录入。'
             : '输入网页 URL，提取其中的多媒体视频资源，自动切片并建立离线数据集。'}
         </p>
 
@@ -87,6 +93,33 @@ export default function CrawlerForm({
           </button>
         </form>
 
+        {crawlMode === 'image' && (
+          <div className="crawler-local-upload">
+            <div className="crawler-local-upload-copy">
+              <ImagePlus size={16} />
+              <span>本地图像导入</span>
+            </div>
+            <label className={`crawler-upload-button ${uploadLoading ? 'disabled' : ''}`}>
+              <Upload size={14} />
+              <span>{uploadLoading ? `上传中 ${uploadProgress ?? 0}%` : '选择图片'}</span>
+              <input
+                type="file"
+                accept="image/*"
+                onChange={handleImageUpload}
+                disabled={uploadLoading}
+              />
+            </label>
+            {uploadProgress !== null && (
+              <div className="crawler-progress-bar-container">
+                <div
+                  className="crawler-progress-bar-fill"
+                  style={{ width: `${uploadProgress}%` }}
+                />
+              </div>
+            )}
+          </div>
+        )}
+
         <hr className="crawler-hr" />
 
         {/* 伪标签批量预标注面板 */}
@@ -97,7 +130,7 @@ export default function CrawlerForm({
             </svg>
             离线伪标签自动标注
           </h3>
-          
+
           <p className="crawler-desc-sm">
             一键对海量未标注图片运行后台推理、标签沉淀与置信度过滤。
           </p>
@@ -126,8 +159,8 @@ export default function CrawlerForm({
           {/* 模型来源选择 */}
           <div className="flex-column gap-10">
             <label className="crawler-label-text">模型权重来源</label>
-            <select 
-              value={prelabelModelSource} 
+            <select
+              value={prelabelModelSource}
               onChange={(e) => setPrelabelModelSource(e.target.value)}
               className="input-field crawler-select-field"
               disabled={prelabelLoading}
@@ -184,10 +217,15 @@ export default function CrawlerForm({
                 className="input-field crawler-select-field"
                 disabled={prelabelLoading}
               >
-                <option value="openai">OpenAI (GPT-4o)</option>
-                <option value="anthropic">Anthropic (Claude 3.5)</option>
-                <option value="domestic">国内大模型 (DeepSeek-VL)</option>
+                <option value="openai">OpenAI (GPT-4o) {!apiProvidersConfig.openai ? " ⚠️ 未配置" : ""}</option>
+                <option value="anthropic">Anthropic (Claude 3.5) {!apiProvidersConfig.claude ? " ⚠️ 未配置" : ""}</option>
+                <option value="domestic">国内大模型 (DeepSeek-VL) {!apiProvidersConfig.domestic ? " ⚠️ 未配置" : ""}</option>
               </select>
+              {isApiMissing && (
+                <div style={{ fontSize: '0.7rem', color: 'var(--danger)', marginTop: '2px', fontFamily: 'monospace' }}>
+                  ⚠️ 警告: 该云端供应商密钥尚未配置！请点击顶部齿轮/钥匙图标，在“云端 API settings”中更新后才能启动伪标注。
+                </div>
+              )}
             </div>
           )}
 
@@ -211,14 +249,20 @@ export default function CrawlerForm({
             </div>
           )}
 
-          <button 
-            type="button" 
+          <button
+            type="button"
             className={`btn-premium-action ${prelabelLoading ? 'border-beam-active' : ''}`}
-            style={{ width: '100%', justifyContent: 'center', marginTop: '6px' }}
-            disabled={prelabelLoading}
+            style={{
+              width: '100%',
+              justifyContent: 'center',
+              marginTop: '6px',
+              opacity: isApiMissing ? 0.4 : 1,
+              cursor: isApiMissing ? 'not-allowed' : 'pointer'
+            }}
+            disabled={prelabelLoading || isApiMissing}
             onClick={handleStartPrelabel}
           >
-            <span>{prelabelLoading ? '正在预标注...' : '🚀 启动批量伪标签标注'}</span>
+            <span>{prelabelLoading ? '正在预标注...' : isApiMissing ? '⚠️ 供应商 API 未配置' : '🚀 启动批量伪标签标注'}</span>
             <span className="btn-icon-circle">
               {prelabelLoading ? (
                 <span className="spinner-container"></span>
@@ -238,9 +282,9 @@ export default function CrawlerForm({
                 <span>{prelabelStatus.processed_images} / {prelabelStatus.total_images}</span>
               </div>
               <div className="tech-progress-bar">
-                <div 
+                <div
                   className="tech-progress-fill"
-                  style={{ width: `${prelabelStatus.total_images > 0 ? (prelabelStatus.processed_images / prelabelStatus.total_images) * 100 : 0}%` }} 
+                  style={{ width: `${prelabelStatus.total_images > 0 ? (prelabelStatus.processed_images / prelabelStatus.total_images) * 100 : 0}%` }}
                 />
               </div>
               <div className="crawler-progress-desc">
@@ -255,9 +299,9 @@ export default function CrawlerForm({
                 {prelabelStatus.status === 'completed' ? '🎉 自动标注完成' : '❌ 自动标注失败'}
               </div>
               <div>{prelabelStatus.message}</div>
-              <button 
-                className="btn-secondary crawler-status-close-btn" 
-                onClick={() => setPrelabelStatus(null)} 
+              <button
+                className="btn-secondary crawler-status-close-btn"
+                onClick={() => setPrelabelStatus(null)}
               >
                 关闭
               </button>

@@ -1,64 +1,86 @@
 @import url('https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap');
 
 :root {
-  /* 颜色系统 - Ethereal Glass & Clear Emerald Accent */
-  --bg-primary: #05070c;      /* 纯净的深邃 OLED 黑 */
-  --bg-secondary: #0a0e17;    /* 稍微亮一点的深黑灰色 */
-  --bg-card: rgba(10, 14, 23, 0.65); /* 磨砂玻璃态 */
-  
-  --border-color: rgba(255, 255, 255, 0.08); /* 提高 hairlines 对比度 */
-  --border-hover: rgba(16, 185, 129, 0.45);  /* 翡翠绿 hover 加亮 */
-  
-  /* 剔除渐变，只保留一个清冷翡翠绿作为 Accent */
-  --accent-color: #10b981;    
-  --accent-glow: rgba(16, 185, 129, 0.2);
-  --accent-hover: #059669;
-  
-  /* 文本系统 */
-  --text-primary: #f8fafc;    /* 清冷白 */
-  --text-secondary: #cbd5e1;  /* 稍微加亮冷灰 */
-  --text-muted: #64748b;      /* 提升深冷灰亮度以支持低对比度屏幕 */
+  /* 颜色系统 - restrained operations console */
+  --bg-primary: #0b0d10;
+  --bg-secondary: #11151b;
+  --bg-card: rgba(18, 22, 29, 0.84);
 
-  
-  --success: #10b981;
+  --border-color: rgba(255, 255, 255, 0.08);
+  --border-hover: rgba(45, 212, 191, 0.34);
+
+  --accent-color: #2dd4bf;
+  --accent-glow: rgba(45, 212, 191, 0.16);
+  --accent-hover: #14b8a6;
+
+  --cyber-green: #86efac;
+  --cyber-blue: #7dd3fc;
+  --cyber-gold: #f5c451;
+
+  /* 文本系统 */
+  --text-primary: #f8fafc;    /* 钛合金冷白 */
+  --text-secondary: #cbd5e1;  /* 稍微加亮冷白灰 */
+  --text-muted: #64748b;      /* 深冷灰 */
+
+  --success: #22c55e;
   --warning: #f59e0b;
   --danger: #ef4444;
-  --info: #3b82f6;
+  --info: #38bdf8;
 
   /* 阴影与圆角 */
-  --shadow-sm: 0 4px 12px rgba(0, 0, 0, 0.5);
-  --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.7);
-  --shadow-glow: 0 0 25px rgba(16, 185, 129, 0.15);
-  
-  --radius-lg: 20px;   /* 外托盘圆角 */
-  --radius-md: 12px;   /* 内卡片圆角 */
-  --radius-sm: 6px;    /* 控件小圆角 */
-  
+  --shadow-sm: 0 8px 22px rgba(0, 0, 0, 0.22);
+  --shadow-md: 0 18px 48px rgba(0, 0, 0, 0.34);
+  --shadow-glow: 0 0 18px rgba(45, 212, 191, 0.10);
+
+  --radius-lg: 10px;
+  --radius-md: 8px;
+  --radius-sm: 6px;
+
   /* 物理阻尼与动画 */
   --transition-spring: 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.1);
   --transition-fast: 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* Shimmer 骨架屏变量 */
+  --shimmer-bg: rgba(255, 255, 255, 0.015);
+  --shimmer-glow: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.02) 20%,
+    rgba(255, 255, 255, 0.06) 60%,
+    transparent 100%
+  );
 }
 
 body[data-theme="light"] {
-  /* 颜色系统 - Ethereal Light & Emerald Accent */
-  --bg-primary: #f3f6f9;      
-  --bg-secondary: #ffffff;    
+  /* 颜色系统 - Ethereal Light & Cyber-Blue Accent (统一品牌色系) */
+  --bg-primary: #f3f6f9;
+  --bg-secondary: #ffffff;
   --bg-card: rgba(255, 255, 255, 0.72);
-  
-  --border-color: rgba(0, 0, 0, 0.08); 
-  --border-hover: rgba(16, 185, 129, 0.5);
-  
-  --accent-color: #059669;    
-  --accent-glow: rgba(5, 150, 105, 0.15);
-  --accent-hover: #047857;
-  
-  --text-primary: #0f172a;    
-  --text-secondary: #334155;  
+
+  --border-color: rgba(0, 0, 0, 0.08);
+  --border-hover: rgba(0, 162, 204, 0.5);
+
+  --accent-color: #008fa3;
+  --accent-glow: rgba(0, 143, 163, 0.15);
+  --accent-hover: #007485;
+
+  --text-primary: #0f172a;
+  --text-secondary: #334155;
   --text-muted: #64748b;
-  
+
   --shadow-sm: 0 4px 12px rgba(0, 0, 0, 0.05);
   --shadow-md: 0 12px 32px rgba(15, 23, 42, 0.08);
-  --shadow-glow: 0 0 25px rgba(5, 150, 105, 0.08);
+  --shadow-glow: 0 0 25px rgba(0, 143, 163, 0.08);
+
+  /* Shimmer 骨架屏变量 - 亮色模式 */
+  --shimmer-bg: rgba(0, 0, 0, 0.02);
+  --shimmer-glow: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(0, 0, 0, 0.01) 20%,
+    rgba(0, 0, 0, 0.04) 60%,
+    transparent 100%
+  );
 }
 
 * {
@@ -71,65 +93,75 @@ body {
   font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   background-color: var(--bg-primary); /* 适配亮暗色模式过渡 */
   position: relative;
-  background-image: 
-    radial-gradient(circle at 50% 25%, rgba(16, 185, 129, 0.09) 0%, transparent 65%),
-    linear-gradient(rgba(255, 255, 255, 0.005) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255, 255, 255, 0.005) 1px, transparent 1px);
-  background-size: 100% 100%, 35px 35px, 35px 35px; /* 更精密的网格间隔 */
+  background-image:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.035), transparent 30%),
+    linear-gradient(rgba(255, 255, 255, 0.018) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.018) 1px, transparent 1px);
+  background-size: 100% 100%, 40px 40px, 40px 40px;
   color: var(--text-primary);
-  min-height: 100vh;
+  min-height: 100dvh;
   overflow-x: hidden;
   line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+html,
+body {
+  max-width: 100%;
+  overflow-x: hidden;
 }
 
 /* 漂浮的虚化星云光晕 */
 body::before {
-  content: '';
-  position: absolute;
-  top: -100px;
-  left: 20%;
-  width: 450px;
-  height: 450px;
-  background: radial-gradient(circle, rgba(16, 185, 129, 0.09) 0%, rgba(6, 182, 212, 0.02) 60%, transparent 100%);
-  filter: blur(90px);
-  pointer-events: none;
-  z-index: -2;
+  display: none;
+  content: none;
 }
 
 body::after {
-  content: '';
-  position: absolute;
-  bottom: 50px;
-  right: 15%;
-  width: 550px;
-  height: 550px;
-  background: radial-gradient(circle, rgba(16, 185, 129, 0.07) 0%, rgba(168, 85, 247, 0.01) 70%, transparent 100%);
-  filter: blur(110px);
-  pointer-events: none;
-  z-index: -2;
+  display: none;
+  content: none;
+}
+
+@media screen and (max-width: 768px) {
+  body::before,
+  body::after {
+    width: min(70vw, 280px);
+    height: min(70vw, 280px);
+    filter: blur(70px);
+  }
+
+  body::before {
+    left: 15%;
+    right: auto;
+  }
+
+  body::after {
+    left: auto;
+    right: 5%;
+  }
 }
 
 h1, h2, h3, h4, h5, h6 {
   font-family: 'Outfit', sans-serif;
   font-weight: 600;
-  letter-spacing: -0.04em; /* 更紧凑的冷硬科幻标题感 */
+  letter-spacing: 0;
 }
 .glass-panel {
   background: var(--bg-card);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-md);
-  box-shadow: 
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.05),
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.03),
     var(--shadow-md);
-  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+  transition: all var(--transition-spring);
   position: relative;
   overflow: hidden;
 }
 
 .glass-panel::before {
-  content: '';
+  content: none;
   position: absolute;
   inset: 0;
   border-radius: inherit;
@@ -147,7 +179,8 @@ h1, h2, h3, h4, h5, h6 {
 
 .glass-panel:hover {
   border-color: var(--border-hover);
-  box-shadow: 0 12px 36px rgba(16, 185, 129, 0.07), var(--shadow-md);
+  box-shadow: var(--shadow-md);
+  transform: none;
 }
 
 /* 扁平清冷微拟物按钮 - 加强科技质感与追光 */
@@ -159,8 +192,8 @@ h1, h2, h3, h4, h5, h6 {
   border-radius: var(--radius-sm);
   font-weight: 600;
   cursor: pointer;
-  box-shadow: 
-    0 4px 10px rgba(16, 185, 129, 0.25),
+  box-shadow:
+    0 8px 18px rgba(20, 184, 166, 0.18),
     inset 0 1px 0 0 rgba(255, 255, 255, 0.2);
   transition: transform var(--transition-fast), background-color var(--transition-fast), box-shadow var(--transition-fast);
   display: inline-flex;
@@ -171,7 +204,7 @@ h1, h2, h3, h4, h5, h6 {
 }
 
 .btn-primary::after {
-  content: '';
+  content: none;
   position: absolute;
   top: 0;
   left: -100%;
@@ -186,11 +219,11 @@ h1, h2, h3, h4, h5, h6 {
 }
 
 .btn-primary:hover {
-  background-color: #059669;
-  transform: translateY(-1.5px);
-  box-shadow: 
-    0 8px 20px rgba(16, 185, 129, 0.4),
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.3);
+  background-color: var(--accent-hover);
+  transform: translateY(-1px);
+  box-shadow:
+    0 10px 24px rgba(20, 184, 166, 0.20),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.24);
 }
 
 .btn-primary:active {
@@ -260,14 +293,22 @@ h1, h2, h3, h4, h5, h6 {
 
 .input-field:focus, select:focus, textarea:focus {
   border-color: var(--accent-color);
-  box-shadow: 
+  box-shadow:
     inset 0 1px 2px rgba(0, 0, 0, 0.6),
-    0 0 0 2px rgba(16, 185, 129, 0.08),
-    0 0 16px rgba(16, 185, 129, 0.25);
+    0 0 0 2px rgba(45, 212, 191, 0.14);
   background: rgba(2, 3, 5, 0.98);
 }
 
-/* 去除AI原生默认的下拉箭头，定制绿色微发光箭头 */
+button:focus-visible,
+a:focus-visible,
+.input-field:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid rgba(45, 212, 191, 0.72);
+  outline-offset: 2px;
+}
+
+/* 去除AI原生默认的下拉箭头，定制发光箭头 */
 select.input-field {
   appearance: none;
   -webkit-appearance: none;
@@ -277,6 +318,11 @@ select.input-field {
   background-position: right 12px center;
   background-size: 14px;
   padding-right: 36px;
+}
+
+/* 亮色模式下下拉箭头颜色自适应适配 */
+body[data-theme="light"] select.input-field {
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='%23008fa3' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><polyline points='6 9 12 15 18 9'/></svg>");
 }
 
 .input-field:disabled, select:disabled, textarea:disabled {
@@ -307,7 +353,7 @@ select.input-field {
 .layout-container {
   display: flex;
   flex-direction: column;
-  min-height: 100vh;
+  min-height: 100dvh;
 }
 
 /* ========================================================
@@ -316,11 +362,11 @@ select.input-field {
 
 /* 主界面选项卡电影级微动效 */
 .app-main {
-  animation: tab-switch-fade 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: tab-switch-fade 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 @keyframes tab-switch-fade {
-  0% { opacity: 0; transform: scale(0.996) translateY(3px); filter: blur(2.5px); }
+  0% { opacity: 0; transform: translateY(3px); filter: none; }
   100% { opacity: 1; transform: scale(1) translateY(0); filter: blur(0); }
 }
 
@@ -447,6 +493,25 @@ select.input-field {
   color: var(--text-primary);
 }
 
+@media screen and (max-width: 768px) {
+  .custom-toast {
+    top: auto;
+    right: 12px;
+    bottom: 16px;
+    left: 12px;
+    min-width: 0;
+    max-width: none;
+    width: calc(100% - 24px);
+    padding: 12px 14px;
+    align-items: flex-start;
+  }
+
+  .toast-content {
+    font-size: 12px;
+    line-height: 1.35;
+  }
+}
+
 @keyframes toast-in {
   0% { transform: translateX(100px); opacity: 0; }
   100% { transform: translateX(0); opacity: 1; }
@@ -549,3 +614,193 @@ select.input-field {
 .align-center { align-items: center; }
 .justify-between { justify-content: space-between; }
 .justify-center { justify-content: center; }
+
+/* ========================================================
+   赛博朋克 Neon Cyber-Dark 专属发光与交互体系
+   ======================================================== */
+
+/* 1. 专属发光徽章 */
+.badge-ai {
+  background: rgba(57, 255, 20, 0.08);
+  border: 1px solid rgba(57, 255, 20, 0.35);
+  color: var(--cyber-green);
+  text-shadow: none;
+  box-shadow: none;
+}
+.badge-lidar {
+  background: rgba(125, 211, 252, 0.10);
+  border: 1px solid rgba(125, 211, 252, 0.28);
+  color: var(--cyber-blue);
+  text-shadow: none;
+  box-shadow: none;
+}
+.badge-lora {
+  background: rgba(255, 215, 0, 0.08);
+  border: 1px solid rgba(255, 215, 0, 0.35);
+  color: var(--cyber-gold);
+  text-shadow: none;
+  box-shadow: none;
+}
+
+/* 2. 卡片与按钮悬浮赛博呼吸灯 */
+.glow-ai:hover {
+  border-color: rgba(57, 255, 20, 0.45) !important;
+  box-shadow: var(--shadow-md) !important;
+}
+.glow-lidar:hover {
+  border-color: rgba(125, 211, 252, 0.34) !important;
+  box-shadow: var(--shadow-md) !important;
+}
+.glow-lora:hover {
+  border-color: rgba(255, 215, 0, 0.45) !important;
+  box-shadow: var(--shadow-md) !important;
+}
+
+/* 3. 极速扫光特效 (Card shimmer shine) */
+.glass-panel::after {
+  content: none;
+  position: absolute;
+  top: 0;
+  left: -150%;
+  width: 50%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.03), transparent);
+  transform: skewX(-20deg);
+  transition: all 0.75s ease;
+  pointer-events: none;
+}
+.glass-panel:hover::after {
+  left: 150%;
+}
+
+/* 4. 工业精细科技风滑条重构 */
+.range-slider {
+  -webkit-appearance: none;
+  background: rgba(0, 0, 0, 0.5) !important;
+  height: 5px !important;
+  border-radius: 4px;
+  outline: none;
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  transition: all 0.2s;
+  width: 100%;
+}
+.range-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--accent-color);
+  box-shadow: 0 0 8px var(--accent-color);
+  cursor: pointer;
+  transition: transform 0.15s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+}
+.range-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.3);
+  background: #ffffff;
+  box-shadow: 0 0 12px #ffffff;
+}
+
+/* 亮色保护模式下对背景赛博噪点进行高画质高清晰度降级处理，减少屏幕高亮下的视觉颗粒噪点污染 */
+body[data-theme="light"] .glass-panel::before,
+body[data-theme="light"] .double-bezel-inner::before {
+  opacity: 0.02 !important;
+}
+
+/* 微动 Shimmer（流光溢彩）渐变骨架屏 */
+.shimmer-placeholder {
+  position: relative;
+  background: var(--shimmer-bg) !important;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.04);
+}
+
+.shimmer-placeholder::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  transform: translateX(-100%);
+  background: var(--shimmer-glow);
+  animation: shimmer-move 1.6s infinite;
+}
+
+@keyframes shimmer-move {
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+/* ========================================================
+   [data-performance="true"] 高性能简约模式 CSS 物理降级优化
+   彻底卸载高开销的渲染图层，换取极致的画面帧率与低能耗
+   ======================================================== */
+body[data-performance="true"] {
+  background-image: none !important;
+  background-color: var(--bg-primary) !important;
+}
+
+/* 1. 物理卸载漂浮星云光晕 */
+body[data-performance="true"]::before,
+body[data-performance="true"]::after {
+  display: none !important;
+  content: none !important;
+}
+
+/* 2. 物理卸载毛玻璃 backdrop-filter 及内层 SVG 赛博噪点滤镜 */
+body[data-performance="true"] .glass-panel {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background-color: var(--bg-secondary) !important;
+  border-color: var(--border-color) !important;
+  box-shadow: var(--shadow-sm) !important;
+  transform: none !important;
+  transition: none !important;
+}
+
+body[data-performance="true"] .glass-panel::before {
+  display: none !important;
+  content: none !important;
+}
+
+body[data-performance="true"] .glass-panel::after {
+  display: none !important;
+  content: none !important;
+}
+
+/* 3. 物理卸载悬浮发光与动态追光效果 */
+body[data-performance="true"] .glass-panel:hover {
+  border-color: var(--border-color) !important;
+  box-shadow: var(--shadow-sm) !important;
+  transform: none !important;
+}
+
+body[data-performance="true"] .btn-primary,
+body[data-performance="true"] .btn-secondary {
+  transform: none !important;
+  box-shadow: none !important;
+  transition: none !important;
+}
+
+body[data-performance="true"] .btn-primary::after,
+body[data-performance="true"] .btn-secondary::after {
+  display: none !important;
+  content: none !important;
+}
+
+/* 4. 禁用扫光和流光边框等常驻动画 */
+body[data-performance="true"] .scanning-overlay {
+  display: none !important;
+  animation: none !important;
+}
+
+body[data-performance="true"] .glow-border-active::after {
+  display: none !important;
+  animation: none !important;
+}
+
+body[data-performance="true"] .shimmer-placeholder::after {
+  animation: none !important;
+  display: none !important;
+}

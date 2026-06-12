@@ -89,7 +89,7 @@ class YoloDatasetExporter(BaseDatasetExporter):
                 f.write(f"{cls_name}\n")
 
         try:
-            zip_path = os.path.join(self.export_dir, "yolo_dataset_export.zip")
+            zip_path = self._new_export_zip_path("yolo")
             with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as zip_file:
                 for root, _, files in os.walk(yolo_dir):
                     for file in files:

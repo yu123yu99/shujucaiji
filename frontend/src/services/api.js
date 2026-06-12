@@ -1,7 +1,49 @@
-const BASE_URL = '/api';
+import { runtimeConfig } from '../config/runtime';
+
+const BASE_URL = runtimeConfig.apiBaseUrl;
+
+function buildRequestHeaders(options = {}) {
+  const headers = new Headers(options.headers || {});
+  if (runtimeConfig.apiKey && !headers.has('Authorization') && !headers.has('X-API-Key')) {
+    headers.set('Authorization', `Bearer ${runtimeConfig.apiKey}`);
+  }
+  return headers;
+}
+
+async function fetchWithTimeout(url, options = {}) {
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), runtimeConfig.apiRequestTimeoutMs);
+
+  try {
+    return await globalThis.fetch(url, {
+      ...options,
+      headers: buildRequestHeaders(options),
+      signal: options.signal || controller.signal
+    });
+  } finally {
+    window.clearTimeout(timeoutId);
+  }
+}
+
+export const apiFetch = fetchWithTimeout;
+const fetch = apiFetch;
+
+async function readJsonResponse(response, fallbackMessage) {
+  if (!response.ok) {
+    let detail = fallbackMessage;
+    try {
+      const payload = await response.json();
+      detail = payload.detail || payload.message || detail;
+    } catch {
+      // Keep the fallback message when the server returns non-JSON error bodies.
+    }
+    throw new Error(detail);
+  }
+  return response.json();
+}
 
 export const apiService = {
-  // 快速计算文件伪 MD5 校验码（前 10MB SHA-256 检查）
+  // 快速计算浏览器上传指纹（前 10MB SHA-256 + 文件大小）
   async _calculateFileHash(file) {
     try {
       const slice = file.slice(0, 10 * 1024 * 1024);
@@ -18,7 +60,7 @@ export const apiService = {
   // 核心分片上传与秒传调度控制机
   async _uploadFileChunks(file, fileType, onProgress = () => {}) {
     const fileHash = await this._calculateFileHash(file);
-    
+
     // 1. 初始化上传会话与秒传碰撞
     const initRes = await fetch(`${BASE_URL}/upload/init`, {
       method: 'POST',
@@ -32,17 +74,17 @@ export const apiService = {
     });
     if (!initRes.ok) throw new Error('初始化上传会话失败');
     const initData = await initRes.json();
-    
+
     // 命中秒传直接返回完成
     if (initData.status === 'completed') {
       onProgress(100);
       return initData;
     }
-    
+
     const { upload_id, chunk_size, uploaded_chunks = [] } = initData;
     const totalChunks = Math.ceil(file.size / chunk_size);
     const uploadedSet = new Set(uploaded_chunks);
-    
+
     // 2. 依次传输各个分片并回显百分比进度
     for (let idx = 0; idx < totalChunks; idx++) {
       // 命中已有分片，直接跳过并更新进度
@@ -50,26 +92,26 @@ export const apiService = {
         onProgress(Math.round(((idx + 1) / totalChunks) * 100));
         continue;
       }
-      
+
       const start = idx * chunk_size;
       const end = Math.min(start + chunk_size, file.size);
       const chunkBlob = file.slice(start, end);
-      
+
       const formData = new FormData();
       formData.append('file', chunkBlob);
-      
+
       const chunkRes = await fetch(`${BASE_URL}/upload/chunk?upload_id=${upload_id}&chunk_index=${idx}`, {
         method: 'POST',
         body: formData
       });
-      
+
       if (!chunkRes.ok) {
         throw new Error(`分片 [${idx + 1}/${totalChunks}] 上传失败`);
       }
-      
+
       onProgress(Math.round(((idx + 1) / totalChunks) * 100));
     }
-    
+
     // 3. 全部分片上传完成后，通知服务端拼接合并
     const completeRes = await fetch(`${BASE_URL}/upload/complete`, {
       method: 'POST',
@@ -101,9 +143,8 @@ export const apiService = {
    * 获取所有图片
    */
   async getImages() {
-    const response = await fetch(`${BASE_URL}/images`);
-    if (!response.ok) throw new Error('Failed to load images');
-    return response.json();
+    const response = await fetchWithTimeout(`${BASE_URL}/images`);
+    return readJsonResponse(response, 'Failed to load images');
   },
 
   /**
@@ -128,6 +169,37 @@ export const apiService = {
     }
     const response = await fetch(url);
     if (!response.ok) throw new Error('Failed to compute annotation consensus');
+    return response.json();
+  },
+
+  /**
+   * 提交标注共识仲裁裁决
+   */
+  async resolveImageConsensus(id, annotationType, v1, v2, strategy, username = null) {
+    const response = await fetch(`${BASE_URL}/images/${id}/consensus/resolve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        annotation_type: annotationType,
+        v1_version: v1,
+        v2_version: v2,
+        strategy,
+        username
+      })
+    });
+    if (!response.ok) {
+      const err = await response.json();
+      throw new Error(err.detail || 'Failed to resolve annotation consensus');
+    }
+    return response.json();
+  },
+
+  /**
+   * 获取视频抽帧导入的实时进度与状态
+   */
+  async getVideoImportStatus(taskId) {
+    const response = await fetch(`${BASE_URL}/import-frames/status?task_id=${taskId}`);
+    if (!response.ok) throw new Error('Failed to load video import status');
     return response.json();
   },
 
@@ -245,7 +317,7 @@ export const apiService = {
   /**
    * 启动模型微调
    */
-  async startFineTune(modelPath, backbone, labelMap, taskType = 'classification', augment = false, augmentFactor = 5) {
+  async startFineTune(modelPath, backbone, labelMap, taskType = 'classification', augment = false, augmentFactor = 5, device = null) {
     const response = await fetch(`${BASE_URL}/finetune`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -255,7 +327,8 @@ export const apiService = {
         label_map: labelMap,
         task_type: taskType,
         augment,
-        augment_factor: augmentFactor
+        augment_factor: augmentFactor,
+        device
       })
     });
     if (!response.ok) {
@@ -270,6 +343,10 @@ export const apiService = {
    */
   async uploadVideo(file, onProgress = () => {}) {
     return this._uploadFileChunks(file, 'video', onProgress);
+  },
+
+  async uploadImage(file, onProgress = () => {}) {
+    return this._uploadFileChunks(file, 'image', onProgress);
   },
 
   /**
@@ -317,9 +394,8 @@ export const apiService = {
    * 获取所有本地模型
    */
   async getModels() {
-    const response = await fetch(`${BASE_URL}/models`);
-    if (!response.ok) throw new Error('Failed to load models');
-    return response.json();
+    const response = await fetchWithTimeout(`${BASE_URL}/models`);
+    return readJsonResponse(response, 'Failed to load models');
   },
 
   /**
@@ -415,13 +491,17 @@ export const apiService = {
     return response.json();
   },
 
+  async getDatasetClassDistribution(taskType) {
+    const response = await fetchWithTimeout(`${BASE_URL}/dataset/class-distribution?task_type=${encodeURIComponent(taskType)}`);
+    return readJsonResponse(response, 'Failed to load dataset class distribution');
+  },
+
   /**
    * 获取所有视频任务历史及实时状态列表
    */
   async getVideoTasks() {
-    const response = await fetch(`${BASE_URL}/video-tasks`);
-    if (!response.ok) throw new Error('Failed to load video tasks');
-    return response.json();
+    const response = await fetchWithTimeout(`${BASE_URL}/video-tasks`);
+    return readJsonResponse(response, 'Failed to load video tasks');
   },
 
   /**
@@ -461,7 +541,7 @@ export const apiService = {
     if (!response.ok) throw new Error('Failed to load video process status');
     return response.json();
   },
- 
+
   /**
    * 智能主动学习（Active Learning）推荐未标注图像
    */
@@ -487,6 +567,41 @@ export const apiService = {
   /**
    * 交互式 GrabCut 分割，提取多边形顶点
    */
+  async scanMissingImageRecords() {
+    const response = await fetch(`${BASE_URL}/storage/integrity/missing-images`);
+    if (!response.ok) throw new Error('Failed to scan missing image records');
+    return response.json();
+  },
+
+  async cleanupMissingImageRecords(confirm = false) {
+    const response = await fetch(`${BASE_URL}/storage/integrity/cleanup-missing-images`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ confirm })
+    });
+    if (!response.ok) {
+      const err = await response.json();
+      throw new Error(err.detail || 'Failed to cleanup missing image records');
+    }
+    return response.json();
+  },
+
+  async getMissingVideoRecords() {
+    const response = await fetch(`${BASE_URL}/storage/integrity/missing-videos`);
+    if (!response.ok) throw new Error('Failed to scan missing video records');
+    return response.json();
+  },
+
+  async cleanupMissingVideoRecords(confirm = false) {
+    const response = await fetch(`${BASE_URL}/storage/integrity/cleanup-missing-videos`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ confirm })
+    });
+    if (!response.ok) throw new Error('Failed to clean missing video records');
+    return response.json();
+  },
+
   async grabcutInteract(imageId, bbox = null, clicks = null) {
     const response = await fetch(`${BASE_URL}/images/${imageId}/grabcut`, {
       method: 'POST',
@@ -542,9 +657,8 @@ export const apiService = {
    * 获取分布式 Celery Worker 计算节点列表
    */
   async getCeleryWorkers() {
-    const response = await fetch(`${BASE_URL}/celery/workers`);
-    if (!response.ok) throw new Error('Failed to fetch Celery workers');
-    return response.json();
+    const response = await fetchWithTimeout(`${BASE_URL}/celery/workers`);
+    return readJsonResponse(response, 'Failed to fetch Celery workers');
   },
 
   /**
@@ -650,6 +764,220 @@ export const apiService = {
     const response = await fetch(`${BASE_URL}/lidar/annotations/${imageId}`);
     if (!response.ok) throw new Error('Failed to load 3D annotations');
     return response.json();
+  },
+
+  /**
+   * 级联八叉树视锥裁剪与流式按需加载切片请求
+   */
+  async getOctreeSlice(imageId, frustumMin, frustumMax) {
+    const response = await fetch(`${BASE_URL}/lidar/octree-slice`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        image_id: parseInt(imageId),
+        frustum_min: frustumMin,
+        frustum_max: frustumMax
+      })
+    });
+    if (!response.ok) throw new Error('Failed to fetch octree-sliced lidar points');
+    return response.json();
+  },
+
+  /**
+   * 获取全局系统健康底座、限流配额及三方API熔断网关大盘状态
+   */
+  async getSystemStatus() {
+    const response = await fetchWithTimeout(`${BASE_URL}/config/system-status`);
+    return readJsonResponse(response, 'Failed to load system health status');
+  },
+
+  /**
+   * 基于非线性 CTRV 卡尔曼滤波的时序外推
+   */
+  async extrapolateCtrv(pos, size, yaw, steps, vLong, vLat, yawRate = 0.0, feedbackErrors = [], modelType = 'ctrv', qNoise = null, rNoise = null, aLong = 0.0, aLat = 0.0) {
+    const response = await fetch(`${BASE_URL}/lidar/extrapolate-ctrv`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        pos,
+        size,
+        yaw: parseFloat(yaw),
+        steps: parseInt(steps),
+        v_long: parseFloat(vLong),
+        v_lat: parseFloat(vLat),
+        yaw_rate: parseFloat(yawRate),
+        feedback_errors: feedbackErrors,
+        model_type: modelType,
+        q_noise: qNoise !== null ? parseFloat(qNoise) : null,
+        r_noise: rNoise !== null ? parseFloat(rNoise) : null,
+        a_long: parseFloat(aLong),
+        a_lat: parseFloat(aLat)
+      })
+    });
+    if (!response.ok) {
+      const err = await response.json();
+      throw new Error(err.detail || 'CTRV/CA Extrapolation failed');
+    }
+    return response.json();
+  },
+
+  /**
+   * 接收前端用户手动标定修正观测值，执行卡尔曼滤波器双向闭环校准
+   */
+  async feedbackCalibrate(history, targetT, calibPos) {
+    const response = await fetch(`${BASE_URL}/lidar/feedback-calibrate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        history,
+        target_t: parseFloat(targetT),
+        calib_pos: calibPos
+      })
+    });
+    if (!response.ok) {
+      const err = await response.json();
+      throw new Error(err.detail || 'Feedback calibration failed');
+    }
+    return response.json();
+  },
+
+  /**
+   * 共享内存并发诊断大盘
+   */
+  async getShmDiagnostics() {
+    const response = await fetch(`${BASE_URL}/system/shm-diagnostics`);
+    if (!response.ok) throw new Error('Failed to load SHM diagnostics');
+    return response.json();
+  },
+
+  /**
+   * 3D Oriented Bounding Box 立体 IoU 计算
+   */
+  async calculate3DIou(box1, box2) {
+    const response = await fetch(`${BASE_URL}/lidar/calculate-3d-iou`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ box1, box2 })
+    });
+    if (!response.ok) throw new Error('Failed to calculate 3D IoU');
+    return response.json();
+  },
+
+  /**
+   * 下游 PointPillars 模型 ONNX 预测与前向推理对比
+   */
+  async predictOnnx(imageId, onnxPath = null) {
+    const response = await fetch(`${BASE_URL}/lidar/predict-onnx`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        image_id: parseInt(imageId),
+        onnx_path: onnxPath
+      })
+    });
+    if (!response.ok) throw new Error('Failed to run downstream ONNX prediction');
+    return response.json();
+  },
+
+  /**
+   * 模型一键式 INT8 动态量化与精度评估
+   */
+  async quantizeModel(modelPath, taskType = 'detection', testImageIds = []) {
+    const response = await fetch(`${BASE_URL}/models/quantize`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model_path: modelPath,
+        task_type: taskType,
+        test_image_ids: testImageIds
+      })
+    });
+    if (!response.ok) {
+      const err = await response.json();
+      throw new Error(err.detail || 'Quantization failed');
+    }
+    return response.json();
+  },
+
+  /**
+   * 在轨秒级 LoRA/分类头适配器热部署秒级挂载
+   */
+  async hotSwapModel(modelKey, adapterName, adapterPath) {
+    const response = await fetch(`${BASE_URL}/models/hot-swap`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model_key: modelKey,
+        adapter_name: adapterName,
+        adapter_path: adapterPath
+      })
+    });
+    if (!response.ok) {
+      const err = await response.json();
+      throw new Error(err.detail || 'Model hot swapping failed');
+    }
+    return response.json();
+  },
+
+  /**
+   * 获取系统中所有历史微调训练 Runs 列表
+   */
+  async getFineTuneRuns() {
+    const response = await fetch(`${BASE_URL}/finetune/runs`);
+    if (!response.ok) throw new Error('Failed to load fine-tuning runs');
+    return response.json();
+  },
+
+  /**
+   * 获取指定训练 Run 的详细指标历史
+   */
+  async getFineTuneRunDetail(taskId) {
+    const response = await fetch(`${BASE_URL}/finetune/runs/${taskId}`);
+    if (!response.ok) throw new Error('Failed to load fine-tuning run details');
+    return response.json();
+  },
+
+  /**
+   * 获取全局图像处理算子配置参数
+   */
+  async getProcessorSettings() {
+    const response = await fetch(`${BASE_URL}/config/processors`);
+    if (!response.ok) throw new Error('Failed to load image processor settings');
+    return response.json();
+  },
+
+  /**
+   * 保存全局图像处理算子配置参数
+   */
+  async saveProcessorSettings(settings) {
+    const response = await fetch(`${BASE_URL}/config/processors`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(settings)
+    });
+    if (!response.ok) throw new Error('Failed to save image processor settings');
+    return response.json();
+  },
+
+  /**
+   * 保存主动学习（Active Learning）全局参数
+   */
+  async saveActiveLearningSettings(settings) {
+    const response = await fetch(`${BASE_URL}/config/active-learning`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(settings)
+    });
+    if (!response.ok) throw new Error('Failed to save active learning settings');
+    return response.json();
+  },
+
+  /**
+   * 获取主动学习聚类及多样性数据大盘
+   */
+  async getActiveLearningClustering() {
+    const response = await fetch(`${BASE_URL}/images/active-learning/clustering`);
+    if (!response.ok) throw new Error('Failed to load active learning clustering data');
+    return response.json();
   }
 };
-

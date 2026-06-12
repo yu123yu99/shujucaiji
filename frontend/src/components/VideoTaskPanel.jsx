@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { gsap } from 'gsap';
 
 /**
@@ -8,23 +8,26 @@ function VideoTaskRow({ task, showConfirm, apiService, showToast, loadVideoTasks
   const isDone = task.status === 'completed';
   const isFailed = task.status === 'failed';
   const targetPercent = task.progress || 0;
-  
+
   const [smoothPercent, setSmoothPercent] = useState(0);
+  const percentRef = useRef({ val: 0 });
 
   useEffect(() => {
-    if (!isDone && !isFailed) {
-      gsap.to({ val: smoothPercent }, {
-        val: targetPercent,
-        duration: 0.8,
-        ease: "power2.out",
-        onUpdate: function() {
-          setSmoothPercent(this.targets()[0].val);
-        }
-      });
-    } else if (isDone) {
-      setSmoothPercent(100);
+    if (isDone || isFailed) {
+      return undefined;
     }
+    const tween = gsap.to(percentRef.current, {
+      val: targetPercent,
+      duration: 0.8,
+      ease: "power2.out",
+      onUpdate: () => {
+        setSmoothPercent(percentRef.current.val);
+      }
+    });
+    return () => tween.kill();
   }, [targetPercent, isDone, isFailed]);
+
+  const displayedPercent = isDone ? 100 : smoothPercent;
 
   return (
     <div className="pipeline-item" style={{ borderLeft: isDone ? '2px solid var(--success)' : isFailed ? '2px solid var(--danger)' : '2px solid var(--info)' }}>
@@ -37,7 +40,7 @@ function VideoTaskRow({ task, showConfirm, apiService, showToast, loadVideoTasks
         </span>
         {!isDone && !isFailed && (
           <div className="tech-progress-bar" style={{ height: '3px', marginTop: '5px' }}>
-            <div className="tech-progress-fill" style={{ width: `${smoothPercent}%` }} />
+            <div className="tech-progress-fill" style={{ width: `${displayedPercent}%` }} />
           </div>
         )}
       </div>
@@ -87,17 +90,19 @@ export default function VideoTaskPanel({
   showToast,
   loadVideoTasks
 }) {
-  if (activeMode !== 'video') return null;
-
   const [sampleRate, setSampleRate] = useState(1.0);
   const [extractMethod, setExtractMethod] = useState('fps');
   const [motionThreshold, setMotionThreshold] = useState(5.0);
   const [importing, setImporting] = useState(false);
+  const [importProgress, setImportProgress] = useState(0);
+  const [importStatusMessage, setImportStatusMessage] = useState('');
 
   const handleImportFrames = async () => {
     if (!selectedVideo) return;
     setImporting(true);
-    showToast("流式抽帧导入数据大盘中，请稍候...", "info");
+    setImportProgress(0);
+    setImportStatusMessage("正在提交抽帧预标注任务...");
+
     try {
       const res = await apiService.importVideoFrames(
         selectedVideo.local_path,
@@ -105,13 +110,80 @@ export default function VideoTaskPanel({
         extractMethod,
         parseFloat(motionThreshold)
       );
-      showToast(`成功从视频中抽出 ${res.imported_count} 帧并注册导入数据集大盘！`, "success");
+
+      const taskId = res.task_id;
+      if (!taskId) {
+        throw new Error("后端未返回合法的任务ID");
+      }
+
+      showToast("✓ 任务已成功提交到后台排队队列！开始进行流式进度接收。", "info");
+
+      const sseUrl = `/api/import-frames/sse?task_id=${taskId}`;
+      const eventSource = new EventSource(sseUrl);
+
+      eventSource.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data);
+          if (data.status === 'processing' || data.status === 'pending') {
+            setImportProgress(data.progress || 0);
+            setImportStatusMessage(data.message || '正在处理中...');
+          } else if (data.status === 'completed') {
+            setImportProgress(100);
+            setImportStatusMessage(data.message || '切帧完成！');
+            showToast(data.message || '✓ 视频抽帧与 AI 自动预标注全部完成！', 'success');
+            setImporting(false);
+            eventSource.close();
+          } else if (data.status === 'failed') {
+            setImportStatusMessage(`❌ 失败: ${data.message}`);
+            showToast(`切帧失败: ${data.message}`, 'error');
+            setImporting(false);
+            eventSource.close();
+          }
+        } catch (e) {
+          console.error("解析 SSE 数据失败:", e);
+        }
+      };
+
+      eventSource.onerror = (err) => {
+        console.error("SSE 异常断开，自动降级为轮询模式:", err);
+        let pollCount = 0;
+        const interval = setInterval(async () => {
+          pollCount++;
+          try {
+            const statusData = await apiService.getVideoImportStatus(taskId);
+            if (statusData.status === 'processing' || statusData.status === 'pending') {
+              setImportProgress(statusData.progress || 0);
+              setImportStatusMessage(statusData.message || '正在处理中...');
+            } else if (statusData.status === 'completed') {
+              setImportProgress(100);
+              setImportStatusMessage(statusData.message || '切帧完成！');
+              showToast(statusData.message || '✓ 视频抽帧与 AI 自动预标注全部完成！', 'success');
+              setImporting(false);
+              clearInterval(interval);
+            } else if (statusData.status === 'failed') {
+              setImportStatusMessage(`❌ 失败: ${statusData.message}`);
+              showToast(`切帧失败: ${statusData.message}`, 'error');
+              setImporting(false);
+              clearInterval(interval);
+            }
+          } catch (pollErr) {
+            console.error("轮询失败:", pollErr);
+          }
+          if (pollCount > 100) {
+            setImporting(false);
+            clearInterval(interval);
+          }
+        }, 800);
+        eventSource.close();
+      };
+
     } catch (err) {
-      showToast(`抽帧导入失败: ${err.message}`, "error");
-    } finally {
+      showToast(`抽帧任务提交失败: ${err.message}`, "error");
       setImporting(false);
     }
   };
+
+  if (activeMode !== 'video') return null;
 
   return (
     <div className="transition-item flex-column gap-10 processor-video-panel">
@@ -135,31 +207,31 @@ export default function VideoTaskPanel({
       {selectedVideo && (
         <div className="flex-column gap-10 processor-video-inner-panel" style={{ border: '1px solid rgba(16, 185, 129, 0.15)', padding: '10px', borderRadius: '4px', background: 'rgba(255,255,255,0.01)' }}>
           <label className="processor-label-text" style={{ color: 'var(--accent-color)', fontWeight: 'bold' }}>⚡ 资产流转：视频抽帧导入数据集</label>
-          
+
           <div className="flex-row justify-between align-center gap-10">
             <div className="flex-column gap-5" style={{ flex: 1 }}>
               <label style={{ fontSize: '10px', color: 'rgba(255,255,255,0.6)' }}>抽帧模式</label>
-              <select 
-                value={extractMethod} 
+              <select
+                value={extractMethod}
                 onChange={(e) => setExtractMethod(e.target.value)}
-                className="input-field" 
+                className="input-field"
                 style={{ fontSize: '11px', height: '24px', padding: '0 4px', background: '#0e121a', border: '1px solid rgba(255,255,255,0.08)', color: '#fff' }}
               >
                 <option value="fps">定频抽样 (FPS)</option>
                 <option value="motion">高动能突变检测 (Motion)</option>
               </select>
             </div>
-            
+
             <div className="flex-column gap-5" style={{ flex: 1 }}>
               <label style={{ fontSize: '10px', color: 'rgba(255,255,255,0.6)' }}>采样率 (每秒几帧)</label>
-              <input 
-                type="number" 
-                min="0.1" 
-                max="10.0" 
-                step="0.1" 
-                value={sampleRate} 
-                onChange={(e) => setSampleRate(e.target.value)} 
-                className="input-field" 
+              <input
+                type="number"
+                min="0.1"
+                max="10.0"
+                step="0.1"
+                value={sampleRate}
+                onChange={(e) => setSampleRate(e.target.value)}
+                className="input-field"
                 style={{ fontSize: '11px', height: '24px', padding: '0 4px', background: '#0e121a', border: '1px solid rgba(255,255,255,0.08)', color: '#fff' }}
               />
             </div>
@@ -168,14 +240,14 @@ export default function VideoTaskPanel({
           {extractMethod === 'motion' && (
             <div className="flex-column gap-5">
               <label style={{ fontSize: '10px', color: 'rgba(255,255,255,0.6)' }}>动能突变阀值: {motionThreshold}%</label>
-              <input 
-                type="range" 
-                min="0.5" 
-                max="20.0" 
-                step="0.5" 
-                value={motionThreshold} 
-                onChange={(e) => setMotionThreshold(parseFloat(e.target.value))} 
-                className="cyber-range-slider" 
+              <input
+                type="range"
+                min="0.5"
+                max="20.0"
+                step="0.5"
+                value={motionThreshold}
+                onChange={(e) => setMotionThreshold(parseFloat(e.target.value))}
+                className="cyber-range-slider"
               />
             </div>
           )}
@@ -189,6 +261,18 @@ export default function VideoTaskPanel({
           >
             <span>{importing ? '⏳ 抽帧数据落库中...' : '🎬 一键抽帧导入图片大盘'}</span>
           </button>
+
+          {importing && (
+            <div style={{ marginTop: '8px', padding: '6px', background: 'rgba(255,255,255,0.01)', border: '1px solid rgba(255,255,255,0.03)', borderRadius: '4px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '9px', color: 'rgba(255,255,255,0.6)', marginBottom: '3px', fontFamily: 'monospace' }}>
+                <span style={{ textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap', maxWidth: '180px' }}>{importStatusMessage || '正在切帧预标注...'}</span>
+                <span style={{ color: 'var(--accent-color)', fontWeight: 'bold' }}>{importProgress}%</span>
+              </div>
+              <div className="shimmer-placeholder" style={{ height: '4px', background: 'rgba(255,255,255,0.03)', borderRadius: '2px', overflow: 'hidden' }}>
+                <div style={{ width: `${importProgress}%`, height: '100%', background: 'var(--accent-color)', boxShadow: '0 0 6px var(--accent-color)', transition: 'width 0.3s ease-out' }} />
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -206,7 +290,7 @@ export default function VideoTaskPanel({
           ))}
         </select>
       </div>
-      
+
       <div className="processor-video-action-row">
         <span className="processor-video-import-hint">直接导入本地 file：</span>
         <input

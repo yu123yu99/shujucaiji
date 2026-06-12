@@ -2,8 +2,16 @@ import time
 import threading
 from typing import Dict, Tuple, Callable, Any
 from fastapi import Request, HTTPException
-from src.config.config_manager import ConfigManager
 from src.config.redis_client import get_redis_client
+from src.runtime.dependencies import get_runtime_config
+
+
+def _get_request_config(request: Request):
+    app = getattr(request, "app", None)
+    state = getattr(app, "state", None)
+    config = getattr(state, "config", None)
+    return config if config is not None else get_runtime_config()
+
 
 class RateLimiter:
     """
@@ -18,7 +26,7 @@ class RateLimiter:
         self._lock = threading.Lock()
 
     def __call__(self, request: Request):
-        config = ConfigManager()
+        config = _get_request_config(request)
         enabled = config.get("server.rate_limit.enabled", True)
         if not enabled:
             return
@@ -58,10 +66,10 @@ class RateLimiter:
                 # 设置网络自动生存期以防止内存无限增长
                 pipe.expire(key, 65)
                 _, current_count, _, _ = pipe.execute()
-                
+
                 if current_count >= allowed_limit:
                     raise HTTPException(
-                        status_code=429, 
+                        status_code=429,
                         detail=f"Too Many Requests. Rate limit exceeded ({allowed_limit}/min). Please slow down."
                     )
                 return
@@ -98,12 +106,12 @@ class CircuitBreaker:
         self._lock = threading.Lock()
 
     def __call__(self, func: Callable, *args, **kwargs) -> Any:
-        config = ConfigManager()
+        config = get_runtime_config()
         threshold = int(config.get("models.api.rate_limit.circuit_threshold", 5))
         timeout = float(config.get("models.api.rate_limit.circuit_timeout", 60.0))
-        
+
         now = time.time()
-        
+
         with self._lock:
             # 1. 如果是 OPEN 状态，检查是否过了冷却时间
             if self.state == "OPEN":
@@ -121,7 +129,7 @@ class CircuitBreaker:
         # 2. 执行目标 API 调用
         try:
             result = func(*args, **kwargs)
-            
+
             with self._lock:
                 if self.state == "HALF_OPEN":
                     print(f"[CircuitBreaker - {self.name}] Entering CLOSED state. Connection restored.")
@@ -132,7 +140,7 @@ class CircuitBreaker:
             with self._lock:
                 self.failure_count += 1
                 self.last_failure_time = time.time()
-                
+
                 # 如果失败次数达到阈值，切换至 OPEN 状态
                 if self.state in ("CLOSED", "HALF_OPEN") and self.failure_count >= threshold:
                     self.state = "OPEN"

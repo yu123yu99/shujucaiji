@@ -1,126 +1,23 @@
-import React, { useRef, useEffect, useState } from 'react';
+import { useRef, useEffect, useState, useCallback } from 'react';
 import { gsap } from 'gsap';
 import { apiService } from '../services/api';
-import { projectCameraToLidar } from './calibration';
 import * as THREE from 'three';
 import ConsensusDiagnosticsHUD from './ConsensusDiagnosticsHUD';
 
-// HTML5 IndexedDB 点云二级离线持久化缓存助手
-const openLidarDB = () => {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open('LidarCacheDB', 1);
-    request.onupgradeneeded = (e) => {
-      const db = e.target.result;
-      if (!db.objectStoreNames.contains('pointclouds')) {
-        db.createObjectStore('pointclouds', { keyPath: 'imageId' });
-      }
-    };
-    request.onsuccess = (e) => resolve(e.target.result);
-    request.onerror = (e) => reject(e.target.error);
-  });
-};
+// 导入解耦工具方法以满足模块化和 SRP 原则，消除上帝组件代码堆叠
+import { getCachedPointCloud, setCachedPointCloud } from '../utils/lidarCache';
+import { calculatePredictedPath as calculatePredictedPathUtil } from '../utils/kalmanPredictor';
+import { runRansacGroundSegmentation as runRansacGroundSegmentationUtil } from '../utils/ransac';
+import { generateRawPointCloudArrayBuffer as generateRawPointCloudArrayBufferUtil } from '../utils/lidarSimulator';
+import { calculateSnappedSizeAndPos as calculateSnappedSizeAndPosUtil } from '../utils/lidarGeometry';
 
-const getCachedPointCloud = async (imageId) => {
-  try {
-    const db = await openLidarDB();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction('pointclouds', 'readonly');
-      const store = tx.objectStore('pointclouds');
-      const req = store.get(imageId);
-      req.onsuccess = () => resolve(req.result ? req.result.points : null);
-      req.onerror = () => reject(req.error);
-    });
-  } catch (err) {
-    console.warn("IndexedDB read error:", err);
-    return null;
-  }
-};
+// 导入解耦的着色器配置以满足模块化和 SRP 原则
+import LidarCalibrationPanel from './LidarCalibrationPanel';
+import { useLidarCollaboration } from '../hooks/useLidarCollaboration';
+import { useOrtWebFitting } from '../hooks/useOrtWebFitting';
+import { LidarBBoxManualTuningPanel, LidarPointCloudFilterPanel } from './Lidar3DControlPanel';
 
-const setCachedPointCloud = async (imageId, points) => {
-  try {
-    const db = await openLidarDB();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction('pointclouds', 'readwrite');
-      const store = tx.objectStore('pointclouds');
-      const req = store.put({ imageId, points, timestamp: Date.now() });
-      req.onsuccess = () => resolve();
-      req.onerror = () => reject(req.error);
-    });
-  } catch (err) {
-    console.warn("IndexedDB write error:", err);
-  }
-};
-
-// WebGL 顶点着色器
-const VERTEX_SHADER_SOURCE = `
-  attribute vec4 a_Position; // x, y, z, intensity
-  uniform mat4 u_ViewMatrix;
-  uniform float u_Zoom;
-  uniform float u_Distance;
-  uniform float u_Width;
-  uniform float u_Height;
-  varying float v_Depth;
-  varying float v_Intensity;
-  varying float v_HeightVal;
-  void main() {
-      // 先进行雷达世界坐标系的视角矩阵变换
-      vec4 pos = u_ViewMatrix * vec4(a_Position.xyz, 1.0);
-      float zDist = pos.z + u_Distance;
-      v_Depth = pos.z;
-      v_Intensity = a_Position.w;
-      v_HeightVal = a_Position.z;
-      
-      if (zDist > 0.1) {
-          float factor = u_Zoom / zDist;
-          float xProj = pos.x * factor / (u_Width / 2.0);
-          float yProj = -pos.y * factor / (u_Height / 2.0);
-          gl_Position = vec4(xProj, yProj, -pos.z / 100.0, 1.0);
-          // 粒子根据距离远近大小自适应
-          gl_PointSize = max(1.5, (1.8 - pos.z * 0.15) * 4.2);
-      } else {
-          gl_Position = vec4(-2.0, -2.0, -2.0, 1.0);
-          gl_PointSize = 0.0;
-      }
-  }
-`;
-
-// WebGL 片元着色器 (荧光霓虹冷光粒子发光效果)
-const FRAGMENT_SHADER_SOURCE = `
-  precision mediump float;
-  varying float v_Depth;
-  varying float v_Intensity;
-  varying float v_HeightVal;
-  uniform int u_ColorMode; // 0: depth, 1: height
-  void main() {
-      // 霓虹冷光粒子发光效果：计算距离中心点的距离，边缘渐变透明，呈现光斑特效
-      float distToCenter = length(gl_PointCoord - vec2(0.5));
-      if (distToCenter > 0.5) discard;
-      float alpha = (1.0 - distToCenter * 2.0) * 0.9;
-      
-      vec3 color;
-      if (u_ColorMode == 0) {
-          // 深度距离透视着色：HSL 变幻
-          float dist = sqrt(v_Depth * v_Depth);
-          float t = clamp((dist - 0.5) / 5.5, 0.0, 1.0);
-          // 霓虹冷光蓝青色到紫罗兰色的梦幻过渡
-          color = mix(vec3(0.0, 0.95, 1.0), vec3(0.68, 0.0, 1.0), t);
-      } else {
-          // 高度着色
-          if (v_HeightVal > 0.0) {
-              color = vec3(0.96, 0.26, 0.26); // 荧光橙红
-          } else if (v_HeightVal > -0.8) {
-              color = vec3(0.98, 0.8, 0.08); // 萤草黄
-          } else if (v_HeightVal > -1.4) {
-              color = vec3(0.13, 0.85, 0.35); // 莹绿色
-          } else {
-              color = vec3(0.0, 0.75, 0.95); // 冰河蓝
-          }
-      }
-      gl_FragColor = vec4(color, alpha * v_Intensity);
-  }
-`;
-
-export default function LidarPoint3DViewer({ 
+export default function LidarPoint3DViewer({
   showToast,
   boxPos: extBoxPos,
   setBoxPos: extSetBoxPos,
@@ -178,6 +75,8 @@ export default function LidarPoint3DViewer({
   });
   const calibration = extCalibration !== undefined ? extCalibration : localCalibration;
   const setCalibration = extSetCalibration !== undefined ? extSetCalibration : setLocalCalibration;
+  const calibrationRef = useRef(calibration);
+  calibrationRef.current = calibration;
   const [currentTheme, setCurrentTheme] = useState(document.body.getAttribute('data-theme') || 'dark');
   const [showCalibPanel, setShowCalibPanel] = useState(false);
 
@@ -200,24 +99,30 @@ export default function LidarPoint3DViewer({
       );
     }
   }, [showCalibPanel]);
-  
+
   // 3D 视角状态
   const [rotX, setRotX] = useState(0.5); // 绕 X 轴旋转角度 (仰角)
   const [rotY, setRotY] = useState(0.8); // 绕 Y 轴旋转角度 (方位角)
   const [zoom, setZoom] = useState(300); // 缩放比例
   const [distance, setDistance] = useState(6.0); // 视角距离
-  
+
   // 3D Bounding Box 本地兜底状态
   const [localBoxPos, setLocalBoxPos] = useState({ x: 0.0, y: 0.0, z: -0.5 });
   const [localBoxSize, setLocalBoxSize] = useState({ w: 1.2, h: 2.2, d: 1.5 });
   const [localBoxYaw, setLocalBoxYaw] = useState(0.3); // 偏航角
-  
+
   const boxPos = extBoxPos !== undefined ? extBoxPos : localBoxPos;
   const setBoxPos = extSetBoxPos !== undefined ? extSetBoxPos : setLocalBoxPos;
   const boxSize = extBoxSize !== undefined ? extBoxSize : localBoxSize;
   const setBoxSize = extSetBoxSize !== undefined ? extSetBoxSize : setLocalBoxSize;
   const boxYaw = extBoxYaw !== undefined ? extBoxYaw : localBoxYaw;
   const setBoxYaw = extSetBoxYaw !== undefined ? extSetBoxYaw : setLocalBoxYaw;
+  const boxPosRef = useRef(boxPos);
+  const boxSizeRef = useRef(boxSize);
+  const boxYawRef = useRef(boxYaw);
+  boxPosRef.current = boxPos;
+  boxSizeRef.current = boxSize;
+  boxYawRef.current = boxYaw;
 
   // 选项 B：CTRV 卡尔曼预测控制器状态 (100% 连动滑块调节)
   const [kalmanModelType, setKalmanModelType] = useState('ctrv'); // 'ca' | 'ctrv'
@@ -229,63 +134,41 @@ export default function LidarPoint3DViewer({
   const [accelerationLong, setAccelerationLong] = useState(0.0); // 纵向加速度 m/s^2
 
   // 卡尔曼时序外推轨迹仿真与平滑估算器 (物理极速响应)
-  const calculatePredictedPath = () => {
-    const path = [];
-    let currentX = boxPos.x;
-    let currentY = boxPos.y;
-    let currentZ = boxPos.z;
-    let currentYaw = boxYaw;
-    let P = 1.0;
-    const dt = 0.2; // 时间步长 0.2s
-    
-    // 随步数不确定性协方差膨胀，不确定性协方差 P_cov 从 0.2 开始累积
-    let P_cov = 0.2;
-    const scale = 0.45; // 不确定度半径缩放系数
-
-    for (let step = 1; step <= predictSteps; step++) {
-      const P_pred = P + processNoiseQ;
-      const K_gain = P_pred / (P_pred + measurementNoiseR);
-      P = (1.0 - K_gain) * P_pred;
-      
-      P_cov = P_cov + processNoiseQ;
-      const R_k = Math.sqrt(P_cov) * scale;
-
-      if (kalmanModelType === 'ctrv') {
-        const speed = Math.hypot(velocityLong, velocityLat);
-        const yawRate = 0.15 * (1.0 - K_gain);
-        if (Math.abs(yawRate) > 1e-4) {
-          currentX += (speed / yawRate) * (Math.sin(currentYaw + yawRate * dt) - Math.sin(currentYaw));
-          currentY += (speed / yawRate) * (-Math.cos(currentYaw + yawRate * dt) + Math.cos(currentYaw));
-        } else {
-          currentX += speed * Math.cos(currentYaw) * dt;
-          currentY += speed * Math.sin(currentYaw) * dt;
-        }
-        currentYaw += yawRate * dt;
-      } else {
-        const vX = velocityLong * Math.cos(currentYaw) - velocityLat * Math.sin(currentYaw);
-        const vY = velocityLong * Math.sin(currentYaw) + velocityLat * Math.cos(currentYaw);
-        const aX = accelerationLong * Math.cos(currentYaw);
-        const aY = accelerationLong * Math.sin(currentYaw);
-        currentX += vX * dt + 0.5 * aX * dt * dt;
-        currentY += vY * dt + 0.5 * aY * dt * dt;
-      }
-      currentZ += 0.05 * Math.sin(step * 0.8) * K_gain;
-
-      path.push({ x: currentX, y: currentY, z: currentZ, R_k, step });
-    }
-    return path;
-  };
+  const calculatePredictedPath = useCallback(() => {
+    return calculatePredictedPathUtil({
+      boxPos,
+      boxYaw,
+      predictSteps,
+      processNoiseQ,
+      measurementNoiseR,
+      kalmanModelType,
+      velocityLong,
+      velocityLat,
+      accelerationLong
+    });
+  }, [
+    boxPos,
+    boxYaw,
+    predictSteps,
+    processNoiseQ,
+    measurementNoiseR,
+    kalmanModelType,
+    velocityLong,
+    velocityLat,
+    accelerationLong
+  ]);
 
   // 3D 标注框本地平滑缓冲状态，用于 GSAP 阻尼缓动过渡，呈现气压避震器般的平滑特效
   const [smoothBoxPos, setSmoothBoxPos] = useState(boxPos);
   const [smoothBoxSize, setSmoothBoxSize] = useState(boxSize);
   const [smoothBoxYaw, setSmoothBoxYaw] = useState(boxYaw);
+  const smoothBoxPosRef = useRef(boxPos);
+  const smoothBoxSizeRef = useRef(boxSize);
+  const smoothBoxYawRef = useRef(boxYaw);
 
   // 3D 标注框位置 (Position) 阻尼反馈
-  const MAX_POINTS = 120000;
-  const sharedVertexDataRef = useRef(new Float32Array(MAX_POINTS * 4));
   useEffect(() => {
-    const targets = { x: smoothBoxPos.x, y: smoothBoxPos.y, z: smoothBoxPos.z };
+    const targets = { ...smoothBoxPosRef.current };
     gsap.to(targets, {
       x: boxPos.x,
       y: boxPos.y,
@@ -294,14 +177,16 @@ export default function LidarPoint3DViewer({
       ease: "power2.out",
       overwrite: "auto",
       onUpdate: () => {
-        setSmoothBoxPos({ x: targets.x, y: targets.y, z: targets.z });
+        const next = { x: targets.x, y: targets.y, z: targets.z };
+        smoothBoxPosRef.current = next;
+        setSmoothBoxPos(next);
       }
     });
   }, [boxPos.x, boxPos.y, boxPos.z]);
 
   // 3D 标注框尺寸 (Size) 阻尼反馈
   useEffect(() => {
-    const targets = { w: smoothBoxSize.w, h: smoothBoxSize.h, d: smoothBoxSize.d };
+    const targets = { ...smoothBoxSizeRef.current };
     gsap.to(targets, {
       w: boxSize.w,
       h: boxSize.h,
@@ -310,27 +195,30 @@ export default function LidarPoint3DViewer({
       ease: "power2.out",
       overwrite: "auto",
       onUpdate: () => {
-        setSmoothBoxSize({ w: targets.w, h: targets.h, d: targets.d });
+        const next = { w: targets.w, h: targets.h, d: targets.d };
+        smoothBoxSizeRef.current = next;
+        setSmoothBoxSize(next);
       }
     });
   }, [boxSize.w, boxSize.h, boxSize.d]);
 
   // 3D 标注框偏航角 (Yaw) 阻尼反馈
   useEffect(() => {
-    const targets = { yaw: smoothBoxYaw };
-    
+    const currentYaw = smoothBoxYawRef.current;
+    const targets = { yaw: currentYaw };
+
     // 解决 -PI 到 PI 跨越时的插值抖动与死角
     let targetYaw = boxYaw;
-    let diff = targetYaw - smoothBoxYaw;
+    let diff = targetYaw - currentYaw;
     while (diff < -Math.PI) {
       targetYaw += 2 * Math.PI;
-      diff = targetYaw - smoothBoxYaw;
+      diff = targetYaw - currentYaw;
     }
     while (diff > Math.PI) {
       targetYaw -= 2 * Math.PI;
-      diff = targetYaw - smoothBoxYaw;
+      diff = targetYaw - currentYaw;
     }
-    
+
     gsap.to(targets, {
       yaw: targetYaw,
       duration: 0.2, // 旋转稍缓，更有质感
@@ -341,6 +229,7 @@ export default function LidarPoint3DViewer({
         // 维持在 [-PI, PI] 范围内
         while (y > Math.PI) y -= 2 * Math.PI;
         while (y < -Math.PI) y += 2 * Math.PI;
+        smoothBoxYawRef.current = y;
         setSmoothBoxYaw(y);
       }
     });
@@ -348,10 +237,16 @@ export default function LidarPoint3DViewer({
 
   // 在切换图片帧时，无阻尼直接重置平滑状态，防止历史框发生慢速漂移
   useEffect(() => {
-    setSmoothBoxPos(boxPos);
-    setSmoothBoxSize(boxSize);
-    setSmoothBoxYaw(boxYaw);
-  }, [imageId]);
+    const nextPos = boxPosRef.current;
+    const nextSize = boxSizeRef.current;
+    const nextYaw = boxYawRef.current;
+    smoothBoxPosRef.current = nextPos;
+    smoothBoxSizeRef.current = nextSize;
+    smoothBoxYawRef.current = nextYaw;
+    setSmoothBoxPos(nextPos);
+    setSmoothBoxSize(nextSize);
+    setSmoothBoxYaw(nextYaw);
+  }, [imageId, setBoxPos, setBoxSize, setBoxYaw]);
 
   // 下游 ONNX 感知模型推理与高精 3D IoU 评估套件状态
   const [predBox, setPredBox] = useState(null);
@@ -377,25 +272,42 @@ export default function LidarPoint3DViewer({
   const [minIntensity, setMinIntensity] = useState(0.0); // 反射率低通滤波阈值
   const [intensitySizeScale, setIntensitySizeScale] = useState(0.5); // 反射率对点大小的影响因子
   const [intensityBlend, setIntensityBlend] = useState(0.3); // 反射率颜色混合因子
-  
-  // 选项 A & C：多人 WebSocket 协作与 ORT-Web 端侧推理相关的状态与 Refs
-  const [lockedBBoxes, setLockedBBoxes] = useState({}); // 记录被其他标注员占用的 BBox 实体锁: { [box_id]: username }
-  const [isLockedByOther, setIsLockedByOther] = useState(false);
-  const [lockedByUsername, setLockedByUsername] = useState('');
-  const myUsername = useRef(`Annotator_${Math.floor(1000 + Math.random() * 9000)}`).current;
-  const wsRef = useRef(null);
 
-  const [ortLoaded, setOrtLoaded] = useState(false);
-  const [ortLoading, setOrtLoading] = useState(false);
-  const ortSessionRef = useRef(null);
+  const myUsername = useRef(`Annotator_${Math.floor(1000 + Math.random() * 9000)}`).current;
+
+  // 选项 A：多人实时协作 WebSocket 协作状态管理与分布式实体锁
+  const {
+    lockedBBoxes,
+    isLockedByOther,
+    lockedByUsername,
+    sendBBoxMovement,
+    lockBBoxEntity,
+    unlockBBoxEntity
+  } = useLidarCollaboration({
+    imageId,
+    myUsername,
+    showToast,
+    setBoxPos,
+    setBoxSize,
+    setBoxYaw,
+    threeRef,
+    setIsDragging
+  });
+
+  // 选项 C：端侧 ONNX Runtime Web 懒加载及推理引擎初始化
+  const {
+    ortLoaded,
+    ortLoading,
+    runOrtWebFitting
+  } = useOrtWebFitting({ showToast });
 
   const [xMin, setXMin] = useState(-4.0);
   const [xMax, setXMax] = useState(4.0);
-  const [yMin, setYMin] = useState(-4.0);
-  const [yMax, setYMax] = useState(4.0);
-  const [zMin, setZMin] = useState(-2.0);
-  const [zMax, setZMax] = useState(2.0);
-  
+  const [yMin] = useState(-4.0);
+  const [yMax] = useState(4.0);
+  const [zMin] = useState(-2.0);
+  const [zMax] = useState(2.0);
+
   // 原始模拟生成的点云（提供过滤的基础集）
   const [originalPoints, setOriginalPoints] = useState([]);
   const [isProcessing, setIsProcessing] = useState(false);
@@ -409,131 +321,24 @@ export default function LidarPoint3DViewer({
   const [showMonitorPanel, setShowMonitorPanel] = useState(true); // 3D三视图联动监视器折叠控制状态
 
   // WebGL 状态管理引用（引入双缓冲与常驻显存优化）
-  const glRef = useRef(null);
-  const programRef = useRef(null);
-  const bufferRef = useRef(null);
-  const activeBufferRef = useRef(null);
-  const backBufferRef = useRef(null);
-  const lastPointsRef = useRef(null);
-  const lastHideGroundRef = useRef(null);
-  const lastPerformanceModeRef = useRef(null);
-  const lastDistanceRef = useRef(null);
-  const vertexCountRef = useRef(0);
-
   // 三视图已完全重构为 Three.js WebGL 3D 正交投影视角，共享核心 Scene，无缝联动
   // 平面拟合 RANSAC 算法 (融入 CPU 帧率防护罩与自适应降采样)
   const runRansacGroundSegmentation = (pts, iterations = 60, threshold = 0.15) => {
-    if (pts.length < 3) return { groundIndices: new Set(), plane: [0, 0, 1, 1.5] };
-    
-    // CPU 帧率防护：对于特大点云，在 CPU 端等间距抽样至 4000 点以下再进行 RANSAC 平面拟合，将运算开销控制在毫秒级
-    const isLargeData = pts.length > 8000;
-    const processPts = isLargeData 
-      ? pts.filter((_, idx) => idx % Math.ceil(pts.length / 4000) === 0)
-      : pts;
-      
-    let bestPlane = [0, 0, 1, 1.5]; 
-    let maxInliers = 0;
-    let bestInliers = new Set();
-    
-    for (let i = 0; i < iterations; i++) {
-      const idx1 = Math.floor(Math.random() * processPts.length);
-      let idx2 = Math.floor(Math.random() * processPts.length);
-      let idx3 = Math.floor(Math.random() * processPts.length);
-      while (idx2 === idx1) idx2 = Math.floor(Math.random() * processPts.length);
-      while (idx3 === idx1 || idx3 === idx2) idx3 = Math.floor(Math.random() * processPts.length);
-      
-      const p1 = processPts[idx1];
-      const p2 = processPts[idx2];
-      const p3 = processPts[idx3];
-      
-      const A = (p2.y - p1.y) * (p3.z - p1.z) - (p2.z - p1.z) * (p3.y - p1.y);
-      const B = (p2.z - p1.z) * (p3.x - p1.x) - (p2.x - p1.x) * (p3.z - p1.z);
-      const C = (p2.x - p1.x) * (p3.y - p1.y) - (p2.y - p1.y) * (p3.x - p1.x);
-      const D = -(A * p1.x + B * p1.y + C * p1.z);
-      
-      const len = Math.sqrt(A * A + B * B + C * C);
-      if (len === 0) continue;
-      
-      const normalA = A / len;
-      const normalB = B / len;
-      const normalC = C / len;
-      const normalD = D / len;
-      
-      if (Math.abs(normalC) < 0.8) continue;
-      
-      let inliers = new Set();
-      // 这里依旧在大点云上评估 inliers 以保障平面法线掩膜的完整性
-      for (let j = 0; j < pts.length; j++) {
-        const p = pts[j];
-        const dist = Math.abs(normalA * p.x + normalB * p.y + normalC * p.z + normalD);
-        if (dist < threshold) {
-          inliers.add(j);
-        }
-      }
-      
-      if (inliers.size > maxInliers) {
-        maxInliers = inliers.size;
-        bestInliers = inliers;
-        bestPlane = [normalA, normalB, normalC, normalD];
-      }
-    }
-    return { groundIndices: bestInliers, plane: bestPlane };
+    return runRansacGroundSegmentationUtil(pts, iterations, threshold);
   };
 
   // 1. 模拟生成原始雷达点云二进制字节流 (用于仿真服务器 ArrayBuffer 二进制流数据)
   const generateRawPointCloudArrayBuffer = (id) => {
-    const pointsList = [];
-    const idFactor = (id % 5) * 0.1;
-    
-    // 地面点 (Z = -1.5)
-    for (let x = -4; x <= 4; x += 0.4) {
-      for (let y = -4; y <= 4; y += 0.4) {
-        pointsList.push(x, y, -1.5, 0.3 + Math.random() * 0.2);
-      }
-    }
-    // 障碍物点（中心位置因 id 发生微移，展示多帧差异）
-    const cx = 0.2 + idFactor;
-    const cy = 2.0;
-    const cz = -0.5;
-    const carW = 1.0, carH = 2.0, carD = 1.2;
-    const cosY = Math.cos(0.3);
-    const sinY = Math.sin(0.3);
-    
-    for (let i = 0; i < 600; i++) {
-      const u = Math.random() - 0.5;
-      const v = Math.random() - 0.5;
-      const w = Math.random() - 0.5;
-      
-      const localX = u * carW;
-      const localY = v * carH;
-      const localZ = w * carD;
-      
-      const worldX = cx + (localX * cosY - localY * sinY);
-      const worldY = cy + (localX * sinY + localY * cosY);
-      const worldZ = cz + localZ;
-      
-      pointsList.push(worldX, worldY, worldZ, 0.7 + Math.random() * 0.3);
-    }
-    
-    // LiDAR rings
-    for (let r = 1.0; r < 5.0; r += 0.8) {
-      const ringPointsCount = Math.floor(r * 40);
-      for (let angle = 0; angle < Math.PI * 2; angle += (Math.PI * 2) / ringPointsCount) {
-        pointsList.push(Math.cos(angle) * r, Math.sin(angle) * r, -1.5 + Math.sin(r * 2) * 0.05, 0.4);
-      }
-    }
-    
-    const floatArr = new Float32Array(pointsList);
-    return floatArr.buffer;
+    return generateRawPointCloudArrayBufferUtil(id);
   };
 
   // 1.1 激光雷达点云离线预载与 Web Worker 并发解析
   useEffect(() => {
     if (!imageId) return;
-    
+
     let isMounted = true;
     const worker = new Worker('/pointcloud_worker.js');
-    
+
     const loadPointCloud = async (targetId, isPreload = false) => {
       // A. 优先尝试从本地 IndexedDB 缓存读取已解析数据
       const cached = await getCachedPointCloud(targetId);
@@ -544,10 +349,10 @@ export default function LidarPoint3DViewer({
         }
         return;
       }
-      
+
       // B. 缓存未命中，在后台 Worker 中进行并发直通滤波与体素压缩解压
       const buffer = generateRawPointCloudArrayBuffer(targetId);
-      
+
       worker.onmessage = (e) => {
         const { status, points: parsedPoints, error } = e.data;
         if (status === 'success') {
@@ -561,7 +366,7 @@ export default function LidarPoint3DViewer({
           console.error("[Lidar Worker] Parallel decompression failed:", error);
         }
       };
-      
+
       worker.postMessage({
         data: buffer,
         voxelSize: voxelSize,
@@ -574,27 +379,27 @@ export default function LidarPoint3DViewer({
         minIntensity: minIntensity
       });
     };
-    
+
     const preloadNextFrames = (currentId) => {
       const nextId1 = parseInt(currentId) + 1;
       const nextId2 = parseInt(currentId) + 2;
-      
+
       // 延迟预载，防止抢占主渲染线程
       setTimeout(() => {
         loadPointCloud(nextId1, true);
         loadPointCloud(nextId2, true);
       }, 500);
     };
-    
+
     // 执行当前图像帧点云获取
     loadPointCloud(imageId);
-    
+
     // 入场动效
     gsap.fromTo(containerRef.current,
       { opacity: 0, scale: 0.97 },
       { opacity: 1, scale: 1, duration: 0.5, ease: "power2.out" }
     );
-    
+
     return () => {
       isMounted = false;
       worker.terminate();
@@ -618,362 +423,17 @@ export default function LidarPoint3DViewer({
       }
     };
     loadLidarAnnotations();
-  }, [imageId]);
+  }, [imageId, setBoxPos, setBoxSize, setBoxYaw]);
 
-  // 选项 A：多人实时协作 WebSocket 广播与锁机制
-  useEffect(() => {
-    if (!imageId) return;
-    
-    // 建立 WebSocket 协作长连接
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${protocol}//${window.location.host}/ws`;
-    const ws = new WebSocket(wsUrl);
-    wsRef.current = ws;
-
-    ws.onopen = () => {
-      console.log("[Collaboration WS] WebSocket channel connected successfully.");
-      // 发送心跳包
-      const pingInterval = setInterval(() => {
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ event: 'ping' }));
-        }
-      }, 20000);
-      ws._pingInterval = pingInterval;
-    };
-
-    ws.onmessage = (event) => {
-      try {
-        const msg = JSON.parse(event.data);
-        if (msg.image_id !== parseInt(imageId)) return; // 仅过滤并处理当前图片帧
-
-        // 1. 处理加锁失败事件（必须在 username 过滤之前）
-        if (msg.event === 'lock_failed') {
-          const lockedBy = msg.locked_by || 'Other';
-          setLockedBBoxes(prev => ({ ...prev, [msg.box_id]: lockedBy }));
-          if (msg.box_id === 'default_box') {
-            setIsLockedByOther(true);
-            setLockedByUsername(lockedBy);
-            showToast(`⚠️ 抢锁失败！标注员 ${lockedBy} 已提前占有该实体的分布式租约锁`, "warning");
-            
-            // 强制取消拖拽与还原位置状态，实现优雅的并发自愈
-            threeRef.current.selectedAxis = null;
-            threeRef.current.activeViewType = null;
-            setIsDragging(false);
-            if (threeRef.current.initialBoxPos) setBoxPos({ ...threeRef.current.initialBoxPos });
-            if (threeRef.current.initialBoxSize) setBoxSize({ ...threeRef.current.initialBoxSize });
-            if (threeRef.current.initialBoxYaw !== undefined) setBoxYaw(threeRef.current.initialBoxYaw);
-          }
-          return;
-        }
-
-        if (msg.username === myUsername) return; // 过滤掉由自己广播的事件
-
-        if (msg.event === 'lock_bbox_entity') {
-          const bId = msg.box_id || 'default_box';
-          setLockedBBoxes(prev => ({ ...prev, [bId]: msg.username }));
-          if (bId === 'default_box') {
-            setIsLockedByOther(true);
-            setLockedByUsername(msg.username);
-            showToast(`🔒 标注员 ${msg.username} 正在编辑此帧，该实体锁已被抢占`, "info");
-          }
-        } else if (msg.event === 'unlock_bbox_entity') {
-          const bId = msg.box_id || 'default_box';
-          setLockedBBoxes(prev => {
-            const next = { ...prev };
-            delete next[bId];
-            return next;
-          });
-          if (bId === 'default_box') {
-            setIsLockedByOther(false);
-            setLockedByUsername('');
-            showToast(`🔓 实体锁定已解除，您可以继续编辑`, "success");
-          }
-        } else if (msg.event === 'lock_bbox') {
-          setIsLockedByOther(true);
-          setLockedByUsername(msg.username);
-          showToast(`🔒 标注员 ${msg.username} 正在编辑此帧，当前已被临时锁定`, "info");
-        } else if (msg.event === 'unlock_bbox') {
-          setIsLockedByOther(false);
-          setLockedByUsername('');
-          showToast(`🔓 协作锁定已解除，您可以继续编辑`, "success");
-        } else if (msg.event === 'move_bbox') {
-          // 阻尼同步移动位置
-          if (msg.box_pos) setBoxPos(msg.box_pos);
-          if (msg.box_size) setBoxSize(msg.box_size);
-          if (msg.box_yaw !== undefined) setBoxYaw(msg.box_yaw);
-        }
-      } catch (err) {
-        console.error("[Collaboration WS] Error handling collaborative message:", err);
-      }
-    };
-
-    ws.onclose = () => {
-      console.log("[Collaboration WS] WebSocket disconnected.");
-      if (ws._pingInterval) clearInterval(ws._pingInterval);
-    };
-
-    return () => {
-      if (ws._pingInterval) clearInterval(ws._pingInterval);
-      ws.close();
-      setIsLockedByOther(false);
-      setLockedByUsername('');
-    };
-  }, [imageId]);
-
-  // 选项 C：端侧 ONNX Runtime Web 懒加载及推理引擎初始化
-  const loadOrtSession = async () => {
-    try {
-      if (!window.ort) return;
-      console.log("[ORT-Web] Initializing local fitted OBB session...");
-      // 启用 WebGL 执行器实现 GPU 硬件加速
-      const session = await window.ort.InferenceSession.create('/models/bbox_fitter.onnx', {
-        executionProviders: ['webgl', 'wasm']
-      });
-      ortSessionRef.current = session;
-      console.log("[ORT-Web] Local OBB fitting model loaded successfully.");
-    } catch (err) {
-      console.error("[ORT-Web] Failed to create inference session:", err);
-    }
-  };
-
-  useEffect(() => {
-    if (window.ort) {
-      setOrtLoaded(true);
-      loadOrtSession();
-      return;
-    }
-    
-    setOrtLoading(true);
-    const script = document.createElement('script');
-    script.src = 'https://cdn.jsdelivr.net/npm/onnxruntime-web/dist/ort.min.js';
-    script.async = true;
-    script.onload = () => {
-      setOrtLoaded(true);
-      setOrtLoading(false);
-      loadOrtSession();
-    };
-    script.onerror = () => {
-      console.error("[ORT-Web] Failed to load ort.js CDN resource.");
-      setOrtLoading(false);
-    };
-    document.body.appendChild(script);
-  }, []);
-
-  // 执行端侧本地 WebGL 推理以拟合 BBox，零延迟响应
-  const runOrtWebFitting = async () => {
-    if (!window.ort || !ortSessionRef.current) {
-      showToast("ORT-Web 引擎或端侧拟合模型尚未就绪", "warning");
-      return;
-    }
-    if (!points || points.length === 0) {
-      showToast("当前视口内无有效点云数据，无法进行拟合", "warning");
-      return;
-    }
-
-    try {
-      // 1. 特征核算：提取点云重心及包围盒边界
-      let sumX = 0, sumY = 0, sumZ = 0;
-      let minX = Infinity, maxX = -Infinity;
-      let minY = Infinity, maxY = -Infinity;
-      let minZ = Infinity, maxZ = -Infinity;
-      
-      points.forEach(pt => {
-        sumX += pt.x; sumY += pt.y; sumZ += pt.z;
-        if (pt.x < minX) minX = pt.x; if (pt.x > maxX) maxX = pt.x;
-        if (pt.y < minY) minY = pt.y; if (pt.y > maxY) maxY = pt.y;
-        if (pt.z < minZ) minZ = pt.z; if (pt.z > maxZ) maxZ = pt.z;
-      });
-      
-      const cx = sumX / points.length;
-      const cy = sumY / points.length;
-      const cz = sumZ / points.length;
-      const dx = maxX - minX;
-      const dy = maxY - minY;
-      const dz = maxZ - minZ;
-      
-      let varSumX = 0, varSumY = 0, varSumZ = 0;
-      let inBoxCount = 0;
-      
-      const cosY = Math.cos(boxYaw);
-      const sinY = Math.sin(boxYaw);
-      
-      points.forEach(pt => {
-        varSumX += Math.pow(pt.x - cx, 2);
-        varSumY += Math.pow(pt.y - cy, 2);
-        varSumZ += Math.pow(pt.z - cz, 2);
-        
-        const lX = (pt.x - boxPos.x) * cosY + (pt.y - boxPos.y) * sinY;
-        const lY = -(pt.x - boxPos.x) * sinY + (pt.y - boxPos.y) * cosY;
-        const lZ = pt.z - boxPos.z;
-        if (Math.abs(lX) <= boxSize.w/2 && Math.abs(lY) <= boxSize.h/2 && Math.abs(lZ) <= boxSize.d/2) {
-          inBoxCount++;
-        }
-      });
-      
-      const varX = varSumX / points.length;
-      const varY = varSumY / points.length;
-      const varZ = varSumZ / points.length;
-      const countRatio = inBoxCount / points.length;
-      
-      // 2. 构造 10 维输入特征向量送入 ONNX 推理
-      const inputData = new Float32Array([cx, cy, cz, dx, dy, dz, countRatio, varX, varY, varZ]);
-      const tensorInput = new window.ort.Tensor('float32', inputData, [1, 10]);
-      
-      // 3. 执行推理预测
-      const outputMap = await ortSessionRef.current.run({ input_features: tensorInput });
-      const outputTensor = outputMap.fitted_bbox;
-      const outputData = outputTensor.data; // [x, y, z, w, l, h, yaw]
-      
-      const predX = outputData[0];
-      const predY = outputData[1];
-      const predZ = outputData[2];
-      const predW = Math.max(0.2, outputData[3]);
-      const predL = Math.max(0.2, outputData[4]);
-      const predH = Math.max(0.2, outputData[5]);
-      const predYaw = outputData[6];
-      
-      setBoxPos({ x: predX, y: predY, z: predZ });
-      setBoxSize({ w: predW, h: predL, d: predH });
-      setBoxYaw(predYaw);
-      
-      showToast("⚡ ORT-Web 端侧本地 WebGL 目标拟合成功！", "success");
-      
-      // 协作广播通知
-      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-        wsRef.current.send(JSON.stringify({
-          event: 'move_bbox',
-          image_id: parseInt(imageId),
-          box_pos: { x: predX, y: predY, z: predZ },
-          box_size: { w: predW, h: predL, d: predH },
-          box_yaw: predYaw,
-          username: myUsername
-        }));
-      }
-    } catch (err) {
-      console.error("[ORT-Web] Local fitting inference error:", err);
-      showToast(`端侧拟合失败: ${err.message}`, "error");
-    }
-  };
-
-  // 选项 B：自适应局部 OBB 三维障碍物表面磁吸算法函数
+  // 选项 B：自适应局部 OBB 三维障碍物表面磁吸算法函数 (由 lidarGeometry 统一接管)
   const calculateSnappedSizeAndPos = (axis, initSize, initPos, initYaw, delta) => {
-    const snapThreshold = parseFloat(calibration.snap_threshold || 0.25);
-    const cosY = Math.cos(initYaw);
-    const sinY = Math.sin(initYaw);
-    
-    let defaultProj = 0;
-    if (axis === 'handle_right' || axis === 'handle_left') {
-      defaultProj = delta.dot(new THREE.Vector3(cosY, sinY, 0));
-    } else if (axis === 'handle_front' || axis === 'handle_back') {
-      defaultProj = delta.dot(new THREE.Vector3(-sinY, cosY, 0));
-    } else if (axis === 'handle_top' || axis === 'handle_bottom') {
-      defaultProj = delta.dot(new THREE.Vector3(0, 0, 1));
-    }
-
-    if (!points || points.length === 0) {
-      return { proj: defaultProj, snapped: false };
-    }
-
-    const candidates = [];
-    const sizeHalfW = initSize.w / 2;
-    const sizeHalfH = initSize.h / 2;
-    const sizeHalfD = initSize.d / 2;
-
-    for (let i = 0; i < points.length; i++) {
-      const pt = points[i];
-      const dx = pt.x - initPos.x;
-      const dy = pt.y - initPos.y;
-      
-      const localX = dx * cosY + dy * sinY;
-      const localY = -dx * sinY + dy * cosY;
-      const localZ = pt.z - initPos.z;
-
-      // 判定是否落入当前表面的投影截面内
-      if (axis === 'handle_right' || axis === 'handle_left') {
-        if (Math.abs(localY) <= sizeHalfH + 0.15 && Math.abs(localZ) <= sizeHalfD + 0.15) {
-          candidates.push(localX);
-        }
-      } else if (axis === 'handle_front' || axis === 'handle_back') {
-        if (Math.abs(localX) <= sizeHalfW + 0.15 && Math.abs(localZ) <= sizeHalfD + 0.15) {
-          candidates.push(localY);
-        }
-      } else if (axis === 'handle_top' || axis === 'handle_bottom') {
-        if (Math.abs(localX) <= sizeHalfW + 0.15 && Math.abs(localY) <= sizeHalfH + 0.15) {
-          candidates.push(localZ);
-        }
-      }
-    }
-
-    if (candidates.length === 0) {
-      return { proj: defaultProj, snapped: false };
-    }
-
-    let targetEdge = 0;
-    let found = false;
-
-    if (axis === 'handle_right') {
-      const expectedEdge = sizeHalfW + defaultProj;
-      const nearPoints = candidates.filter(val => Math.abs(val - expectedEdge) <= snapThreshold);
-      if (nearPoints.length > 0) {
-        targetEdge = Math.max(...nearPoints);
-        found = true;
-      }
-    } else if (axis === 'handle_left') {
-      const expectedEdge = -sizeHalfW + defaultProj;
-      const nearPoints = candidates.filter(val => Math.abs(val - expectedEdge) <= snapThreshold);
-      if (nearPoints.length > 0) {
-        targetEdge = Math.min(...nearPoints);
-        found = true;
-      }
-    } else if (axis === 'handle_front') {
-      const expectedEdge = sizeHalfH + defaultProj;
-      const nearPoints = candidates.filter(val => Math.abs(val - expectedEdge) <= snapThreshold);
-      if (nearPoints.length > 0) {
-        targetEdge = Math.max(...nearPoints);
-        found = true;
-      }
-    } else if (axis === 'handle_back') {
-      const expectedEdge = -sizeHalfH + defaultProj;
-      const nearPoints = candidates.filter(val => Math.abs(val - expectedEdge) <= snapThreshold);
-      if (nearPoints.length > 0) {
-        targetEdge = Math.min(...nearPoints);
-        found = true;
-      }
-    } else if (axis === 'handle_top') {
-      const expectedEdge = sizeHalfD + defaultProj;
-      const nearPoints = candidates.filter(val => Math.abs(val - expectedEdge) <= snapThreshold);
-      if (nearPoints.length > 0) {
-        targetEdge = Math.max(...nearPoints);
-        found = true;
-      }
-    } else if (axis === 'handle_bottom') {
-      const expectedEdge = -sizeHalfD + defaultProj;
-      const nearPoints = candidates.filter(val => Math.abs(val - expectedEdge) <= snapThreshold);
-      if (nearPoints.length > 0) {
-        targetEdge = Math.min(...nearPoints);
-        found = true;
-      }
-    }
-
-    if (found) {
-      let snappedProj = defaultProj;
-      if (axis === 'handle_right') snappedProj = targetEdge - sizeHalfW;
-      else if (axis === 'handle_left') snappedProj = -sizeHalfW - targetEdge;
-      else if (axis === 'handle_front') snappedProj = targetEdge - sizeHalfH;
-      else if (axis === 'handle_back') snappedProj = -sizeHalfH - targetEdge;
-      else if (axis === 'handle_top') snappedProj = targetEdge - sizeHalfD;
-      else if (axis === 'handle_bottom') snappedProj = -sizeHalfD - targetEdge;
-
-      return { proj: snappedProj, snapped: true };
-    }
-
-    return { proj: defaultProj, snapped: false };
+    return calculateSnappedSizeAndPosUtil({ axis, initSize, initPos, initYaw, delta, points, calibration });
   };
 
   // 1.5. 高性能对接后端直通滤波与体素下采样算子
   useEffect(() => {
     if (originalPoints.length === 0) return;
-    
+
     let isCancelled = false;
     const fetchProcessedPoints = async () => {
       try {
@@ -999,7 +459,7 @@ export default function LidarPoint3DViewer({
         }
       }
     };
-    
+
     const delayDebounce = setTimeout(() => {
       fetchProcessedPoints();
     }, 200);
@@ -1013,23 +473,11 @@ export default function LidarPoint3DViewer({
   // 1.6. 级联八叉树 (Octree) 视锥裁剪 (Frustum Culling) 空间切片流式加载算子
   useEffect(() => {
     if (!imageId) return;
-    
+
     let isCancelled = false;
     const fetchOctreeSlice = async () => {
       try {
         // 根据视角旋转 (rotX, rotY) 和视距 (distance) 动态换算当前的 3D 视锥包围盒
-        const cosX = Math.cos(rotX);
-        const sinX = Math.sin(rotX);
-        const cosY = Math.cos(rotY);
-        const sinY = Math.sin(rotY);
-        
-        // 计算相机世界坐标位置
-        const camX = -distance * sinY * cosX;
-        const camY = -distance * cosY * cosX;
-        const camZ = -distance * sinX;
-        
-        // 动态根据视距构建自适应视锥包围盒极值
-        const spanX = Math.max(3.0, distance * 0.8);
         // 三维视锥 AABB 逆映射计算逻辑
         const rx = (x, y, z, angle) => {
           const cos = Math.cos(angle);
@@ -1044,13 +492,13 @@ export default function LidarPoint3DViewer({
 
         const zNear = -distance + 1.0;
         const zFar = 20.0;
-        
+
         const factorNear = zoom / (zNear + distance);
         const factorFar = zoom / (zFar + distance);
-        
+
         const halfW = 400; // 假定视口半宽
         const halfH = 300; // 假定视口半高
-        
+
         const camPts = [
           { x: -halfW / factorNear, y: halfH / factorNear, z: zNear },
           { x: halfW / factorNear, y: halfH / factorNear, z: zNear },
@@ -1061,20 +509,20 @@ export default function LidarPoint3DViewer({
           { x: halfW / factorFar, y: -halfH / factorFar, z: zFar },
           { x: -halfW / factorFar, y: -halfH / factorFar, z: zFar }
         ];
-        
+
         const worldPts = camPts.map(pt => {
           let p = rx(pt.x, pt.y, pt.z, -rotX);
           p = rz(p.x, p.y, p.z, -rotY);
           return p;
         });
-        
+
         const xs = worldPts.map(p => p.x);
         const ys = worldPts.map(p => p.y);
         const zs = worldPts.map(p => p.z);
-        
+
         const frustumMin = [Math.min(...xs), Math.min(...ys), Math.min(...zs)];
         const frustumMax = [Math.max(...xs), Math.max(...ys), Math.max(...zs)];
-        
+
         setIsProcessing(true);
         // 调用八叉树流式裁剪 API
         const res = await apiService.getOctreeSlice(imageId, frustumMin, frustumMax);
@@ -1092,30 +540,21 @@ export default function LidarPoint3DViewer({
         }
       }
     };
-    
+
     // 根据当前的 performanceMode 与实时渲染帧率 (FPS) 自适应动态换算视锥裁剪防抖时间
-    let debounceDelay = 150; // 默认 150ms
-    if (performanceMode) {
-      debounceDelay = fpsRef.current < 25 ? 250 : 150;
-    } else {
-      if (fpsRef.current >= 45) {
-        debounceDelay = 50;
-      } else if (fpsRef.current >= 30) {
-        debounceDelay = 100;
-      } else {
-        debounceDelay = 200;
-      }
-    }
+    const debounceDelay = performanceMode
+      ? (fpsRef.current < 25 ? 250 : 150)
+      : (fpsRef.current >= 45 ? 50 : fpsRef.current >= 30 ? 100 : 200);
 
     const debounceTimer = setTimeout(() => {
       fetchOctreeSlice();
     }, debounceDelay);
-    
+
     return () => {
       isCancelled = true;
       clearTimeout(debounceTimer);
     };
-  }, [imageId, rotX, rotY, distance]);
+  }, [imageId, rotX, rotY, distance, performanceMode, zoom]);
 
   // 1. 初始化 Three.js 场景基础架构 (单例常驻，防上下文重建)
   useEffect(() => {
@@ -1124,9 +563,11 @@ export default function LidarPoint3DViewer({
 
     const w = canvas.clientWidth || 640;
     const h = canvas.clientHeight || 380;
+    const initialTheme = document.body.getAttribute('data-theme') || 'dark';
+    const initialCalibration = calibrationRef.current;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(currentTheme === 'light' ? 0xf1f5f9 : 0x0b0f17);
+    scene.background = new THREE.Color(initialTheme === 'light' ? 0xf1f5f9 : 0x0b0f17);
 
     const camera = new THREE.PerspectiveCamera(45, w / h, 0.1, 1000);
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
@@ -1170,7 +611,7 @@ export default function LidarPoint3DViewer({
 
     // 创建 3D 控制轴组 (X/Y/Z 平移与 Yaw 旋转)
     const gizmoGroup = new THREE.Group();
-    
+
     // X轴平移手柄 (红)
     const xGeom = new THREE.CylinderGeometry(0.015, 0.015, 1.2, 8);
     xGeom.rotateZ(-Math.PI / 2);
@@ -1207,6 +648,35 @@ export default function LidarPoint3DViewer({
     scene.add(gizmoGroup);
     threeRef.current.gizmo = gizmoGroup;
 
+    // 创建自适应雷达直角坐标同心圆底座网格 Helper
+    const radarGrid = new THREE.Group();
+    const gridColor = initialTheme === 'light' ? 0x94a3b8 : 0x1e293b;
+    const gridMaterial = new THREE.LineBasicMaterial({ color: gridColor, transparent: true, opacity: 0.6 });
+
+    const radii = [5, 10, 15, 20];
+    radii.forEach(r => {
+      const circlePts = [];
+      for (let theta = 0; theta <= 2 * Math.PI + 0.05; theta += 0.05) {
+        circlePts.push(new THREE.Vector3(r * Math.cos(theta), r * Math.sin(theta), 0));
+      }
+      const circleGeom = new THREE.BufferGeometry().setFromPoints(circlePts);
+      const circleLine = new THREE.Line(circleGeom, gridMaterial);
+      radarGrid.add(circleLine);
+    });
+
+    const crossPts = [
+      new THREE.Vector3(-20, 0, 0), new THREE.Vector3(20, 0, 0),
+      new THREE.Vector3(0, -20, 0), new THREE.Vector3(0, 20, 0)
+    ];
+    const crossGeom = new THREE.BufferGeometry().setFromPoints(crossPts);
+    const crossLine = new THREE.LineSegments(crossGeom, gridMaterial);
+    radarGrid.add(crossLine);
+
+    const initGroundZ = initialCalibration && initialCalibration.groundZ !== undefined ? parseFloat(initialCalibration.groundZ) : -1.5;
+    radarGrid.position.z = initGroundZ;
+    scene.add(radarGrid);
+    threeRef.current.radarGrid = radarGrid;
+
     // 创建真值 3D BBox 辅助线框
     const boxGeometry = new THREE.BoxGeometry(1, 1, 1);
     const edges = new THREE.EdgesGeometry(boxGeometry);
@@ -1242,7 +712,7 @@ export default function LidarPoint3DViewer({
     // 创建 6 个表面的直接拉伸控制柄 (霓虹橙黄色微小立方体)
     const handleGeom = new THREE.BoxGeometry(0.06, 0.06, 0.06);
     const handleMat = new THREE.MeshBasicMaterial({ color: 0xff8800, depthTest: false, depthWrite: false });
-    
+
     const handles = {};
     const handleNames = ['left', 'right', 'front', 'back', 'top', 'bottom'];
     handleNames.forEach(name => {
@@ -1347,8 +817,71 @@ export default function LidarPoint3DViewer({
       pathMat.dispose();
       ptGeom.dispose();
       ptMat.dispose();
+      gridMaterial.dispose();
+      radarGrid.children.forEach(child => {
+        if (child.geometry) child.geometry.dispose();
+      });
     };
   }, []);
+
+  // 1.8 监听主题与标定地平高度变化，动态刷新 3D 渲染场景背景色、雷达底盘高度与标注要素的对比度
+  useEffect(() => {
+    const scene = threeRef.current.scene;
+    if (!scene) return;
+
+    const isLight = currentTheme === 'light';
+
+    // A. 动态调整主视口场景背景色
+    scene.background = new THREE.Color(isLight ? 0xf1f5f9 : 0x0b0f17);
+
+    // B. 动态调整真值 3D BBox 材质对比度 (浅色下使用深海蓝，深色下使用高亮青蓝)
+    const bbox = threeRef.current.bbox;
+    if (bbox && bbox.material) {
+      bbox.material.color.setHex(isLight ? 0x0284c7 : 0x00f0ff);
+      bbox.material.needsUpdate = true;
+    }
+
+    // C. 动态调整拉伸控制柄 (handles) 的颜色
+    const handles = threeRef.current.handles;
+    if (handles) {
+      Object.values(handles).forEach(mesh => {
+        if (mesh && mesh.material) {
+          mesh.material.color.setHex(isLight ? 0xc2410c : 0xff8800);
+          mesh.material.needsUpdate = true;
+        }
+      });
+    }
+
+    // D. 动态调整 Yaw 旋转环与卡尔曼轨迹路径的颜色 (浅色下为绛紫色，深色下为品红色)
+    const gizmo = threeRef.current.gizmo;
+    if (gizmo) {
+      const yawGizmo = gizmo.getObjectByName("gizmo_yaw");
+      if (yawGizmo && yawGizmo.material) {
+        yawGizmo.material.color.setHex(isLight ? 0x7e22ce : 0xd946ef);
+        yawGizmo.material.needsUpdate = true;
+      }
+    }
+    const pathLine = threeRef.current.predictPathLine;
+    if (pathLine && pathLine.material) {
+      pathLine.material.color.setHex(isLight ? 0xbe185d : 0xd946ef);
+      pathLine.material.needsUpdate = true;
+    }
+
+    // E. 动态更新自适应雷达同心圆网格线对比度与地平高度 (groundZ)
+    const radarGrid = threeRef.current.radarGrid;
+    const groundZ = calibration && calibration.groundZ !== undefined ? parseFloat(calibration.groundZ) : -1.5;
+    if (radarGrid) {
+      // 遍历更新子材质颜色
+      radarGrid.children.forEach(child => {
+        if (child && child.material) {
+          child.material.color.setHex(isLight ? 0x94a3b8 : 0x1e293b);
+          child.material.needsUpdate = true;
+        }
+      });
+      // 动态将雷达底盘贴合到地平高度 groundZ
+      radarGrid.position.z = groundZ;
+    }
+  }, [currentTheme, calibration]);
 
   // 2. 动态同步点云数据到 Three.js 并做冷光着色与自适应抽稀
   useEffect(() => {
@@ -1380,8 +913,8 @@ export default function LidarPoint3DViewer({
       lodStep = Math.max(lodStep, isSmoothMode ? 5 : (performanceMode ? 4 : 2));
     }
 
-    const lodRenderPts = lodStep === 1 
-      ? renderPts 
+    const lodRenderPts = lodStep === 1
+      ? renderPts
       : renderPts.filter((_, idx) => idx % lodStep === 0);
 
     const positions = [];
@@ -1389,7 +922,7 @@ export default function LidarPoint3DViewer({
 
     lodRenderPts.forEach(pt => {
       positions.push(pt.x, pt.y, pt.z);
-      
+
       const color = new THREE.Color();
       if (colorMode === 'depth') {
         const dist = Math.hypot(pt.x, pt.y, pt.z);
@@ -1417,7 +950,7 @@ export default function LidarPoint3DViewer({
     geometry.setAttribute('intensity', new THREE.Float32BufferAttribute(intensities, 1));
 
     const colorModeVal = colorMode === 'depth' ? 0 : (colorMode === 'height' ? 1 : 2);
-    
+
     // 采用自定义 ShaderMaterial，完美实现自适应大小、荧光圆形发光与强度模式，绝对禁止硬编码
     const material = new THREE.ShaderMaterial({
       vertexShader: `
@@ -1449,7 +982,7 @@ export default function LidarPoint3DViewer({
             float distToCenter = length(gl_PointCoord - vec2(0.5));
             if (distToCenter > 0.5) discard;
             float alpha = (1.0 - distToCenter * 2.0) * 0.9;
-            
+
             vec3 color;
             if (uColorMode == 0) {
                 float t = clamp((vDepth - 0.5) / 8.0, 0.0, 1.0);
@@ -1473,7 +1006,7 @@ export default function LidarPoint3DViewer({
                     color = mix(vec3(0.98, 0.8, 0.08), vec3(0.96, 0.26, 0.26), (vIntensity - 0.7) / 0.3);
                 }
             }
-            
+
             // 混合逻辑：利用 uIntensityBlend 将反射率通道特征与深度/高度叠加融合
             vec3 intensityColor;
             if (vIntensity < 0.5) {
@@ -1481,7 +1014,7 @@ export default function LidarPoint3DViewer({
             } else {
                 intensityColor = mix(vec3(0.0, 0.95, 1.0), vec3(0.96, 0.26, 0.26), (vIntensity - 0.5) * 2.0);
             }
-            
+
             color = mix(color, intensityColor, uIntensityBlend);
             gl_FragColor = vec4(color, alpha * (0.3 + vIntensity * 0.7));
         }
@@ -1499,7 +1032,7 @@ export default function LidarPoint3DViewer({
     const pointsMesh = new THREE.Points(geometry, material);
     scene.add(pointsMesh);
     threeRef.current.points = pointsMesh;
-  }, [points, hideGround, colorMode, isSmoothMode, performanceMode, distance, minIntensity, intensitySizeScale, intensityBlend]);
+  }, [points, hideGround, groundIndices, colorMode, isSmoothMode, performanceMode, distance, minIntensity, intensitySizeScale, intensityBlend]);
 
   // 3. 高频渲染循环与状态机属性动态关联 (包含 FPS 监听)
   useEffect(() => {
@@ -1573,11 +1106,11 @@ export default function LidarPoint3DViewer({
       const radP = pitch * Math.PI / 180;
       const cosP = Math.cos(radP);
       const sinP = Math.sin(radP);
-      
+
       const xl = -T.x;
       const yl = -T.z * cosP + T.y * sinP;
       const zl = T.y * cosP + T.z * sinP;
-      
+
       camIndicator.position.set(xl, yl, zl);
     }
 
@@ -1594,14 +1127,14 @@ export default function LidarPoint3DViewer({
       const px = smoothBoxPos.x;
       const py = smoothBoxPos.y;
       const pz = smoothBoxPos.z;
-      
+
       const W2 = smoothBoxSize.w / 2;
       const L2 = smoothBoxSize.h / 2;
       const H2 = smoothBoxSize.d / 2;
-      
+
       const cosY = Math.cos(smoothBoxYaw);
       const sinY = Math.sin(smoothBoxYaw);
-      
+
       hList.right.position.set(px + W2 * cosY, py + W2 * sinY, pz);
       hList.left.position.set(px - W2 * cosY, py - W2 * sinY, pz);
       hList.front.position.set(px + L2 * -sinY, py + L2 * cosY, pz);
@@ -1640,11 +1173,11 @@ export default function LidarPoint3DViewer({
     const frontCamera = threeRef.current.frontCamera;
     const sideRenderer = threeRef.current.sideRenderer;
     const sideCamera = threeRef.current.sideCamera;
-    
+
     const bx = smoothBoxPos.x;
     const by = smoothBoxPos.y;
     const bz = smoothBoxPos.z;
-    
+
     if (bevCamera) {
       bevCamera.position.set(bx, by, bz + 10);
       bevCamera.lookAt(bx, by, bz);
@@ -1669,7 +1202,7 @@ export default function LidarPoint3DViewer({
     if (bevRenderer && bevCamera) bevRenderer.render(scene, bevCamera);
     if (frontRenderer && frontCamera) frontRenderer.render(scene, frontCamera);
     if (sideRenderer && sideCamera) sideRenderer.render(scene, sideCamera);
-  }, [rotX, rotY, distance, smoothBoxPos, smoothBoxSize, smoothBoxYaw, predBox, calibration, isSmoothMode]);
+  }, [rotX, rotY, distance, smoothBoxPos, smoothBoxSize, smoothBoxYaw, predBox, calibration, isSmoothMode, boxPos.x, boxPos.y, boxPos.z, calculatePredictedPath, showToast]);
 
   // 2D Overlay 已平滑重构合并至 WebGL 3D 渲染，保持高性能
 
@@ -1682,12 +1215,12 @@ export default function LidarPoint3DViewer({
     try {
       setModelLoading(true);
       showToast("正在请求下游 PointPillars 感知模型前向推理预测...", "info");
-      
+
       const res = await apiService.predictOnnx(imageId);
       if (res.status === 'success' && res.predictions && res.predictions.length > 0) {
         const pred = res.predictions[0];
         setPredBox(pred);
-        
+
         // 调用高精 3D IoU 几何计算接口
         const currentBox = {
           pos: boxPos,
@@ -1699,12 +1232,12 @@ export default function LidarPoint3DViewer({
           size: pred.box_size,
           yaw: pred.box_yaw
         };
-        
+
         const iouRes = await apiService.calculate3DIou(currentBox, predictBox);
         if (iouRes.status === 'success') {
           setIou3D(iouRes.iou);
         }
-        
+
         setShowDownstreamPanel(true);
         showToast(`✓ 前向推理成功！检测到目标，3D IoU 对比已同步完成。`, "success");
       } else {
@@ -1781,27 +1314,20 @@ export default function LidarPoint3DViewer({
       const hitName = hitObj.name;
       threeRef.current.selectedAxis = hitName;
       threeRef.current.activeViewType = viewType;
-      
+
       const normal = new THREE.Vector3();
       camera.getWorldDirection(normal);
       normal.negate();
-      
+
       threeRef.current.dragPlane.setFromNormalAndCoplanarPoint(normal, bbox.position);
       raycaster.ray.intersectPlane(threeRef.current.dragPlane, threeRef.current.dragOffset);
-      
+
       threeRef.current.initialBoxPos = { ...boxPos };
       threeRef.current.initialBoxSize = { ...boxSize };
       threeRef.current.initialBoxYaw = boxYaw;
-      
+
       // 广播实体级锁定事件抢占分布式租约锁
-      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-        wsRef.current.send(JSON.stringify({
-          event: 'lock_bbox_entity',
-          image_id: parseInt(imageId),
-          box_id: 'default_box',
-          username: myUsername
-        }));
-      }
+      lockBBoxEntity();
 
       e.stopPropagation();
       return;
@@ -1813,35 +1339,35 @@ export default function LidarPoint3DViewer({
       camera.getWorldDirection(normal);
       normal.negate();
       threeRef.current.dragPlane.setFromNormalAndCoplanarPoint(normal, bbox.position);
-      
+
       const intersection = new THREE.Vector3();
       raycaster.ray.intersectPlane(threeRef.current.dragPlane, intersection);
-      
+
       // 转换到 BBox 的局部 coordinates 进行自适应边缘探测
       const dx = intersection.x - boxPos.x;
       const dy = intersection.y - boxPos.y;
       const dz = intersection.z - boxPos.z;
-      
+
       const cosY = Math.cos(boxYaw);
       const sinY = Math.sin(boxYaw);
-      
+
       const localX = dx * cosY + dy * sinY;
       const localY = -dx * sinY + dy * cosY;
       const localZ = dz;
-      
+
       const halfW = boxSize.w / 2;
       const halfH = boxSize.h / 2;
       const halfD = boxSize.d / 2;
-      
+
       let detectedAxis = 'translate_bbox';
       const edgeThreshold = 0.35; // 边缘敏感度门限 (单位: 米)
-      
+
       if (viewType === 'bev') {
         const distRight = Math.abs(localX - halfW);
         const distLeft = Math.abs(localX + halfW);
         const distFront = Math.abs(localY - halfH);
         const distBack = Math.abs(localY + halfH);
-        
+
         const minDist = Math.min(distRight, distLeft, distFront, distBack);
         if (minDist < edgeThreshold) {
           if (minDist === distRight) detectedAxis = 'handle_right';
@@ -1854,7 +1380,7 @@ export default function LidarPoint3DViewer({
         const distLeft = Math.abs(localX + halfW);
         const distTop = Math.abs(localZ - halfD);
         const distBottom = Math.abs(localZ + halfD);
-        
+
         const minDist = Math.min(distRight, distLeft, distTop, distBottom);
         if (minDist < edgeThreshold) {
           if (minDist === distRight) detectedAxis = 'handle_right';
@@ -1867,7 +1393,7 @@ export default function LidarPoint3DViewer({
         const distBack = Math.abs(localY + halfH);
         const distTop = Math.abs(localZ - halfD);
         const distBottom = Math.abs(localZ + halfD);
-        
+
         const minDist = Math.min(distFront, distBack, distTop, distBottom);
         if (minDist < edgeThreshold) {
           if (minDist === distFront) detectedAxis = 'handle_front';
@@ -1876,24 +1402,17 @@ export default function LidarPoint3DViewer({
           else if (minDist === distBottom) detectedAxis = 'handle_bottom';
         }
       }
-      
+
       threeRef.current.selectedAxis = detectedAxis;
       threeRef.current.activeViewType = viewType;
       threeRef.current.dragOffset.copy(intersection);
-      
+
       threeRef.current.initialBoxPos = { ...boxPos };
       threeRef.current.initialBoxSize = { ...boxSize };
       threeRef.current.initialBoxYaw = boxYaw;
-      
+
       // 广播实体级锁定事件抢占分布式租约锁
-      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-        wsRef.current.send(JSON.stringify({
-          event: 'lock_bbox_entity',
-          image_id: parseInt(imageId),
-          box_id: 'default_box',
-          username: myUsername
-        }));
-      }
+      lockBBoxEntity();
 
       e.stopPropagation();
       return;
@@ -1939,21 +1458,21 @@ export default function LidarPoint3DViewer({
     const raycaster = threeRef.current.raycaster;
     const mouse = threeRef.current.mouse;
     mouse.set(x, y);
-    
+
     const axis = threeRef.current.selectedAxis;
     if (axis) {
       raycaster.setFromCamera(mouse, camera);
       const intersection = threeRef.current.intersection;
-      
+
       if (raycaster.ray.intersectPlane(threeRef.current.dragPlane, intersection)) {
         const delta = intersection.clone().sub(threeRef.current.dragOffset);
         const initPos = threeRef.current.initialBoxPos;
         const initYaw = threeRef.current.initialBoxYaw;
-        
+
         let nextPos = { ...boxPos };
         let nextSize = { ...boxSize };
         let nextYaw = boxYaw;
-        
+
         if (axis === 'translate_bbox') {
           // 直接平移整个 BBox (应用于三视图未点中 Gizmo)
           if (activeView === 'bev') {
@@ -1985,11 +1504,11 @@ export default function LidarPoint3DViewer({
           const initSize = threeRef.current.initialBoxSize;
           const cosY = Math.cos(initYaw);
           const sinY = Math.sin(initYaw);
-          
+
           // 调用局部 OBB 坐标系磁吸计算，绝对禁止任何阀值硬编码
           const snapRes = calculateSnappedSizeAndPos(axis, initSize, initPos, initYaw, delta);
           const proj = snapRes.proj;
-          
+
           if (axis === 'handle_right') {
             nextSize.w = Math.max(0.1, initSize.w + proj);
             const actualProj = nextSize.w - initSize.w;
@@ -2026,16 +1545,7 @@ export default function LidarPoint3DViewer({
         setBoxYaw(nextYaw);
 
         // 协作广播同步
-        if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-          wsRef.current.send(JSON.stringify({
-            event: 'move_bbox',
-            image_id: parseInt(imageId),
-            box_pos: nextPos,
-            box_size: nextSize,
-            box_yaw: nextYaw,
-            username: myUsername
-          }));
-        }
+        sendBBoxMovement(nextPos, nextSize, nextYaw);
       }
       e.stopPropagation();
       return;
@@ -2044,10 +1554,10 @@ export default function LidarPoint3DViewer({
     if (viewType === 'main' && isDragging) {
       const dx = e.clientX - dragStart.current.x;
       const dy = e.clientY - dragStart.current.y;
-      
+
       setRotY(prev => prev - dx * 0.007);
       setRotX(prev => Math.max(-Math.PI / 2 + 0.1, Math.min(Math.PI / 2 - 0.1, prev - dy * 0.007)));
-      
+
       dragStart.current = { x: e.clientX, y: e.clientY };
     }
   };
@@ -2056,7 +1566,7 @@ export default function LidarPoint3DViewer({
 
   const handlePointerUp = async () => {
     setIsDragging(false);
-    
+
     // 如果刚才有选中的控制轴，且拖拽结束，触发卡尔曼滤波双向反馈校准
     const axis = threeRef.current.selectedAxis;
     if (axis && (axis.startsWith('gizmo_') || axis.startsWith('handle_') || axis === 'translate_bbox')) {
@@ -2065,7 +1575,7 @@ export default function LidarPoint3DViewer({
         const speed = Math.hypot(velocityLong, velocityLat);
         const cosY = Math.cos(boxYaw);
         const sinY = Math.sin(boxYaw);
-        
+
         // 构造时序状态以对齐后端的 TemporalAligner
         const history = [
           {
@@ -2083,39 +1593,32 @@ export default function LidarPoint3DViewer({
             yaw: boxYaw
           }
         ];
-        
+
         const res = await apiService.feedbackCalibrate(history, now, [boxPos.x, boxPos.y, boxPos.z]);
         if (res && res.result) {
           const rx = res.result.vx;
           const ry = res.result.vy;
           const ax = res.result.ax || 0;
           const ay = res.result.ay || 0;
-          
+
           // 逆投影状态至车身坐标系滑块参数
           const vLong = rx * cosY + ry * sinY;
           const vLat = -rx * sinY + ry * cosY;
           const aLong = ax * cosY + ay * sinY;
-          
+
           setVelocityLong(vLong);
           setVelocityLat(vLat);
           setAccelerationLong(aLong);
-          
+
           showToast("🎯 卡尔曼时序外推轨迹已与当前几何校准闭环对齐！", "success");
         }
       } catch (err) {
         console.error("卡尔曼反馈校准调用失败:", err);
       }
     }
-    
+
     // 广播解除细粒度实体协作锁定
-    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({
-        event: 'unlock_bbox_entity',
-        image_id: parseInt(imageId),
-        box_id: 'default_box',
-        username: myUsername
-      }));
-    }
+    unlockBBoxEntity();
 
     threeRef.current.selectedAxis = null;
     threeRef.current.activeViewType = null;
@@ -2161,32 +1664,32 @@ export default function LidarPoint3DViewer({
       if (keys.includes(e.code)) {
         e.preventDefault();
       }
-      
+
       const step = 0.05;
-      if (e.code === 'KeyW') { 
+      if (e.code === 'KeyW') {
         setBoxPos(p => ({ ...p, y: p.y + step }));
-      } else if (e.code === 'KeyS') { 
+      } else if (e.code === 'KeyS') {
         setBoxPos(p => ({ ...p, y: p.y - step }));
-      } else if (e.code === 'KeyA') { 
+      } else if (e.code === 'KeyA') {
         setBoxPos(p => ({ ...p, x: p.x - step }));
-      } else if (e.code === 'KeyD') { 
+      } else if (e.code === 'KeyD') {
         setBoxPos(p => ({ ...p, x: p.x + step }));
-      } else if (e.code === 'KeyQ') { 
+      } else if (e.code === 'KeyQ') {
         setBoxYaw(y => y + 0.05);
-      } else if (e.code === 'KeyE') { 
+      } else if (e.code === 'KeyE') {
         setBoxYaw(y => y - 0.05);
-      } else if (e.code === 'ArrowUp') { 
+      } else if (e.code === 'ArrowUp') {
         setBoxPos(p => ({ ...p, z: p.z + step }));
-      } else if (e.code === 'ArrowDown') { 
+      } else if (e.code === 'ArrowDown') {
         setBoxPos(p => ({ ...p, z: p.z - step }));
       }
     };
-    
+
     window.addEventListener('keydown', handleKeyDown);
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, []);
+  }, [setBoxPos, setBoxYaw]);
 
 
 
@@ -2206,7 +1709,7 @@ export default function LidarPoint3DViewer({
     if (Math.abs(boxPos.z - targetZ) > 1e-4) {
       setBoxPos(prev => ({ ...prev, z: targetZ }));
     }
-  }, [boxPos.x, boxPos.y, boxSize.d, groundPlane, groundSnapEnabled, setBoxPos]);
+  }, [boxPos.x, boxPos.y, boxPos.z, boxSize.d, groundPlane, groundSnapEnabled, setBoxPos]);
 
   return (
     <div ref={containerRef} className="flex-column gap-15" style={{ width: '100%' }}>
@@ -2253,7 +1756,7 @@ export default function LidarPoint3DViewer({
 
       <div className="flex-row gap-15" style={{ width: '100%', minHeight: '380px' }}>
         {/* WebGL 混合加速画布容器 */}
-        <div 
+        <div
           style={{
             flex: 1,
             position: 'relative',
@@ -2270,10 +1773,10 @@ export default function LidarPoint3DViewer({
           onWheel={handleWheel}
         >
           {/* 下层：WebGL 显卡直接渲染百万级粒子 */}
-          <canvas 
-            ref={glCanvasRef} 
-            width={640} 
-            height={380} 
+          <canvas
+            ref={glCanvasRef}
+            width={640}
+            height={380}
             style={{ width: '100%', height: '100%', display: 'block', position: 'absolute', top: 0, left: 0 }}
           />
 
@@ -2303,7 +1806,7 @@ export default function LidarPoint3DViewer({
           )}
 
           {/* 三视图联动 HUD Panel (折叠抽屉式，极佳地释放 3D 视野) */}
-          <div style={{
+          <div className="glass-panel" style={{
             position: 'absolute',
             top: '15px',
             left: '15px',
@@ -2312,22 +1815,19 @@ export default function LidarPoint3DViewer({
             display: 'flex',
             flexDirection: 'column',
             gap: '8px',
-            backgroundColor: 'rgba(5, 8, 15, 0.85)',
-            backdropFilter: 'blur(10px)',
-            border: '1px solid rgba(0, 246, 255, 0.25)',
-            borderRadius: '10px',
             padding: '10px',
-            boxShadow: '0 8px 24px rgba(0,0,0,0.6), 0 0 15px rgba(0,246,255,0.08)'
+            border: '1px solid var(--border-color)',
+            boxShadow: 'var(--shadow-md)'
           }}>
-            <div style={{ 
-              display: 'flex', 
-              justifyContent: 'space-between', 
+            <div style={{
+              display: 'flex',
+              justifyContent: 'space-between',
               alignItems: 'center',
-              borderBottom: '1px solid rgba(0,246,255,0.2)', 
-              paddingBottom: '5px', 
-              marginBottom: '2px', 
+              borderBottom: '1px solid var(--border-color)',
+              paddingBottom: '5px',
+              marginBottom: '2px',
               width: '376px',
-              fontFamily: 'Orbitron, monospace',
+              fontFamily: 'Outfit, sans-serif',
               cursor: 'pointer',
               userSelect: 'none'
             }}
@@ -2337,7 +1837,7 @@ export default function LidarPoint3DViewer({
               <span style={{ fontSize: '9px', color: '#00f6ff', letterSpacing: '0.5px', fontWeight: 'bold' }}>
                 🛰️ TRIPLE-VIEW ALIGNMENT MONITOR
               </span>
-              <button 
+              <button
                 type="button"
                 style={{
                   background: 'rgba(0, 246, 255, 0.08)',
@@ -2356,9 +1856,9 @@ export default function LidarPoint3DViewer({
                 {showMonitorPanel ? '[-] COLLAPSE' : '[+] EXPAND'}
               </button>
             </div>
-            
-            <div style={{ 
-              display: 'flex', 
+
+            <div style={{
+              display: 'flex',
               gap: '8px',
               maxHeight: showMonitorPanel ? '150px' : '0px',
               opacity: showMonitorPanel ? 1 : 0,
@@ -2366,13 +1866,13 @@ export default function LidarPoint3DViewer({
               transition: 'all 0.35s cubic-bezier(0.4, 0, 0.2, 1)'
             }}>
               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-                <canvas 
-                  ref={bevCanvasRef} 
-                  width={120} 
-                  height={120} 
-                  style={{ 
-                    border: '1px solid rgba(255,255,255,0.08)', 
-                    borderRadius: '4px', 
+                <canvas
+                  ref={bevCanvasRef}
+                  width={120}
+                  height={120}
+                  style={{
+                    border: '1px solid rgba(255,255,255,0.08)',
+                    borderRadius: '4px',
                     backgroundColor: currentTheme === 'light' ? '#f1f5f9' : '#04060a',
                     cursor: 'move'
                   }}
@@ -2384,13 +1884,13 @@ export default function LidarPoint3DViewer({
                 <span style={{ fontSize: '8px', color: 'rgba(255,255,255,0.4)', marginTop: '2px', fontFamily: 'monospace' }}>BEV (X-Y)</span>
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-                <canvas 
-                  ref={frontCanvasRef} 
-                  width={120} 
-                  height={120} 
-                  style={{ 
-                    border: '1px solid rgba(255,255,255,0.08)', 
-                    borderRadius: '4px', 
+                <canvas
+                  ref={frontCanvasRef}
+                  width={120}
+                  height={120}
+                  style={{
+                    border: '1px solid rgba(255,255,255,0.08)',
+                    borderRadius: '4px',
                     backgroundColor: currentTheme === 'light' ? '#f1f5f9' : '#04060a',
                     cursor: 'move'
                   }}
@@ -2402,13 +1902,13 @@ export default function LidarPoint3DViewer({
                 <span style={{ fontSize: '8px', color: 'rgba(255,255,255,0.4)', marginTop: '2px', fontFamily: 'monospace' }}>FRONT (X-Z)</span>
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-                <canvas 
-                  ref={sideCanvasRef} 
-                  width={120} 
-                  height={120} 
-                  style={{ 
-                    border: '1px solid rgba(255,255,255,0.08)', 
-                    borderRadius: '4px', 
+                <canvas
+                  ref={sideCanvasRef}
+                  width={120}
+                  height={120}
+                  style={{
+                    border: '1px solid rgba(255,255,255,0.08)',
+                    borderRadius: '4px',
                     backgroundColor: currentTheme === 'light' ? '#f1f5f9' : '#04060a',
                     cursor: 'move'
                   }}
@@ -2484,673 +1984,80 @@ export default function LidarPoint3DViewer({
           </div>
         </div>
 
-        {/* 3D 标定框参数微调控制面板 */}
-        <div style={{
-          width: '240px',
-          backgroundColor: 'rgba(15, 23, 42, 0.5)',
-          border: '1px solid rgba(255,255,255,0.08)',
-          borderRadius: '12px',
-          padding: '15px',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '15px',
-          zIndex: 6
-        }}>
-          <span style={{ fontSize: '12px', fontWeight: 'bold', color: '#f3f4f6', borderBottom: '1px solid rgba(255,255,255,0.1)', paddingBottom: '8px' }}>
-            立体边界框三维微调
-          </span>
-          <div style={{ fontSize: '9px', color: 'var(--text-muted)', background: 'rgba(255,255,255,0.01)', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--border-color)', lineHeight: '1.3' }}>
-            💡 <b>系统架构演进</b>：目前依靠 Canvas 2D/3D 混合投影。未来将平滑迁移至 Three.js / React Three Fiber 3D 渲染器，以支持完整的三维空间 Raycasting 鼠标碰撞拉伸。
-          </div>
-          
-          {/* 中心位置 XYZ */}
-          <div className="flex-column gap-5">
-            <span style={{ fontSize: '11px', color: 'rgba(255,255,255,0.5)' }}>中心位置 X / Y / Z (m)</span>
-            <div className="flex-row gap-5">
-              <input
-                type="number"
-                step="0.05"
-                value={boxPos.x.toFixed(2)}
-                onChange={(e) => setBoxPos(p => ({ ...p, x: parseFloat(e.target.value) || 0 }))}
-                className="input-field"
-                style={{ width: '30%', padding: '4px', fontSize: '11px', textAlign: 'center' }}
-              />
-              <input
-                type="number"
-                step="0.05"
-                value={boxPos.y.toFixed(2)}
-                onChange={(e) => setBoxPos(p => ({ ...p, y: parseFloat(e.target.value) || 0 }))}
-                className="input-field"
-                style={{ width: '30%', padding: '4px', fontSize: '11px', textAlign: 'center' }}
-              />
-              <input
-                type="number"
-                step="0.05"
-                value={boxPos.z.toFixed(2)}
-                onChange={(e) => setBoxPos(p => ({ ...p, z: parseFloat(e.target.value) || 0 }))}
-                className="input-field"
-                style={{ width: '30%', padding: '4px', fontSize: '11px', textAlign: 'center' }}
-              />
-            </div>
-          </div>
-
-          {/* 尺寸大小 W / L / H */}
-          <div className="flex-column gap-5">
-            <span style={{ fontSize: '11px', color: 'rgba(255,255,255,0.5)' }}>尺寸大小 宽 / 长 / 高 (m)</span>
-            <div className="flex-row gap-5">
-              <input
-                type="number"
-                step="0.1"
-                min="0.1"
-                value={boxSize.w.toFixed(1)}
-                onChange={(e) => setBoxSize(s => ({ ...s, w: Math.max(0.1, parseFloat(e.target.value) || 1) }))}
-                className="input-field"
-                style={{ width: '30%', padding: '4px', fontSize: '11px', textAlign: 'center' }}
-              />
-              <input
-                type="number"
-                step="0.1"
-                min="0.1"
-                value={boxSize.h.toFixed(1)}
-                onChange={(e) => setBoxSize(s => ({ ...s, h: Math.max(0.1, parseFloat(e.target.value) || 1) }))}
-                className="input-field"
-                style={{ width: '30%', padding: '4px', fontSize: '11px', textAlign: 'center' }}
-              />
-              <input
-                type="number"
-                step="0.1"
-                min="0.1"
-                value={boxSize.d.toFixed(1)}
-                onChange={(e) => setBoxSize(s => ({ ...s, d: Math.max(0.1, parseFloat(e.target.value) || 1) }))}
-                className="input-field"
-                style={{ width: '30%', padding: '4px', fontSize: '11px', textAlign: 'center' }}
-              />
-            </div>
-          </div>
-
-          {/* 偏航角 Yaw */}
-          <div className="flex-column gap-5">
-            <div className="flex-row justify-between">
-              <span style={{ fontSize: '11px', color: 'rgba(255,255,255,0.5)' }}>车辆主偏航角 Yaw</span>
-              <span style={{ fontSize: '11px', color: '#a855f7', fontFamily: 'monospace' }}>{(boxYaw * (180 / Math.PI)).toFixed(0)}°</span>
-            </div>
-            <input
-              type="range"
-              min="-3.14"
-              max="3.14"
-              step="0.05"
-              value={boxYaw}
-              onChange={(e) => setBoxYaw(parseFloat(e.target.value))}
-              className="range-slider"
-            />
-          </div>
-
-          {/* CTRV 状态预测与时序外推轨迹控制器 */}
-          <div style={{ 
-            borderTop: '1px dashed rgba(255,255,255,0.08)', 
-            paddingTop: '12px',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '12px'
-          }}>
-            <span style={{ fontSize: '11px', fontWeight: 'bold', color: '#d946ef', display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#d946ef', display: 'inline-block', boxShadow: '0 0 6px #d946ef' }} />
-              CTRV 卡尔曼状态轨迹控制器
-            </span>
-
-            {/* 模型选择 */}
-            <div className="flex-row gap-5 justify-between align-center" style={{ fontSize: '10px' }}>
-              <span style={{ color: 'rgba(255,255,255,0.5)' }}>卡尔曼运动模型:</span>
-              <div className="tab-select-container" style={{ margin: 0, height: '20px' }}>
-                <button
-                  type="button"
-                  onClick={() => setKalmanModelType('ca')}
-                  className={`tab-select-btn ${kalmanModelType === 'ca' ? 'active' : ''}`}
-                  style={{ padding: '0 8px', fontSize: '9px', height: '18px' }}
-                >
-                  恒加速 (CA)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setKalmanModelType('ctrv')}
-                  className={`tab-select-btn ${kalmanModelType === 'ctrv' ? 'active' : ''}`}
-                  style={{ padding: '0 8px', fontSize: '9px', height: '18px' }}
-                >
-                  恒速度 (CTRV)
-                </button>
-              </div>
-            </div>
-
-            {/* 预测步数 N */}
-            <div className="flex-column gap-4">
-              <div className="flex-row justify-between" style={{ fontSize: '9px' }}>
-                <span style={{ color: 'rgba(255,255,255,0.5)' }}>未来预测步数 (Steps N):</span>
-                <span style={{ color: '#d946ef', fontFamily: 'monospace', fontWeight: 'bold' }}>{predictSteps} 帧</span>
-              </div>
-              <input
-                type="range"
-                min="2"
-                max="15"
-                step="1"
-                value={predictSteps}
-                onChange={(e) => setPredictSteps(parseInt(e.target.value))}
-                className="range-slider"
-                style={{ height: '3px' }}
-              />
-            </div>
-
-            {/* 过程噪声 Q */}
-            <div className="flex-column gap-4">
-              <div className="flex-row justify-between" style={{ fontSize: '9px' }}>
-                <span style={{ color: 'rgba(255,255,255,0.5)' }}>过程噪声 (Cov Q):</span>
-                <span style={{ color: '#00f6ff', fontFamily: 'monospace', fontWeight: 'bold' }}>{processNoiseQ.toFixed(2)}</span>
-              </div>
-              <input
-                type="range"
-                min="0.01"
-                max="0.50"
-                step="0.01"
-                value={processNoiseQ}
-                onChange={(e) => setProcessNoiseQ(parseFloat(e.target.value))}
-                className="range-slider"
-                style={{ height: '3px' }}
-              />
-            </div>
-
-            {/* 测量噪声 R */}
-            <div className="flex-column gap-4">
-              <div className="flex-row justify-between" style={{ fontSize: '9px' }}>
-                <span style={{ color: 'rgba(255,255,255,0.5)' }}>测量噪声 (Cov R):</span>
-                <span style={{ color: '#ffd700', fontFamily: 'monospace', fontWeight: 'bold' }}>{measurementNoiseR.toFixed(2)}</span>
-              </div>
-              <input
-                type="range"
-                min="0.01"
-                max="1.00"
-                step="0.01"
-                value={measurementNoiseR}
-                onChange={(e) => setMeasurementNoiseR(parseFloat(e.target.value))}
-                className="range-slider"
-                style={{ height: '3px' }}
-              />
-            </div>
-
-            {/* 纵向速度和加速度 */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-              <div className="flex-column gap-4">
-                <span style={{ fontSize: '9px', color: 'rgba(255,255,255,0.5)' }}>纵向速 v_lon (m/s)</span>
-                <input
-                  type="number"
-                  step="0.1"
-                  value={velocityLong}
-                  onChange={(e) => setVelocityLong(parseFloat(e.target.value) || 0)}
-                  className="input-field"
-                  style={{ padding: '3px', fontSize: '9px', textAlign: 'center' }}
-                />
-              </div>
-              {kalmanModelType === 'ca' ? (
-                <div className="flex-column gap-4">
-                  <span style={{ fontSize: '9px', color: 'rgba(255,255,255,0.5)' }}>纵加 a_lon (m/s²)</span>
-                  <input
-                    type="number"
-                    step="0.1"
-                    value={accelerationLong}
-                    onChange={(e) => setAccelerationLong(parseFloat(e.target.value) || 0)}
-                    className="input-field"
-                    style={{ padding: '3px', fontSize: '9px', textAlign: 'center' }}
-                  />
-                </div>
-              ) : (
-                <div className="flex-column gap-4">
-                  <span style={{ fontSize: '9px', color: 'rgba(255,255,255,0.5)' }}>侧向速 v_lat (m/s)</span>
-                  <input
-                    type="number"
-                    step="0.1"
-                    value={velocityLat}
-                    onChange={(e) => setVelocityLat(parseFloat(e.target.value) || 0)}
-                    className="input-field"
-                    style={{ padding: '3px', fontSize: '9px', textAlign: 'center' }}
-                  />
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* 控制选项 */}
-          <div className="flex-column gap-10" style={{ marginTop: '5px' }}>
-            <button
-              onClick={handleSave3DBox}
-              className="btn-primary"
-              style={{ padding: '8px 12px', fontSize: '12px', width: '100%', gap: '6px' }}
-            >
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2zM17 21v-8H7v8M7 3v5h8"/>
-              </svg>
-              保存 3D 标注框
-            </button>
-
-            <button
-              onClick={runOrtWebFitting}
-              disabled={ortLoading || !ortLoaded}
-              className="btn-secondary"
-              style={{
-                padding: '8px 12px',
-                fontSize: '12px',
-                width: '100%',
-                borderColor: 'rgba(217, 70, 239, 0.4)',
-                color: '#d946ef',
-                background: 'rgba(217, 70, 239, 0.05)',
-                cursor: (ortLoading || !ortLoaded) ? 'not-allowed' : 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '6px'
-              }}
-            >
-              {ortLoading ? "⏳ ORT-Web 加载中..." : "⚡ ORT-Web 端侧极速拟合"}
-            </button>
-
-            <button
-              onClick={runDownstreamInference}
-              disabled={modelLoading}
-              className="btn-secondary"
-              style={{ padding: '8px 12px', fontSize: '12px', width: '100%', borderColor: 'rgba(239, 68, 68, 0.4)', color: '#ef4444', background: 'rgba(239, 68, 68, 0.05)', cursor: modelLoading ? 'not-allowed' : 'pointer' }}
-            >
-              {modelLoading ? "⚡ AI 推理计算中..." : "⚡ 下游模型推理比对"}
-            </button>
-            
-            <button
-              onClick={() => setShowCalibPanel(p => !p)}
-              className="btn-secondary"
-              style={{ padding: '8px 12px', fontSize: '12px', width: '100%' }}
-            >
-              {showCalibPanel ? "收起标定参数" : "🎯 相机标定调节"}
-            </button>
-          </div>
-
-          {/* 🚀 DOWNSTREAM MODEL 3D EVALUATION 比对面板 */}
-          {showDownstreamPanel && predBox && (
-            <div style={{
-              width: '100%',
-              backgroundColor: 'rgba(239, 68, 68, 0.05)',
-              border: '1.5px solid rgba(239, 68, 68, 0.3)',
-              borderRadius: '12px',
-              padding: '12px 15px',
-              marginTop: '15px'
-            }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '11px', color: '#ef4444', fontWeight: 'bold', borderBottom: '1px solid rgba(255,255,255,0.06)', paddingBottom: '5px', marginBottom: '8px', fontFamily: 'Orbitron, monospace' }}>
-                <span>🚀 下游感知模型三维评估与对比</span>
-                <span style={{ fontSize: '9px', background: 'rgba(239, 68, 68, 0.2)', padding: '1px 5px', borderRadius: '3px' }}>PointPillars / ONNX</span>
-              </div>
-              
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '10px', fontSize: '10px', color: 'rgba(255,255,255,0.7)', fontFamily: 'monospace' }}>
-                <div>
-                  <span style={{ color: 'rgba(255,255,255,0.4)' }}>真值 (标定框): </span>
-                  <span style={{ color: '#00f6ff' }}>[{boxPos.x.toFixed(2)}, {boxPos.y.toFixed(2)}, {boxPos.z.toFixed(2)}]</span>
-                </div>
-                <div>
-                  <span style={{ color: 'rgba(255,255,255,0.4)' }}>模型预测 (预测框): </span>
-                  <span style={{ color: '#ef4444' }}>[{predBox.box_pos.x.toFixed(2)}, {predBox.box_pos.y.toFixed(2)}, {predBox.box_pos.z.toFixed(2)}]</span>
-                </div>
-                <div>
-                  <span style={{ color: 'rgba(255,255,255,0.4)' }}>预测尺寸 (宽/长/高): </span>
-                  <span>{predBox.box_size.w.toFixed(2)}x{predBox.box_size.h.toFixed(2)}x{predBox.box_size.d.toFixed(2)}</span>
-                </div>
-                <div>
-                  <span style={{ color: 'rgba(255,255,255,0.4)' }}>偏航预测 (Yaw): </span>
-                  <span>{(predBox.box_yaw * 180 / Math.PI).toFixed(0)}°</span>
-                </div>
-              </div>
-
-              {/* 3D IoU 发光大盘 */}
-              <div style={{ marginTop: '10px', background: 'rgba(0, 0, 0, 0.4)', padding: '8px 10px', borderRadius: '6px', border: '1px solid rgba(255,255,255,0.04)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <div>
-                  <div style={{ fontSize: '9px', color: 'rgba(255,255,255,0.4)' }}>三维重合度 (3D IoU)</div>
-                  <div style={{ fontSize: '18px', fontWeight: 'bold', color: iou3D >= 0.5 ? 'var(--accent-color)' : '#f59e0b', fontFamily: 'Orbitron, monospace', textShadow: iou3D >= 0.5 ? '0 0 10px rgba(16, 185, 129, 0.4)' : '0 0 10px rgba(245, 158, 11, 0.4)' }}>
-                    {(iou3D * 100).toFixed(1)}%
-                  </div>
-                </div>
-                <div style={{ fontSize: '10px', color: iou3D >= 0.5 ? 'var(--accent-color)' : '#f59e0b', textAlign: 'right' }}>
-                  {iou3D >= 0.7 ? "💎 契合度极佳" : iou3D >= 0.5 ? "✓ 正常重叠" : "⚠️ 重合度偏低"}
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
+        {/* 3D 标定框参数微调控制面板 - 已解耦模块化 */}
+        <LidarBBoxManualTuningPanel
+          boxPos={boxPos}
+          setBoxPos={setBoxPos}
+          boxSize={boxSize}
+          setBoxSize={setBoxSize}
+          boxYaw={boxYaw}
+          setBoxYaw={setBoxYaw}
+          kalmanModelType={kalmanModelType}
+          setKalmanModelType={setKalmanModelType}
+          predictSteps={predictSteps}
+          setPredictSteps={setPredictSteps}
+          processNoiseQ={processNoiseQ}
+          setProcessNoiseQ={setProcessNoiseQ}
+          measurementNoiseR={measurementNoiseR}
+          setMeasurementNoiseR={setMeasurementNoiseR}
+          velocityLong={velocityLong}
+          setVelocityLong={setVelocityLong}
+          velocityLat={velocityLat}
+          setVelocityLat={setVelocityLat}
+          accelerationLong={accelerationLong}
+          setAccelerationLong={setAccelerationLong}
+          handleSave3DBox={handleSave3DBox}
+          runOrtWebFitting={runOrtWebFitting}
+          ortLoading={ortLoading}
+          ortLoaded={ortLoaded}
+          runDownstreamInference={runDownstreamInference}
+          modelLoading={modelLoading}
+          showCalibPanel={showCalibPanel}
+          setShowCalibPanel={setShowCalibPanel}
+          showDownstreamPanel={showDownstreamPanel}
+          predBox={predBox}
+          iou3D={iou3D}
+          points={points}
+          imageId={imageId}
+          myUsername={myUsername}
+          sendBBoxMovement={sendBBoxMovement}
+        />
       </div>
 
-      {/* 5.1. 标定参数精细化调节子面板 */}
-      <div 
-        ref={calibPanelRef} 
-        style={{ 
-          width: '100%', 
-          backgroundColor: 'rgba(15, 23, 42, 0.4)', 
-          border: '1px solid rgba(255,255,255,0.06)', 
-          borderRadius: '12px', 
-          padding: showCalibPanel ? '15px' : '0', 
-          display: showCalibPanel ? 'flex' : 'none',
-          flexDirection: 'column', 
-          gap: '15px' 
-        }}
-      >
-        <span style={{ fontSize: '12px', fontWeight: 'bold', color: '#38bdf8', display: 'flex', alignItems: 'center', gap: '6px' }}>
-          📐 相机与 3D 激光雷达传感器跨模态联合校准 (Camera-to-Lidar Calibration Matrix)
-        </span>
-        
-        <div className="flex-row gap-15" style={{ flexWrap: 'wrap', width: '100%' }}>
-          {/* 平移 T_x, T_y, T_z */}
-          <div className="flex-column gap-5" style={{ flex: '1 1 23%', minWidth: '220px' }}>
-            <span style={{ fontSize: '11px', color: 'rgba(255,255,255,0.5)', display: 'flex', justifyContent: 'space-between' }}>
-              <span>外参平移向量 T (X/Y/Z) m</span>
-              <span style={{ color: '#00f6ff', fontFamily: 'monospace', fontWeight: 'bold' }}>[{calibration.T.x.toFixed(2)}, {calibration.T.y.toFixed(2)}, {calibration.T.z.toFixed(2)}]</span>
-            </span>
-            <div className="flex-column gap-8" style={{ background: 'rgba(255,255,255,0.01)', padding: '8px 10px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.03)' }}>
-              <div className="flex-row gap-10 align-center">
-                <span style={{ fontSize: '9px', width: '20px', color: 'rgba(255,255,255,0.3)', fontFamily: 'monospace' }}>T.x</span>
-                <input
-                  type="range"
-                  min="-3.0"
-                  max="3.0"
-                  step="0.01"
-                  value={calibration.T.x}
-                  onChange={(e) => setCalibration(c => ({ ...c, T: { ...c.T, x: parseFloat(e.target.value) || 0 } }))}
-                  style={{ flex: 1, height: '4px', cursor: 'pointer' }}
-                />
-              </div>
-              <div className="flex-row gap-10 align-center">
-                <span style={{ fontSize: '9px', width: '20px', color: 'rgba(255,255,255,0.3)', fontFamily: 'monospace' }}>T.y</span>
-                <input
-                  type="range"
-                  min="-3.0"
-                  max="5.0"
-                  step="0.01"
-                  value={calibration.T.y}
-                  onChange={(e) => setCalibration(c => ({ ...c, T: { ...c.T, y: parseFloat(e.target.value) || 0 } }))}
-                  style={{ flex: 1, height: '4px', cursor: 'pointer' }}
-                />
-              </div>
-              <div className="flex-row gap-10 align-center">
-                <span style={{ fontSize: '9px', width: '20px', color: 'rgba(255,255,255,0.3)', fontFamily: 'monospace' }}>T.z</span>
-                <input
-                  type="range"
-                  min="-3.0"
-                  max="3.0"
-                  step="0.01"
-                  value={calibration.T.z}
-                  onChange={(e) => setCalibration(c => ({ ...c, T: { ...c.T, z: parseFloat(e.target.value) || 0 } }))}
-                  style={{ flex: 1, height: '4px', cursor: 'pointer' }}
-                />
-              </div>
-            </div>
-          </div>
+      {/* 5.1. 标定参数精细化调节子面板 - 已解耦为独立子组件 */}
+      <LidarCalibrationPanel
+        calibPanelRef={calibPanelRef}
+        showCalibPanel={showCalibPanel}
+        calibration={calibration}
+        setCalibration={setCalibration}
+        handleSaveCalibrationSettings={handleSaveCalibrationSettings}
+        isSavingCalibration={isSavingCalibration}
+      />
 
-          {/* 相机内参 fx, fy */}
-          <div className="flex-column gap-5" style={{ flex: '1 1 23%', minWidth: '200px' }}>
-            <span style={{ fontSize: '11px', color: 'rgba(255,255,255,0.5)', display: 'flex', justifyContent: 'space-between' }}>
-              <span>相机焦距 K.fx / K.fy (px)</span>
-              <span style={{ color: '#00f6ff', fontFamily: 'monospace', fontWeight: 'bold' }}>{calibration.K.fx.toFixed(0)}/{calibration.K.fy.toFixed(0)}</span>
-            </span>
-            <div className="flex-column gap-8" style={{ background: 'rgba(255,255,255,0.01)', padding: '8px 10px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.03)' }}>
-              <div className="flex-row gap-10 align-center" style={{ height: '24px' }}>
-                <span style={{ fontSize: '9px', width: '25px', color: 'rgba(255,255,255,0.3)', fontFamily: 'monospace' }}>K.fx</span>
-                <input
-                  type="range"
-                  min="100"
-                  max="1500"
-                  step="1"
-                  value={calibration.K.fx}
-                  onChange={(e) => setCalibration(c => ({ ...c, K: { ...c.K, fx: parseFloat(e.target.value) || 100 } }))}
-                  style={{ flex: 1, height: '4px', cursor: 'pointer' }}
-                />
-              </div>
-              <div className="flex-row gap-10 align-center" style={{ height: '24px' }}>
-                <span style={{ fontSize: '9px', width: '25px', color: 'rgba(255,255,255,0.3)', fontFamily: 'monospace' }}>K.fy</span>
-                <input
-                  type="range"
-                  min="100"
-                  max="1500"
-                  step="1"
-                  value={calibration.K.fy}
-                  onChange={(e) => setCalibration(c => ({ ...c, K: { ...c.K, fy: parseFloat(e.target.value) || 100 } }))}
-                  style={{ flex: 1, height: '4px', cursor: 'pointer' }}
-                />
-              </div>
-            </div>
-          </div>
+      {/* 3D 点云高性能控制面板（RANSAC与点云特征展示） - 已解耦模块化 */}
+      <LidarPointCloudFilterPanel
+        hideGround={hideGround}
+        setHideGround={setHideGround}
+        colorMode={colorMode}
+        setColorMode={setColorMode}
+        minIntensity={minIntensity}
+        setMinIntensity={setMinIntensity}
+        intensitySizeScale={intensitySizeScale}
+        setIntensitySizeScale={setIntensitySizeScale}
+        intensityBlend={intensityBlend}
+        setIntensityBlend={setIntensityBlend}
+        voxelSize={voxelSize}
+        setVoxelSize={setVoxelSize}
+        xMin={xMin}
+        setXMin={setXMin}
+        xMax={xMax}
+        setXMax={setXMax}
+      />
 
-          {/* 相机光心 cx, cy */}
-          <div className="flex-column gap-5" style={{ flex: '1 1 23%', minWidth: '200px' }}>
-            <span style={{ fontSize: '11px', color: 'rgba(255,255,255,0.5)', display: 'flex', justifyContent: 'space-between' }}>
-              <span>光心原点 K.cx / K.cy (px)</span>
-              <span style={{ color: '#00f6ff', fontFamily: 'monospace', fontWeight: 'bold' }}>{calibration.K.cx.toFixed(0)}/{calibration.K.cy.toFixed(0)}</span>
-            </span>
-            <div className="flex-column gap-8" style={{ background: 'rgba(255,255,255,0.01)', padding: '8px 10px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.03)' }}>
-              <div className="flex-row gap-10 align-center" style={{ height: '24px' }}>
-                <span style={{ fontSize: '9px', width: '25px', color: 'rgba(255,255,255,0.3)', fontFamily: 'monospace' }}>K.cx</span>
-                <input
-                  type="range"
-                  min="50"
-                  max="960"
-                  step="1"
-                  value={calibration.K.cx}
-                  onChange={(e) => setCalibration(c => ({ ...c, K: { ...c.K, cx: parseFloat(e.target.value) || 0 } }))}
-                  style={{ flex: 1, height: '4px', cursor: 'pointer' }}
-                />
-              </div>
-              <div className="flex-row gap-10 align-center" style={{ height: '24px' }}>
-                <span style={{ fontSize: '9px', width: '25px', color: 'rgba(255,255,255,0.3)', fontFamily: 'monospace' }}>K.cy</span>
-                <input
-                  type="range"
-                  min="50"
-                  max="640"
-                  step="1"
-                  value={calibration.K.cy}
-                  onChange={(e) => setCalibration(c => ({ ...c, K: { ...c.K, cy: parseFloat(e.target.value) || 0 } }))}
-                  style={{ flex: 1, height: '4px', cursor: 'pointer' }}
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* 俯仰角 pitch 与 地平面 groundZ */}
-          <div className="flex-column gap-5" style={{ flex: '1 1 23%', minWidth: '180px' }}>
-            <span style={{ fontSize: '11px', color: 'rgba(255,255,255,0.5)', display: 'flex', justifyContent: 'space-between' }}>
-              <span>俯仰 pitch (°) / 地面 (m)</span>
-              <span style={{ color: '#00f6ff', fontFamily: 'monospace', fontWeight: 'bold' }}>{calibration.pitch.toFixed(1)}°/{calibration.groundZ.toFixed(2)}m</span>
-            </span>
-            <div className="flex-column gap-8" style={{ background: 'rgba(255,255,255,0.01)', padding: '8px 10px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.03)' }}>
-              <div className="flex-row gap-10 align-center" style={{ height: '24px' }}>
-                <span style={{ fontSize: '9px', width: '32px', color: 'rgba(255,255,255,0.3)', fontFamily: 'monospace' }}>pitch</span>
-                <input
-                  type="range"
-                  min="-45.0"
-                  max="45.0"
-                  step="0.1"
-                  value={calibration.pitch}
-                  onChange={(e) => setCalibration(c => ({ ...c, pitch: parseFloat(e.target.value) || 0 }))}
-                  style={{ flex: 1, height: '4px', cursor: 'pointer' }}
-                />
-              </div>
-              <div className="flex-row gap-10 align-center" style={{ height: '24px' }}>
-                <span style={{ fontSize: '9px', width: '32px', color: 'rgba(255,255,255,0.3)', fontFamily: 'monospace' }}>grndZ</span>
-                <input
-                  type="range"
-                  min="-3.0"
-                  max="1.0"
-                  step="0.05"
-                  value={calibration.groundZ}
-                  onChange={(e) => setCalibration(c => ({ ...c, groundZ: parseFloat(e.target.value) || -1.5 }))}
-                  style={{ flex: 1, height: '4px', cursor: 'pointer' }}
-                />
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div className="flex-row justify-end" style={{ width: '100%' }}>
-          <button
-            onClick={handleSaveCalibrationSettings}
-            disabled={isSavingCalibration}
-            className="btn-primary"
-            style={{ padding: '6px 15px', fontSize: '11px', height: '28px', minWidth: '110px' }}
-          >
-            {isSavingCalibration ? "保存中..." : "🎯 写入配置文件"}
-          </button>
-        </div>
-      </div>
-
-      {/* 3D 点云高性能控制面板（RANSAC与点云特征展示） */}
-      <div className="glass-panel flex-row gap-20" style={{ width: '100%', padding: '15px', flexWrap: 'wrap' }}>
-        {/* RANSAC 自动地面过滤 */}
-        <div className="flex-column gap-8" style={{ flex: '1 1 200px' }}>
-          <span style={{ fontSize: '12px', fontWeight: 'bold', color: '#f3f4f6' }}>RANSAC 地面拟合算子</span>
-          <div className="flex-row gap-10 align-center">
-            <label className="switch-container" style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' }}>
-              <input
-                type="checkbox"
-                checked={hideGround}
-                onChange={(e) => setHideGround(e.target.checked)}
-                style={{ cursor: 'pointer' }}
-              />
-              <span style={{ fontSize: '11px', color: 'rgba(255,255,255,0.6)' }}>自动隐藏提取的参考地面</span>
-            </label>
-          </div>
-          <span style={{ fontSize: '10px', color: 'rgba(255, 255, 255, 0.3)' }}>
-            通过 RANSAC 算法进行平面几何分割，获取地面点云哈希并进行排除。
-          </span>
-        </div>
-
-        {/* 渲染着色模式 */}
-        <div className="flex-column gap-8" style={{ flex: '1 1 240px' }}>
-          <span style={{ fontSize: '12px', fontWeight: 'bold', color: '#f3f4f6' }}>冷光渲染着色模式</span>
-          <div className="flex-row gap-5">
-            <button
-              onClick={() => setColorMode('depth')}
-              className={colorMode === 'depth' ? 'btn-primary' : 'btn-secondary'}
-              style={{ padding: '4px 8px', fontSize: '10px', height: '24px' }}
-            >
-              🌌 距离 (Depth)
-            </button>
-            <button
-              onClick={() => setColorMode('height')}
-              className={colorMode === 'height' ? 'btn-primary' : 'btn-secondary'}
-              style={{ padding: '4px 8px', fontSize: '10px', height: '24px' }}
-            >
-              🌈 高度 (Height)
-            </button>
-            <button
-              onClick={() => setColorMode('intensity')}
-              className={colorMode === 'intensity' ? 'btn-primary' : 'btn-secondary'}
-              style={{ padding: '4px 8px', fontSize: '10px', height: '24px' }}
-            >
-              ⚡ 强度 (Intensity)
-            </button>
-          </div>
-          <span style={{ fontSize: '10px', color: 'rgba(255, 255, 255, 0.3)' }}>
-            Depth 渲染蓝紫；Height 渲染高度；Intensity 依据反射率渐变。
-          </span>
-        </div>
-
-        {/* 点云自适应反射率低通滤波 */}
-        <div className="flex-column gap-8" style={{ flex: '1 1 200px' }}>
-          <span style={{ fontSize: '12px', fontWeight: 'bold', color: '#f3f4f6' }}>反射强度噪点低通滤波</span>
-          <div className="flex-column gap-5">
-            <span style={{ fontSize: '10px', color: 'rgba(255,255,255,0.4)', display: 'flex', justifyContent: 'between' }}>
-              最低过滤强度 (Min Intensity): <b style={{ color: '#d946ef' }}>{minIntensity.toFixed(2)}</b>
-            </span>
-            <input
-              type="range"
-              min="0.00"
-              max="0.80"
-              step="0.05"
-              value={minIntensity}
-              onChange={(e) => setMinIntensity(parseFloat(e.target.value))}
-              className="range-slider"
-            />
-          </div>
-          <div className="flex-column gap-5" style={{ marginTop: '6px' }}>
-            <span style={{ fontSize: '10px', color: 'rgba(255,255,255,0.4)', display: 'flex', justifyContent: 'between' }}>
-              粒子强度对大小贡献度: <b style={{ color: '#d946ef' }}>{intensitySizeScale.toFixed(2)}</b>
-            </span>
-            <input
-              type="range"
-              min="0.00"
-              max="2.00"
-              step="0.10"
-              value={intensitySizeScale}
-              onChange={(e) => setIntensitySizeScale(parseFloat(e.target.value))}
-              className="range-slider"
-            />
-          </div>
-          <div className="flex-column gap-5" style={{ marginTop: '6px' }}>
-            <span style={{ fontSize: '10px', color: 'rgba(255,255,255,0.4)', display: 'flex', justifyContent: 'between' }}>
-              强度色彩混合因子: <b style={{ color: '#d946ef' }}>{intensityBlend.toFixed(2)}</b>
-            </span>
-            <input
-              type="range"
-              min="0.00"
-              max="1.00"
-              step="0.05"
-              value={intensityBlend}
-              onChange={(e) => setIntensityBlend(parseFloat(e.target.value))}
-              className="range-slider"
-            />
-          </div>
-          <span style={{ fontSize: '10px', color: 'rgba(255, 255, 255, 0.3)', marginTop: '4px' }}>
-            自适应粒子大小与色彩通道混合，滤除雨雪天气下的低反射率噪点（如粉尘或水雾），以提高几何标注精度。
-          </span>
-        </div>
-
-        {/* 点云过滤算子控制 */}
-        <div className="flex-column gap-8" style={{ flex: '2 1 350px' }}>
-          <span style={{ fontSize: '12px', fontWeight: 'bold', color: '#f3f4f6' }}>高并发 3D 直通滤波与体素压缩算子 (Voxel Filter)</span>
-          <div className="flex-row gap-15">
-            <div className="flex-column gap-5" style={{ flex: 1 }}>
-              <span style={{ fontSize: '10px', color: 'rgba(255,255,255,0.4)', display: 'flex', justifyContent: 'between' }}>
-                体素网格大小 (Voxel Size): <b style={{ color: '#38bdf8' }}>{voxelSize}m</b>
-              </span>
-              <input
-                type="range"
-                min="0.02"
-                max="0.20"
-                step="0.01"
-                value={voxelSize}
-                onChange={(e) => setVoxelSize(parseFloat(e.target.value))}
-                className="range-slider"
-              />
-            </div>
-            <div className="flex-column gap-5" style={{ flex: 1 }}>
-              <span style={{ fontSize: '10px', color: 'rgba(255,255,255,0.4)', display: 'flex', justifyContent: 'between' }}>
-                前向滤波 X 轴范围 (Range X): <b style={{ color: '#38bdf8' }}>[{xMin}, {xMax}]m</b>
-              </span>
-              <div className="flex-row gap-5 align-center">
-                <input
-                  type="number"
-                  step="0.5"
-                  value={xMin}
-                  onChange={(e) => setXMin(parseFloat(e.target.value) || -4)}
-                  className="input-field"
-                  style={{ width: '45%', padding: '2px', fontSize: '9px', textAlign: 'center' }}
-                />
-                <span style={{ color: 'rgba(255,255,255,0.3)' }}>~</span>
-                <input
-                  type="number"
-                  step="0.5"
-                  value={xMax}
-                  onChange={(e) => setXMax(parseFloat(e.target.value) || 4)}
-                  className="input-field"
-                  style={{ width: '45%', padding: '2px', fontSize: '9px', textAlign: 'center' }}
-                />
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-      
       {/* 多人共识版本冲突仲裁 HUD */}
-      <ConsensusDiagnosticsHUD 
-        imageId={imageId} 
-        showToast={showToast} 
+      <ConsensusDiagnosticsHUD
+        imageId={imageId}
+        showToast={showToast}
         onResolveConsensus={async () => {
           try {
             const res = await apiService.getLidarAnnotations(imageId);

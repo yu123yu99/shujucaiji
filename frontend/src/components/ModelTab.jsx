@@ -699,15 +699,15 @@ export default function ModelTab({ showToast, showAlert, showConfirm }) {
             {trainingStatus.status !== 'idle' && (
               <div className="stat-card-grid">
                 <div className="stat-card-blue">
-                  <span className="stat-title-blue">TRAIN ACC (训练准确率)</span>
+                  <span className="stat-title-blue">训练准确率 (Train Acc)</span>
                   <div className="stat-value">{trainingStatus.accuracy}%</div>
-                  <span className="model-textarea-hint">Loss: {trainingStatus.loss}</span>
+                  <span className="model-textarea-hint">损失: {trainingStatus.loss}</span>
                 </div>
                 
                 <div className="stat-card-purple">
-                  <span className="stat-title-purple">VAL ACC (验证准确率)</span>
+                  <span className="stat-title-purple">评估准确率 (Val Acc)</span>
                   <div className="stat-value">{trainingStatus.val_accuracy}%</div>
-                  <span className="model-textarea-hint">Loss: {trainingStatus.val_loss}</span>
+                  <span className="model-textarea-hint">损失: {trainingStatus.val_loss}</span>
                 </div>
               </div>
             )}
@@ -924,7 +924,7 @@ export default function ModelTab({ showToast, showAlert, showConfirm }) {
                 
                 {taskType === 'classification' ? (
                   <div className="eval-matrix-container">
-                    <span className="eval-sub-title">混淆矩阵热力图 (Confusion Matrix Heatmap)</span>
+                    <span className="eval-sub-title">混淆矩阵热力图</span>
                     <div className="eval-matrix-flex">
                       <svg viewBox="0 0 200 200" className="eval-matrix-svg" style={{ width: '200px', height: '200px' }}>
                         {/* 混淆矩阵表格绘制 */}
@@ -955,13 +955,13 @@ export default function ModelTab({ showToast, showAlert, showConfirm }) {
                         <text x="168.5" y="143" fill="#fff" fontSize="10" fontWeight="bold" textAnchor="middle">86%</text>
                         
                         {/* 类名轴 */}
-                        <text x="72.5" y="14" fill="rgba(255,255,255,0.5)" fontSize="8" textAnchor="middle">Cat</text>
-                        <text x="120.5" y="14" fill="rgba(255,255,255,0.5)" fontSize="8" textAnchor="middle">Dog</text>
-                        <text x="168.5" y="14" fill="rgba(255,255,255,0.5)" fontSize="8" textAnchor="middle">BG</text>
+                        <text x="72.5" y="14" fill="rgba(255,255,255,0.5)" fontSize="8" textAnchor="middle">猫 (Cat)</text>
+                        <text x="120.5" y="14" fill="rgba(255,255,255,0.5)" fontSize="8" textAnchor="middle">狗 (Dog)</text>
+                        <text x="168.5" y="14" fill="rgba(255,255,255,0.5)" fontSize="8" textAnchor="middle">背景 (BG)</text>
                         
-                        <text x="44" y="45" fill="rgba(255,255,255,0.5)" fontSize="8" textAnchor="end">Cat</text>
-                        <text x="44" y="93" fill="rgba(255,255,255,0.5)" fontSize="8" textAnchor="end">Dog</text>
-                        <text x="44" y="141" fill="rgba(255,255,255,0.5)" fontSize="8" textAnchor="end">BG</text>
+                        <text x="44" y="45" fill="rgba(255,255,255,0.5)" fontSize="8" textAnchor="end">猫</text>
+                        <text x="44" y="93" fill="rgba(255,255,255,0.5)" fontSize="8" textAnchor="end">狗</text>
+                        <text x="44" y="141" fill="rgba(255,255,255,0.5)" fontSize="8" textAnchor="end">背景</text>
                         
                         <text x="110" y="180" fill="rgba(255,255,255,0.6)" fontSize="8" textAnchor="middle" fontWeight="bold">Predicted Label (预测标签)</text>
                         <text x="6" y="85" fill="rgba(255,255,255,0.6)" fontSize="8" textAnchor="middle" transform="rotate(-90 6 85)" fontWeight="bold">True Label (真实标签)</text>
@@ -970,7 +970,7 @@ export default function ModelTab({ showToast, showAlert, showConfirm }) {
                       <div className="eval-matrix-details">
                         <div className="matrix-stat-row">精度 (Precision): <span className="value-green">91.3%</span></div>
                         <div className="matrix-stat-row">召回 (Recall): <span className="value-green">89.7%</span></div>
-                        <div className="matrix-stat-row">F1-Score: <span className="value-purple">90.5%</span></div>
+                        <div className="matrix-stat-row">F1得分 (F1-Score): <span className="value-purple">90.5%</span></div>
                         <div className="matrix-stat-row">分类交叉熵损失: <span className="value-blue">0.142</span></div>
                       </div>
                     </div>
@@ -1174,9 +1174,9 @@ export default function ModelTab({ showToast, showAlert, showConfirm }) {
                         <tr key={idx} style={{ borderBottom: '1px solid rgba(255,255,255,0.03)', height: '36px' }}>
                           <td style={{ padding: '6px', fontWeight: 'bold', color: '#fff' }}>{worker.name}</td>
                           <td style={{ padding: '6px', color: 'rgba(255, 255, 255, 0.6)' }}>{worker.ip}</td>
-                          <td style={{ padding: '6px', color: '#38bdf8' }}>{worker.concurrency} Task(s)</td>
+                          <td style={{ padding: '6px', color: '#38bdf8' }}>{worker.concurrency} 个任务</td>
                           <td style={{ padding: '6px', color: 'rgba(255, 255, 255, 0.5)' }}>
-                            {worker.updated_at} <span style={{ fontSize: '9px', color: '#a855f7' }}>({worker.elapsed_seconds}s前)</span>
+                            {worker.updated_at} <span style={{ fontSize: '9px', color: '#a855f7' }}>({worker.elapsed_seconds}秒前)</span>
                           </td>
                           <td style={{ padding: '6px', textAlign: 'right' }}>
                             <span style={{
@@ -1197,7 +1197,7 @@ export default function ModelTab({ showToast, showAlert, showConfirm }) {
                                 background: worker.status === 'online' ? '#10b981' : '#ef4444',
                                 display: 'inline-block'
                               }} />
-                              {worker.status === 'online' ? 'Online' : 'Offline'}
+                              {worker.status === 'online' ? '在线' : '离线'}
                             </span>
                           </td>
                         </tr>

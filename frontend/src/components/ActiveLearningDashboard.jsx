@@ -251,7 +251,7 @@ export default function ActiveLearningDashboard({ onImageSelected, showToast }) 
                 <div className="flex-column justify-center" style={{ flex: 1 }}>
                   <span style={{ fontSize: '11px', fontWeight: 'bold', color: '#f3f4f6' }}>{hoveredPoint.filename}</span>
                   <span style={{ fontSize: '10px', color: 'rgba(255,255,255,0.5)', marginTop: '3px' }}>
-                    信息熵 (Entropy): <b style={{ color: hoveredPoint.score > 0.75 ? '#f43f5e' : '#00f6ff' }}>{hoveredPoint.score.toFixed(3)}</b>
+                    信息熵: <b style={{ color: hoveredPoint.score > 0.75 ? '#f43f5e' : '#00f6ff' }}>{hoveredPoint.score.toFixed(3)}</b>
                   </span>
                   <span style={{ fontSize: '9px', color: '#a855f7', marginTop: '2px', fontWeight: 'bold' }}>
                     🚨 点击此点立刻一键派发标注
@@ -261,17 +261,17 @@ export default function ActiveLearningDashboard({ onImageSelected, showToast }) 
             )}
           </div>
         </div>
-
+ 
         {/* 右侧：香农熵最高亟待标注的“硬骨头”数据排队表 */}
         <div className="glass-panel active-learning-card flex-column" style={{ flex: '2 1 500px', padding: '20px', minHeight: '442px' }}>
           <span style={{ fontSize: '13px', fontWeight: 'bold', color: '#d946ef', borderBottom: '1px solid rgba(255,255,255,0.06)', paddingBottom: '10px', marginBottom: '15px' }}>
-            🛸 高价值高熵“硬骨头”样本智能推送通道 (Top Stale Stagger Queue)
+            🛸 高价值高熵“硬骨头”样本智能推送通道 (高不确定度排队队列)
           </span>
-
+ 
           {loading ? (
             <div className="flex-column align-center justify-center" style={{ flex: 1, gap: '10px' }}>
               <div style={{ width: '20px', height: '20px', border: '2px solid rgba(56, 189, 248, 0.2)', borderTopColor: '#38bdf8', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />
-              <span style={{ fontSize: '11px', color: 'rgba(255,255,255,0.4)', fontFamily: 'monospace' }}>Scanning Active Pools...</span>
+              <span style={{ fontSize: '11px', color: 'rgba(255,255,255,0.4)', fontFamily: 'monospace' }}>正在扫描主动学习池...</span>
             </div>
           ) : candidates.length === 0 ? (
             <div className="flex-column align-center justify-center" style={{ flex: 1, color: 'rgba(255,255,255,0.3)', fontSize: '11px' }}>
@@ -303,7 +303,7 @@ export default function ActiveLearningDashboard({ onImageSelected, showToast }) 
                     <div className="flex-column">
                       <span style={{ fontSize: '11px', fontWeight: 'bold', color: '#f3f4f6' }}>{item.filename}</span>
                       <span style={{ fontSize: '9px', color: 'rgba(255,255,255,0.4)', marginTop: '2px' }}>
-                        不确定度评分 (Score): <b style={{ color: item.score > 0.75 ? '#f43f5e' : '#a855f7' }}>{item.score.toFixed(4)}</b>
+                        不确定度评分 (得分): <b style={{ color: item.score > 0.75 ? '#f43f5e' : '#a855f7' }}>{item.score.toFixed(4)}</b>
                       </span>
                     </div>
                   </div>

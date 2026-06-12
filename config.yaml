@@ -266,6 +266,18 @@ models:
 processors:
   tile_pyramid:
     tile_size: 256
+  dehazing:
+    default_omega: 0.95
+    default_tmin: 0.1
+    dark_channel_size: 15
+    top_pixels_ratio: 0.001
+    bilateral_d: 15
+    bilateral_sigma_color: 20.0
+    bilateral_sigma_space: 20.0
+  video_processing:
+    local_max_total_pixels: 50000000
+    local_adaptive_fps_step: 5
+    max_workers: 4
 quantization:
   max_eval_images: 10
   output_suffix: _quant_int8
@@ -305,8 +317,8 @@ server:
       apikey_limited_level0: 0.2
       apikey_normal_level1: 1.0
       apikey_vip_level3: 3.0
-    requests_per_minute_common: 60
-    requests_per_minute_heavy: 5
+    requests_per_minute_common: 300
+    requests_per_minute_heavy: 60
   reset_training_status_on_startup: true
   run_startup_health_checks: true
   security_headers:

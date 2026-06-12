@@ -53,23 +53,56 @@ def main():
     cv2.rectangle(dummy_img, (100, 80), (250, 200), (255, 255, 255), 3) # White box
     cv2.imwrite(img_path, dummy_img)
     
-    import sqlite3
-    conn = sqlite3.connect("data/database.db")
-    cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "INSERT INTO images (filename, local_path) VALUES (?, ?)",
-            ("demo_mock_image.jpg", os.path.abspath(img_path))
+    import yaml
+    with open("config.yaml", "r", encoding="utf-8") as f:
+        config = yaml.safe_load(f)
+    db_config = config.get("database", {})
+    db_type = db_config.get("db_type", "sqlite")
+
+    if db_type == "postgresql":
+        import psycopg2
+        password = db_config.get("password") or os.environ.get("DATABASE_PASSWORD")
+        conn = psycopg2.connect(
+            host=db_config.get("host", "127.0.0.1"),
+            port=db_config.get("port", 5432),
+            dbname=db_config.get("name", "shujucaiji"),
+            user="postgres",
+            password=str(password)
         )
-        conn.commit()
-        crawled_img_id = cursor.lastrowid
-        print(f"{GREEN}[SUCCESS] 图像入库成功！分配 ID: {crawled_img_id}{RESET}")
-    except sqlite3.IntegrityError:
-        cursor.execute("SELECT id FROM images WHERE filename = ?", ("demo_mock_image.jpg",))
-        crawled_img_id = cursor.fetchone()[0]
-        print(f"{GREEN}[SUCCESS] 演示图像已在库中，复用 ID: {crawled_img_id}{RESET}")
-    finally:
-        conn.close()
+        cursor = conn.cursor()
+        try:
+            cursor.execute(
+                "INSERT INTO images (filename, local_path) VALUES (%s, %s) RETURNING id",
+                ("demo_mock_image.jpg", os.path.abspath(img_path))
+            )
+            crawled_img_id = cursor.fetchone()[0]
+            conn.commit()
+            print(f"{GREEN}[SUCCESS] 图像入库成功！分配 ID: {crawled_img_id}{RESET}")
+        except Exception:
+            conn.rollback()
+            cursor.execute("SELECT id FROM images WHERE filename = %s", ("demo_mock_image.jpg",))
+            crawled_img_id = cursor.fetchone()[0]
+            print(f"{GREEN}[SUCCESS] 演示图像已在库中，复用 ID: {crawled_img_id}{RESET}")
+        finally:
+            conn.close()
+    else:
+        import sqlite3
+        conn = sqlite3.connect("data/database.db")
+        cursor = conn.cursor()
+        try:
+            cursor.execute(
+                "INSERT INTO images (filename, local_path) VALUES (?, ?)",
+                ("demo_mock_image.jpg", os.path.abspath(img_path))
+            )
+            conn.commit()
+            crawled_img_id = cursor.lastrowid
+            print(f"{GREEN}[SUCCESS] 图像入库成功！分配 ID: {crawled_img_id}{RESET}")
+        except sqlite3.IntegrityError:
+            cursor.execute("SELECT id FROM images WHERE filename = ?", ("demo_mock_image.jpg",))
+            crawled_img_id = cursor.fetchone()[0]
+            print(f"{GREEN}[SUCCESS] 演示图像已在库中，复用 ID: {crawled_img_id}{RESET}")
+        finally:
+            conn.close()
 
     # 3. 图像预处理流水线测试
     print_step("步骤 3: 图像预处理 Pipeline 测试 (去雾/GrabCut分割/新增霍夫圆检测)")
@@ -271,20 +304,47 @@ def main():
     # 7. 一键打包导出数据集测试 (COCO/YOLO)
     print_step("步骤 7: 数据集一键导出格式打包测试 (COCO/YOLO)")
     try:
-        print("正在请求导出 COCO 格式标注数据集 ZIP...")
-        coco_resp = requests.get(f"{BASE_URL}/export-dataset?format=coco")
-        if coco_resp.status_code == 200 and coco_resp.headers.get("content-type") == "application/zip":
-            print(f"{GREEN}[SUCCESS] 一键导出 COCO (ZIP) 测试成功！大小: {len(coco_resp.content)} 字节。{RESET}")
-        else:
-            print(f"{RED}[ERROR] 一键导出 COCO 失败，状态码: {coco_resp.status_code}{RESET}")
-            sys.exit(1)
+        def test_export_format(fmt):
+            print(f"正在请求导出 {fmt.upper()} 格式标注数据集...")
+            resp = requests.get(f"{BASE_URL}/export-dataset?format={fmt}")
+            if resp.status_code != 200:
+                print(f"{RED}[ERROR] 导出 {fmt.upper()} 任务启动失败，状态码: {resp.status_code}{RESET}")
+                sys.exit(1)
             
-        print("正在请求导出 YOLO 格式标注数据集 ZIP...")
-        yolo_resp = requests.get(f"{BASE_URL}/export-dataset?format=yolo")
-        if yolo_resp.status_code == 200 and yolo_resp.headers.get("content-type") == "application/zip":
-            print(f"{GREEN}[SUCCESS] 一键导出 YOLO (ZIP) 测试成功！大小: {len(yolo_resp.content)} 字节。{RESET}")
-        else:
-            print(f"{RED}[ERROR] 一键导出 YOLO 失败，状态码: {yolo_resp.status_code}{RESET}")
+            task_data = resp.json()
+            task_id = task_data.get("task_id")
+            print(f"{GREEN}[SUCCESS] 导出 {fmt.upper()} 任务已提交！Task ID: {task_id}{RESET}")
+            
+            # 开始状态轮询
+            while True:
+                status_resp = requests.get(f"{BASE_URL}/export-dataset/status?task_id={task_id}")
+                status_data = status_resp.json()
+                status = status_data.get("status")
+                progress = status_data.get("progress")
+                msg = status_data.get("message")
+                
+                print(f" -> 状态: {status}, 进度: {progress}%, 消息: {msg}")
+                if status == "completed":
+                    # 发起下载请求
+                    print(f"正在下载已打包的 {fmt.upper()} 数据集 ZIP 包...")
+                    download_resp = requests.get(f"{BASE_URL}/export-dataset/download?task_id={task_id}")
+                    if download_resp.status_code == 200 and download_resp.headers.get("content-type") == "application/zip":
+                        print(f"{GREEN}[SUCCESS] 导出 {fmt.upper()} (ZIP) 下载成功！大小: {len(download_resp.content)} 字节。{RESET}")
+                        break
+                    else:
+                        print(f"{RED}[ERROR] 下载 {fmt.upper()} 失败，状态码: {download_resp.status_code}{RESET}")
+                        sys.exit(1)
+                elif status == "failed":
+                    print(f"{RED}[ERROR] 导出 {fmt.upper()} 任务后台失败: {msg}{RESET}")
+                    sys.exit(1)
+                elif status == "not_found" or status == "error":
+                    print(f"{RED}[ERROR] 导出 {fmt.upper()} 任务异常: {msg}{RESET}")
+                    sys.exit(1)
+                time.sleep(0.5)
+
+        test_export_format("coco")
+        test_export_format("yolo")
+
     except Exception as e:
         print(f"{RED}[ERROR] 导出数据集测试请求异常: {e}{RESET}")
         sys.exit(1)

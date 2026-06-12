@@ -178,9 +178,20 @@ h1, h2, h3, h4, h5, h6 {
 }
 
 .glass-panel:hover {
-  border-color: var(--border-hover);
-  box-shadow: var(--shadow-md);
+  border-color: rgba(45, 212, 191, 0.38);
+  box-shadow:
+    var(--shadow-md),
+    0 0 20px rgba(45, 212, 191, 0.08),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.06);
   transform: none;
+}
+
+body[data-theme="light"] .glass-panel:hover {
+  border-color: rgba(0, 143, 163, 0.38);
+  box-shadow:
+    var(--shadow-md),
+    0 0 20px rgba(0, 143, 163, 0.08),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.5);
 }
 
 /* 扁平清冷微拟物按钮 - 加强科技质感与追光 */

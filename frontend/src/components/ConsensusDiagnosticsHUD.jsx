@@ -144,7 +144,7 @@ export default function ConsensusDiagnosticsHUD({ imageId, showToast, onResolveC
             boxShadow: '0 0 8px #10b981'
           }}></span>
           <span style={{ fontSize: '11px', fontWeight: 'bold', color: '#34d399', letterSpacing: '0.6px' }}>
-            ⚖️ MULTI-USER CONSENSUS & ANNOTATION VERSION CONTROL HUD
+            ⚖️ 多人协同标注版本控制与共识仲裁大盘
           </span>
         </div>
         <button
@@ -161,7 +161,7 @@ export default function ConsensusDiagnosticsHUD({ imageId, showToast, onResolveC
             fontFamily: 'monospace'
           }}
         >
-          {isExpanded ? '[-] COLLAPSE' : '[+] EXPAND'}
+          {isExpanded ? '[-] 折叠' : '[+] 展开'}
         </button>
       </div>
 
@@ -175,7 +175,7 @@ export default function ConsensusDiagnosticsHUD({ imageId, showToast, onResolveC
             {/* 左侧：版本树与回滚链 */}
             <div style={{ flex: '1.2', borderRight: '1px solid rgba(255,255,255,0.08)', paddingRight: '15px' }}>
               <div style={{ fontSize: '10px', color: '#10b981', fontWeight: 'bold', marginBottom: '8px', fontFamily: 'Orbitron' }}>
-                📜 ANNOTATION VERSION HISTORY TREE
+                📜 历史标注版本链树
               </div>
               {loading ? (
                 <div style={{ fontSize: '9px', color: 'rgba(255,255,255,0.4)' }}>正在加载历史版本...</div>
@@ -226,7 +226,7 @@ export default function ConsensusDiagnosticsHUD({ imageId, showToast, onResolveC
             {/* 右侧：多人共识 IoU 冲突评估与管理员决策 */}
             <div style={{ flex: '1', display: 'flex', flexDirection: 'column', gap: '10px' }}>
               <div style={{ fontSize: '10px', color: '#10b981', fontWeight: 'bold', fontFamily: 'Orbitron' }}>
-                ⚖️ ADMIN CONSENSUS ARBITRATION
+                ⚖️ 管理员共识裁决仲裁
               </div>
 
               {consensus ? (

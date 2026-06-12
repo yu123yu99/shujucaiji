@@ -32,6 +32,7 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [react()],
     build: {
+      emptyOutDir: true,
       chunkSizeWarningLimit: 600,
       rollupOptions: {
         output: {

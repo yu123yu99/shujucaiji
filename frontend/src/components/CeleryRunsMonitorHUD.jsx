@@ -207,7 +207,7 @@ export default function CeleryRunsMonitorHUD({ showToast }) {
             boxShadow: '0 0 8px #eab308'
           }}></span>
           <span style={{ fontSize: '11px', fontWeight: 'bold', color: '#fde047', letterSpacing: '0.6px' }}>
-            🛰️ CELERY worker CLUSTER & FINETUNE RUNS METRICS HUD
+            🛰️ Celery 异步算力集群与微调指标大盘
           </span>
         </div>
         <button
@@ -224,7 +224,7 @@ export default function CeleryRunsMonitorHUD({ showToast }) {
             fontFamily: 'monospace'
           }}
         >
-          {isExpanded ? '[-] COLLAPSE' : '[+] EXPAND'}
+          {isExpanded ? '[-] 折叠' : '[+] 展开'}
         </button>
       </div>
 
@@ -240,7 +240,7 @@ export default function CeleryRunsMonitorHUD({ showToast }) {
             {/* 左侧：Worker 算力底座监控 */}
             <div style={{ flex: '1.1', borderRight: '1px solid rgba(255,255,255,0.08)', paddingRight: '15px', display: 'flex', flexDirection: 'column' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                <span style={{ fontSize: '10px', color: '#eab308', fontWeight: 'bold', fontFamily: 'Orbitron' }}>📡 worker NODES ({workers.length})</span>
+                <span style={{ fontSize: '10px', color: '#eab308', fontWeight: 'bold', fontFamily: 'Orbitron' }}>📡 计算节点列表 ({workers.length})</span>
                 <button
                   onClick={handleCleanupWorkers}
                   style={{
@@ -278,12 +278,12 @@ export default function CeleryRunsMonitorHUD({ showToast }) {
                       <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 'bold' }}>
                         <span style={{ color: '#00f6ff' }}>{w.name?.substring(0, 18)}...</span>
                         <span style={{ color: w.status === 'active' ? '#10b981' : '#f59e0b' }}>
-                          ● {w.status?.toUpperCase()}
+                          ● {w.status === 'active' ? '活跃' : w.status === 'offline' ? '离线' : w.status || '未知'}
                         </span>
                       </div>
                       <div style={{ display: 'flex', justifyContent: 'space-between', color: 'rgba(255,255,255,0.45)' }}>
-                        <span>Device: {w.device || 'CPU'} | VRAM: {w.free_vram_gb || 0}GB</span>
-                        <span>Concurrency: {w.concurrency || 1}</span>
+                        <span>设备: {w.device || 'CPU'} | 剩余显存: {w.free_vram_gb || 0}GB</span>
+                        <span>并发度: {w.concurrency || 1}</span>
                       </div>
                     </div>
                   ))
@@ -294,7 +294,7 @@ export default function CeleryRunsMonitorHUD({ showToast }) {
             {/* 右侧：Runs 折线发光大图 */}
             <div style={{ flex: '1.4', display: 'flex', flexDirection: 'column', gap: '8px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '10px', color: '#eab308', fontWeight: 'bold', fontFamily: 'Orbitron' }}>📈 TRAINING CURVE ANALYSIS</span>
+                <span style={{ fontSize: '10px', color: '#eab308', fontWeight: 'bold', fontFamily: 'Orbitron' }}>📈 训练精度曲线分析</span>
                 <select
                   value={selectedRunId || ''}
                   onChange={(e) => setSelectedRunId(e.target.value)}

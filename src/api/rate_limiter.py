@@ -80,6 +80,16 @@ class RateLimiter:
 
         # 2. 本地内存方案：滑动窗口退避
         with self._lock:
+            # 1% 的概率进行全局过期 key 垃圾清理，彻底防范大量一次性恶意 IP 扫描引起的字典键无限膨胀
+            import random
+            if random.random() < 0.01:
+                stale_keys = []
+                for k, hist in list(self._local_history.items()):
+                    if not hist or now - hist[-1] >= 60:
+                        stale_keys.append(k)
+                for k in stale_keys:
+                    self._local_history.pop(k, None)
+
             history = self._local_history.get(limit_id, [])
             # 剔除 60 秒之前的历史记录
             history = [t for t in history if now - t < 60]

@@ -34,6 +34,23 @@ def do_cleanup(config: ConfigManager, db: Any = None) -> int:
     同时，扫描并清洗数据库中未登记的游离孤儿媒体文件。
     返回被清理的文件或目录总数。
     """
+    from src.config.file_lock import CrossPlatformFileLock
+    # 全局清理锁文件，防止多节点并发垃圾清理引发物理读写冲突
+    raw_data_dir = config.get("storage.raw_data_dir", "data/raw")
+    cleanup_lock_path = os.path.abspath(os.path.join(raw_data_dir, "../locks/cleanup_worker.lock"))
+    lock = CrossPlatformFileLock(cleanup_lock_path)
+    
+    if not lock.acquire():
+        logger.info("[Cleanup Worker] 已有其他节点或线程正在执行垃圾清理，本次任务主动避让。")
+        return 0
+
+    try:
+        return _execute_cleanup_transaction(config, db, lock)
+    finally:
+        lock.release()
+
+
+def _execute_cleanup_transaction(config: ConfigManager, db: Any, lock: Any) -> int:
     now = time.time()
     cleaned_files_count = 0
     quarantine = QuarantineManager(config)
@@ -48,6 +65,17 @@ def do_cleanup(config: ConfigManager, db: Any = None) -> int:
     preview_max_age = int(config.get("storage.cleanup.preview_max_age_seconds", 900))
     orphan_safe_age = int(config.get("storage.cleanup.orphan_safe_age_seconds", 1800))
     temp_upload_max_age = int(config.get("storage.cleanup.temp_upload_max_age_seconds", 86400))
+    
+    # 分布式模式保护开关
+    distributed_mode = bool(config.get("storage.cleanup.distributed_mode", False))
+    if distributed_mode:
+        # 在分布式存储挂载模式下，强制对游离文件冷却期延长4倍，防止网络文件同步时间差被误杀
+        original_orphan_age = orphan_safe_age
+        orphan_safe_age = max(orphan_safe_age * 4, 7200)
+        logger.info(
+            f"[Cleanup Worker SafeGuard] ⚠️ 当前处于分布式存储集群挂载模式下运行。"
+            f"已强制启用传输保护时限：游离文件冷却安全期从 {original_orphan_age}s 延长至 {orphan_safe_age}s！"
+        )
 
     # 物理引入宿主机磁盘高水位自适应保护降载机制，杜绝爆满崩溃
     # 保存原始配置值以进行 min 限制，确保自适应清理绝不增大过期时间

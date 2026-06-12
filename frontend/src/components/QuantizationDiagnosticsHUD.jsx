@@ -132,11 +132,11 @@ export default function QuantizationDiagnosticsHUD({ showToast }) {
 
     ctx.fillText("FP32", padding + 40, H - padding + 12);
     ctx.fillText("INT8", padding + 85, H - padding + 12);
-    ctx.fillText("VOLUME(MB)", padding + 62, H - padding + 22);
+    ctx.fillText("体积 (MB)", padding + 62, H - padding + 22);
 
     ctx.fillText("FP32", padding + 180, H - padding + 12);
     ctx.fillText("INT8", padding + 225, H - padding + 12);
-    ctx.fillText("LATENCY(ms)", padding + 202, H - padding + 22);
+    ctx.fillText("时延 (ms)", padding + 202, H - padding + 22);
 
     // 柱顶数值标注
     ctx.fillStyle = '#fff';
@@ -185,7 +185,7 @@ export default function QuantizationDiagnosticsHUD({ showToast }) {
             boxShadow: '0 0 8px #ff0055'
           }}></span>
           <span style={{ fontSize: '11px', fontWeight: 'bold', color: '#ff4b82', letterSpacing: '0.6px' }}>
-            ⚡ INT8 DYNAMIC QUANTIZATION & ACCELERATION DIAGNOSTICS HUD
+            ⚡ INT8 动态量化与加速评估大盘
           </span>
         </div>
         <button
@@ -202,7 +202,7 @@ export default function QuantizationDiagnosticsHUD({ showToast }) {
             fontFamily: 'monospace'
           }}
         >
-          {isExpanded ? '[-] COLLAPSE' : '[+] EXPAND'}
+          {isExpanded ? '[-] 折叠' : '[+] 展开'}
         </button>
       </div>
 
@@ -217,7 +217,7 @@ export default function QuantizationDiagnosticsHUD({ showToast }) {
             {/* 左侧：量化发起与配置参数 */}
             <div style={{ flex: '1.1', borderRight: '1px solid rgba(255,255,255,0.08)', paddingRight: '15px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
               <div style={{ fontSize: '10px', color: '#ff0055', fontWeight: 'bold', fontFamily: 'Orbitron' }}>
-                🔧 QUANTIZATION CONTROL
+                🔧 模型量化控制
               </div>
 
               <div className="flex-column gap-3">
@@ -247,7 +247,7 @@ export default function QuantizationDiagnosticsHUD({ showToast }) {
                   fontFamily: 'Orbitron, monospace'
                 }}
               >
-                {loading ? 'COMPRESSING...' : '⚡ 启动 INT8 量化压缩'}
+                {loading ? '正在压缩...' : '⚡ 启动 INT8 量化压缩'}
               </button>
 
               {quantReport && (
@@ -275,7 +275,7 @@ export default function QuantizationDiagnosticsHUD({ showToast }) {
             {/* 右侧：Canvas 柱状图 */}
             <div style={{ flex: '1.3', display: 'flex', flexDirection: 'column', gap: '6px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '10px', color: '#ff0055', fontWeight: 'bold', fontFamily: 'Orbitron' }}>📈 PERFORMANCE GAIN REPORT</span>
+                <span style={{ fontSize: '10px', color: '#ff0055', fontWeight: 'bold', fontFamily: 'Orbitron' }}>📈 性能增益对比审计报告</span>
                 {quantReport && (
                   <span style={{ fontSize: '9px', color: '#00f6ff', fontWeight: 'bold' }}>
                     体积缩减约 {quantReport.compression_ratio.toFixed(2)} 倍！

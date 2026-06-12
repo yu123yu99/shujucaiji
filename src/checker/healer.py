@@ -110,15 +110,93 @@ class SystemAutoHealer:
             "directory": data_dir
         }
 
+    def heal_developer_artifacts(self) -> dict:
+        """根据配置物理清理 __pycache__、.pytest_cache 等开发期产生的编译及测试缓存文件夹，以及无用日志文件"""
+        import shutil
+        import stat
+
+        enabled = bool(self.config.get("storage.cleanup.developer_artifacts.enabled", False))
+        cache_enabled = bool(self.config.get("storage.cleanup.developer_artifacts.cache_enabled", False))
+
+        cleaned_dirs = []
+        cleaned_files = []
+        failed_count = 0
+
+        if not (enabled and cache_enabled):
+            return {
+                "cleaned_dirs": [],
+                "cleaned_files": [],
+                "failed_count": 0,
+                "status": "DISABLED"
+            }
+
+        cache_root = os.path.abspath(self.config.get("storage.cleanup.developer_artifacts.cache_root", "."))
+        cache_dir_names = self.config.get("storage.cleanup.developer_artifacts.cache_dir_names", ["__pycache__", ".pytest_cache"])
+        exclude_markers = self.config.get("storage.cleanup.developer_artifacts.cache_exclude_markers", [".git", "venv", "Anaconda"])
+
+        def remove_readonly(func, path, _):
+            os.chmod(path, stat.S_IWRITE)
+            func(path)
+
+        for root, dirs, files in os.walk(cache_root, topdown=True):
+            dirs[:] = [d for d in dirs if d not in exclude_markers]
+            for d in list(dirs):
+                if d in cache_dir_names:
+                    dir_path = os.path.join(root, d)
+                    try:
+                        shutil.rmtree(dir_path, onerror=remove_readonly)
+                        cleaned_dirs.append(os.path.relpath(dir_path, cache_root))
+                        dirs.remove(d)
+                    except Exception as e:
+                        print(f"Failed to remove cache directory {dir_path}: {e}")
+                        failed_count += 1
+
+        data_dir = os.path.abspath(self.config.get("storage.data_dir", "data"))
+        if os.path.exists(data_dir):
+            for file_name in os.listdir(data_dir):
+                if file_name.startswith("celery-worker.std") and file_name.endswith(".log"):
+                    file_path = os.path.join(data_dir, file_name)
+                    try:
+                        os.remove(file_path)
+                        cleaned_files.append(file_name)
+                    except Exception as e:
+                        print(f"Failed to remove log file {file_path}: {e}")
+                        failed_count += 1
+
+        return {
+            "cleaned_dirs": cleaned_dirs,
+            "cleaned_files": cleaned_files,
+            "failed_count": failed_count,
+            "status": "SUCCESS"
+        }
+
+    def heal_sqlite_wal(self) -> dict:
+        """针对 SQLite 后端，在空闲时主动执行 wal_checkpoint(TRUNCATE) 以收缩 WAL 日志文件体积"""
+        db_type = self.config.get("database.db_type", "sqlite")
+        if db_type != "sqlite":
+            return {"status": "SKIPPED", "message": "Non-SQLite database"}
+
+        try:
+            from sqlalchemy import text
+            with self.db.session_scope() as session:
+                session.execute(text("PRAGMA wal_checkpoint(TRUNCATE);"))
+            return {"status": "SUCCESS", "message": "Successfully truncated SQLite WAL file"}
+        except Exception as e:
+            return {"status": "ERROR", "message": str(e)}
+
     def run_all(self) -> dict:
         """运行完整的一键物理自愈并回收系统垃圾资源"""
         preview_results = self.heal_preview_cache()
         lock_results = self.heal_zombie_locks()
         test_results = self.heal_test_residues()
+        artifact_results = self.heal_developer_artifacts()
+        wal_results = self.heal_sqlite_wal()
 
         return {
             "preview_cache": preview_results,
             "zombie_locks": lock_results,
             "test_residues": test_results,
-            "status": "SUCCESS" if "ERROR" not in lock_results["status"] else "PARTIAL_ERROR"
+            "developer_artifacts": artifact_results,
+            "sqlite_wal": wal_results,
+            "status": "SUCCESS" if "ERROR" not in lock_results["status"] and "ERROR" not in wal_results["status"] else "PARTIAL_ERROR"
         }

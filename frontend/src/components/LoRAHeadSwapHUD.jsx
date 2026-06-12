@@ -91,7 +91,7 @@ export default function LoRAHeadSwapHUD({ showToast }) {
             boxShadow: '0 0 8px #a855f7'
           }}></span>
           <span style={{ fontSize: '11px', fontWeight: 'bold', color: '#c084fc', letterSpacing: '0.6px' }}>
-            🛸 REAL-TIME LORA ADAPTER HOT-SWAPPING & CLASSIFIER REMAPPING HUD
+            🛸 实时 LoRA 适配器热插拔与分类器重映射大盘
           </span>
         </div>
         <button
@@ -108,7 +108,7 @@ export default function LoRAHeadSwapHUD({ showToast }) {
             fontFamily: 'monospace'
           }}
         >
-          {isExpanded ? '[-] COLLAPSE' : '[+] EXPAND'}
+          {isExpanded ? '[-] 折叠' : '[+] 展开'}
         </button>
       </div>
 
@@ -123,7 +123,7 @@ export default function LoRAHeadSwapHUD({ showToast }) {
             {/* 左侧：适配器配置与热插拔发起 */}
             <div style={{ flex: '1.1', display: 'flex', flexDirection: 'column', gap: '6px', borderRight: '1px solid rgba(255,255,255,0.08)', paddingRight: '15px' }}>
               <div style={{ fontSize: '10px', color: '#c084fc', fontWeight: 'bold', fontFamily: 'Orbitron' }}>
-                🌀 ADAPTER DEPLOYMENT
+                🌀 适配器部署配置
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', fontSize: '9px' }}>
@@ -164,14 +164,14 @@ export default function LoRAHeadSwapHUD({ showToast }) {
                   fontFamily: 'Orbitron, monospace'
                 }}
               >
-                {loading ? 'DEPLOYING...' : '🛰️ 启动在轨 LoRA 热替换'}
+                {loading ? '正在部署...' : '🛰️ 启动在轨 LoRA 热替换'}
               </button>
             </div>
 
             {/* 右侧：活跃类别映射诊断 */}
             <div style={{ flex: '1', display: 'flex', flexDirection: 'column', gap: '6px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '10px', color: '#c084fc', fontWeight: 'bold', fontFamily: 'Orbitron' }}>🏷️ ACTIVE CLASSIFIER HEAD-MAP</span>
+                <span style={{ fontSize: '10px', color: '#c084fc', fontWeight: 'bold', fontFamily: 'Orbitron' }}>🏷️ 活跃分类器头部映射</span>
                 {activeAdapter && (
                   <span style={{
                     fontSize: '8px',
@@ -182,7 +182,7 @@ export default function LoRAHeadSwapHUD({ showToast }) {
                     color: '#34d399',
                     border: '1px solid rgba(16, 185, 129, 0.3)'
                   }}>
-                    ACTIVE: {activeAdapter}
+                    已激活: {activeAdapter}
                   </span>
                 )}
               </div>

@@ -29,7 +29,8 @@ export default function LabelerSidebar({
   polygonPoints,
   isReadOnly,
   setShowConfigModal,
-  loadApiSettings
+  loadApiSettings,
+  filterTuningPanel
 }) {
   return (
     <div className="double-bezel-outer">
@@ -115,6 +116,8 @@ export default function LabelerSidebar({
             )}
           </span>
         </button>
+
+        {filterTuningPanel}
 
         <hr className="labeler-hr" />
 

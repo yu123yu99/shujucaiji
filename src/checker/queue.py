@@ -15,11 +15,13 @@ class QueueDiagnoser:
         broker_url = self.config.get("celery.broker_url", "redis://127.0.0.1:6379/0")
 
         # 允许外部注入 Redis 库做检查
-        start_ping = time.perf_counter()
         try:
-            import redis
-            # 解析连接参数并执行 ping 动作
-            r = redis.from_url(broker_url, socket_timeout=3.0)
+            from src.config.redis_client import get_redis_client
+            # 复用连接池，获取共享的客户端，避免每次都重新建立连接并消除 TCP 握手开销
+            r = get_redis_client()
+            
+            # 只测量真正的 Redis 交互用时，排除建立 Socket 与验证的开销
+            start_ping = time.perf_counter()
             r.ping()
             latency_ms = (time.perf_counter() - start_ping) * 1000.0
 
@@ -27,7 +29,8 @@ class QueueDiagnoser:
             queue_len = 0
             try:
                 # 默认 celery 队列是 "celery"
-                queue_len = r.llen("celery")
+                if not getattr(r, "is_mock", False):
+                    queue_len = r.llen("celery")
             except Exception:
                 pass
 

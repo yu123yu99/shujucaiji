@@ -68,9 +68,9 @@ crawler:
     allowed_ports:
     - 80
     - 443
-    max_redirects: 3
     max_html_bytes: 4194304
     max_image_bytes: 52428800
+    max_redirects: 3
     max_video_bytes: 2147483648
   timeout_seconds: 15
   ua_pool:
@@ -95,21 +95,19 @@ data_augmentation:
   flip_prob: 0.5
   noise_std: 5.0
 database:
-  allow_sqlite_fallback: false
+  allow_sqlite_fallback: true
   backup_dir: data/backups
+  db_type: postgresql
   expiring_status_prefixes:
   - export_status_
   export_status_prefix: export_status_
-  status_retention_seconds: 604800
-  task_recovery_timeout_seconds: 900
-  db_type: postgresql
   host: 127.0.0.1
   journal_mode: WAL
   lock_timeout_seconds: 900.0
   max_overflow: 20
   max_retries: 5
   name: shujucaiji
-  password: YOUR_POSTGRES_PASSWORD
+  password: '060122'
   pool_pre_ping: true
   pool_recycle: 1800
   pool_size: 10
@@ -122,7 +120,9 @@ database:
   shm_lock_lease_seconds: 5.0
   sqlite_path: data/database.db
   sqlite_timeout: 30.0
+  status_retention_seconds: 604800
   sync_cooldown_seconds: 3.0
+  task_recovery_timeout_seconds: 900
   user: postgres
 lidar_predictor:
   classes:
@@ -162,6 +162,11 @@ models:
       max_retries: 4
       request_delay_seconds: 0.8
   local:
+    yolo:
+      download_url: https://mirror.ghproxy.com/https://github.com/ultralytics/assets/releases/download/v8.2.0/yolov8n.onnx
+      fallback_download_url: https://github.com/ultralytics/assets/releases/download/v8.2.0/yolov8n.onnx
+      model_name: yolov8n.pt
+      onnx_model_name: yolov8n.onnx
     onnx:
       class_names:
       - person
@@ -261,12 +266,18 @@ models:
 processors:
   tile_pyramid:
     tile_size: 256
+quantization:
+  max_eval_images: 10
+  output_suffix: _quant_int8
+  weight_type: QUInt8
 ros2:
   fallback_simulation: true
   marker_topic: /shujucaiji/labeled_bbox_markers
   node_name: shujucaiji_lidar_node
   pointcloud_topic: /sensing/lidar/pointcloud
   publish_rate_hz: 10.0
+secrets:
+  api_keys_path: data/api_keys.yaml
 server:
   allow_origins:
   - http://127.0.0.1:5173
@@ -276,15 +287,18 @@ server:
   - localhost
   - testserver
   auth:
-    enabled: false
-    api_key: YOUR_SYSTEM_API_KEY
     admin_api_key: YOUR_SYSTEM_ADMIN_API_KEY
+    api_key: YOUR_SYSTEM_API_KEY
+    enabled: false
   bin_dir: bin
   clean_zombie_locks_on_startup: false
   debug: false
   export_bbox_fitter_on_startup: true
   host: 127.0.0.1
   port: 8000
+  public_model_files:
+  - bbox_fitter.onnx
+  - bbox_fitter.onnx.data
   rate_limit:
     enabled: true
     keys:
@@ -295,14 +309,12 @@ server:
     requests_per_minute_heavy: 5
   reset_training_status_on_startup: true
   run_startup_health_checks: true
-  public_model_files:
-  - bbox_fitter.onnx
-  - bbox_fitter.onnx.data
   security_headers:
-    content_security_policy: "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' ws: wss:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+    content_security_policy: 'default-src ''self''; img-src ''self'' data: blob:;
+      media-src ''self'' blob:; connect-src ''self'' ws: wss:; worker-src ''self''
+      blob:; style-src ''self'' ''unsafe-inline''; script-src ''self''; object-src
+      ''none''; base-uri ''self''; frame-ancestors ''none'''
   static_dir: frontend/dist
-secrets:
-  api_keys_path: data/api_keys.yaml
 storage:
   cleanup:
     developer_artifacts:
@@ -310,14 +322,14 @@ storage:
       cache_dir_names:
       - __pycache__
       - .pytest_cache
+      cache_enabled: true
       cache_exclude_markers:
       - .git
       - .gemini
       - venv
       - Anaconda
-      cache_enabled: false
       cache_root: .
-      enabled: false
+      enabled: true
       protected_file_extensions:
       - .py
       - .pyi
@@ -347,16 +359,16 @@ storage:
       - data/test_runs
       - data/test_runs_lock
       tests_dir: tests
+    distributed_mode: false
     enabled: true
     file_max_age_seconds: 7200
     interval_seconds: 3600
     orphan_safe_age_seconds: 1800
     preview_max_age_seconds: 900
     quarantine:
-      enabled: true
-      dir: data/quarantine
       audit_log: data/logs/cleanup_audit.jsonl
-      retention_seconds: 604800
+      dir: data/quarantine
+      enabled: true
       managed_root_keys:
       - storage.raw_data_dir
       - storage.processed_data_dir
@@ -366,9 +378,12 @@ storage:
       - storage.temp_yolo_train_dir
       - storage.reports_dir
       - storage.model_dir
-    temp_upload_max_age_seconds: 86400
+      retention_seconds: 604800
     reports_to_keep: 3
+    temp_upload_max_age_seconds: 86400
   export_dir: data/exports
+  integrity:
+    report_limit: 200
   logs_dir: data/logs
   model_dir: data/models
   processed_data_dir: data/processed
@@ -384,8 +399,6 @@ storage:
   temp_upload_dir: data/temp_uploads
   temp_yolo_train_dir: data/temp_yolo_train
   type: local
-  integrity:
-    report_limit: 200
   upload:
     allowed_image_extensions:
     - .jpg
@@ -417,7 +430,9 @@ temporal_aligner:
   process_noise_cov: 0.05
 training:
   auto_prelabel_batch_size: 20
+  class_count_ratio: 0.5
   classification_img_size: 224
+  clip_grad_max_norm: 10.0
   consensus_iou_threshold: 0.7
   default_batch_size: 8
   default_device: cpu
@@ -428,9 +443,10 @@ training:
   gpu_lock_file: data/locks/finetune.lock
   gpus:
   - cuda:0
+  keep_models: 3
+  min_class_count: 5
   min_fine_tune_samples: 10
   min_free_ram_gb: 2.0
-  scheduler_poll_interval_seconds: 5.0
   minority_oversample_ratio: 2.0
   normalization_mean:
   - 0.485
@@ -440,30 +456,22 @@ training:
   - 0.229
   - 0.224
   - 0.225
+  onnx_opset_version: 12
   onnx_quantization: true
+  peft:
+    enabled: true
+    lora_alpha: 16
+    lora_bias: none
+    lora_dropout: 0.05
+    lora_r: 8
+    modules_to_save:
+    - fc
+    - classifier
   prelabel_lock_file: data/locks/prelabel.lock
   random_seed: 42
+  scheduler_poll_interval_seconds: 5.0
   sgd_momentum: 0.9
   sgd_weight_decay: 0.0001
   task_watchdog_timeout_seconds: 45.0
   yolo_imgsz: 640
-  clip_grad_max_norm: 10.0
-  onnx_opset_version: 12
-  keep_models: 3
-  min_class_count: 5
-  class_count_ratio: 0.5
   yolo_workers: 0
-  peft:
-    enabled: true
-    lora_r: 8
-    lora_alpha: 16
-    lora_dropout: 0.05
-    lora_bias: "none"
-    modules_to_save:
-      - "fc"
-      - "classifier"
-
-quantization:
-  max_eval_images: 10
-  output_suffix: "_quant_int8"
-  weight_type: "QUInt8"

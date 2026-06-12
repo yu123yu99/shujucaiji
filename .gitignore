@@ -18,6 +18,7 @@ __pycache__/
 *.db-shm
 *.db-wal
 data/*.db
+data/demo_run/
 data/locks/
 
 # Data assets and generated datasets. Keep the reference image tracked.

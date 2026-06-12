@@ -115,20 +115,14 @@ export default function ProcessorTuningHUD({
       ref={containerRef}
       className="processor-tuning-hud-container"
       style={{
-        position: 'absolute',
-        top: '60px',
-        left: '20px',
-        zIndex: 100,
-        width: '280px',
-        background: colorPanelBg,
-        border: `1px solid ${colorBorder}`,
-        borderRadius: '10px',
-        padding: '12px',
-        boxShadow: isDark
-          ? '0 8px 32px rgba(0, 0, 0, 0.5), 0 0 16px rgba(6, 185, 212, 0.1)'
-          : '0 8px 24px rgba(0, 0, 0, 0.15)',
-        backdropFilter: 'blur(12px)',
-        fontFamily: '"Outfit", "Inter", sans-serif'
+        width: '100%',
+        marginTop: '10px',
+        background: isDark ? 'rgba(255, 255, 255, 0.02)' : 'rgba(0, 0, 0, 0.02)',
+        border: `1px solid ${isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(0, 0, 0, 0.06)'}`,
+        borderRadius: '8px',
+        padding: '10px 12px',
+        fontFamily: '"Outfit", "Inter", sans-serif',
+        transition: 'all 0.3s cubic-bezier(0.4, 0, 0.2, 1)'
       }}
     >
       {/* 头部：折叠开关 */}
@@ -142,8 +136,8 @@ export default function ProcessorTuningHUD({
           userSelect: 'none'
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={colorAccent} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="glow-icon">
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={colorAccent} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ filter: 'drop-shadow(0 0 4px var(--accent-color))' }}>
             <line x1="4" y1="21" x2="4" y2="14" />
             <line x1="4" y1="10" x2="4" y2="3" />
             <line x1="12" y1="21" x2="12" y2="12" />
@@ -154,12 +148,27 @@ export default function ProcessorTuningHUD({
             <line x1="9" y1="8" x2="15" y2="8" />
             <line x1="17" y1="16" x2="23" y2="16" />
           </svg>
-          <span style={{ fontSize: '12px', fontWeight: 'bold', color: colorTitle, letterSpacing: '0.5px' }}>
-            🎨 图像滤镜在轨微调
+          <span style={{ fontSize: '11px', fontWeight: 'bold', color: colorTitle, letterSpacing: '0.5px' }}>
+            图像滤镜在轨微调
           </span>
         </div>
-        <span style={{ fontSize: '12px', color: colorAccent, fontWeight: 'bold' }}>
-          {isExpanded ? '▼ 收起' : '▲ 展开'}
+        <span style={{
+          fontSize: '9px',
+          color: colorAccent,
+          fontWeight: 700,
+          background: isDark ? 'rgba(0, 246, 255, 0.1)' : 'rgba(8, 145, 178, 0.1)',
+          padding: '2px 8px',
+          borderRadius: '20px',
+          letterSpacing: '0.5px',
+          display: 'flex',
+          alignItems: 'center',
+          gap: '4px',
+          transition: 'all 0.2s ease'
+        }}>
+          {isExpanded ? '收起' : '展开'}
+          <span style={{ transform: isExpanded ? 'rotate(180deg)' : 'rotate(0deg)', display: 'inline-block', transition: 'transform 0.2s ease' }}>
+            ↓
+          </span>
         </span>
       </div>
 

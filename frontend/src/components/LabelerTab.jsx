@@ -1672,6 +1672,19 @@ export default function LabelerTab({
         isReadOnly={isReadOnly}
         setShowConfigModal={setShowConfigModal}
         loadApiSettings={loadApiSettings}
+        filterTuningPanel={
+          <ProcessorTuningHUD
+            showToast={showToast}
+            activeFilter={activeFilter}
+            setActiveFilter={setActiveFilter}
+            onFilterChange={(mode, updatedParams, cloudEnabled) => {
+              setFilterParams(updatedParams);
+              if (cloudEnabled !== undefined) setUseCloudOpenCV(cloudEnabled);
+              drawCanvas();
+            }}
+            useCloudOpenCV={useCloudOpenCV}
+          />
+        }
       />
 
       {/* 中间 Canvas 标注视口 */}
@@ -1858,18 +1871,7 @@ export default function LabelerTab({
         taskType={taskType}
       />
 
-      {/* 图像处理衍生算子在线实时动态预览与参数微调画板 */}
-      <ProcessorTuningHUD
-        showToast={showToast}
-        activeFilter={activeFilter}
-        setActiveFilter={setActiveFilter}
-        onFilterChange={(mode, updatedParams, cloudEnabled) => {
-          setFilterParams(updatedParams);
-          if (cloudEnabled !== undefined) setUseCloudOpenCV(cloudEnabled);
-          drawCanvas();
-        }}
-        useCloudOpenCV={useCloudOpenCV}
-      />
+
 
       {/* 主动学习（Active Learning）在线去重与置信度动态聚类可视化大盘 */}
       <ActiveLearningHUD showToast={showToast} />

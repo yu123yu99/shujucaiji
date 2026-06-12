@@ -45,6 +45,58 @@ def _normalize_inserted_entries(raw_entries, hashes, ids) -> set:
     return {(hash_val, image_id) for hash_val, image_id in zip(hashes, ids)}
 
 
+def serialize_meta_json(meta_data: dict) -> str:
+    import json
+    serializable = {}
+    for k, v in meta_data.items():
+        if k == "inserted_hashes":
+            # set[(hash_str, img_id)] -> list[list[hash_str, img_id]]
+            serializable[k] = [list(item) for item in v]
+        elif k == "vectors":
+            # list[np.ndarray] -> list[list[float]]
+            serializable[k] = [vec.tolist() for vec in v]
+        elif k == "buckets":
+            # dict[int, list[(vec, img_id, hash_str)]] -> dict[int, list[[list[float], img_id, hash_str]]]
+            serializable_buckets = {}
+            for bucket_key, bucket_items in v.items():
+                serializable_items = []
+                for vec, img_id, hash_str in bucket_items:
+                    serializable_items.append([vec.tolist(), img_id, hash_str])
+                serializable_buckets[bucket_key] = serializable_items
+            serializable[k] = serializable_buckets
+        else:
+            serializable[k] = v
+    return json.dumps(serializable, ensure_ascii=False)
+
+
+def deserialize_meta_json(json_str: str) -> dict:
+    import json
+    data = json.loads(json_str)
+    deserialized = {}
+    for k, v in data.items():
+        if k == "inserted_hashes":
+            # list[list[hash_str, img_id]] -> set[(hash_str, img_id)]
+            deserialized[k] = {tuple(item) for item in v}
+        elif k == "vectors":
+            # list[list[float]] -> list[np.ndarray]
+            deserialized[k] = [np.array(vec, dtype=np.float32) for vec in v]
+        elif k == "buckets":
+            deserialized_buckets = {}
+            for bucket_key, bucket_items in v.items():
+                deserialized_items = []
+                for vec_list, img_id, hash_str in bucket_items:
+                    deserialized_items.append((np.array(vec_list, dtype=np.float32), img_id, hash_str))
+                try:
+                    b_key = int(bucket_key)
+                except ValueError:
+                    b_key = bucket_key
+                deserialized_buckets[b_key] = deserialized_items
+            deserialized[k] = deserialized_buckets
+        else:
+            deserialized[k] = v
+    return deserialized
+
+
 class LocalVectorIndex:
     """
     基于纯 NumPy 向量化矩阵广播加速计算的局域向量排重检索引擎。
@@ -180,7 +232,6 @@ class LocalVectorIndex:
         return results
 
     def save(self, path: str) -> None:
-        import pickle
         with self.lock:
             data = {
                 "vectors": self.vectors,
@@ -189,19 +240,50 @@ class LocalVectorIndex:
                 "inserted_hashes": self.inserted_hashes,
                 "buckets": dict(self.buckets)
             }
-            with open(path + ".npy", "wb") as f:
-                pickle.dump(data, f)
+            json_str = serialize_meta_json(data)
+            with open(path + ".json", "w", encoding="utf-8") as f:
+                f.write(json_str)
 
     def load(self, path: str) -> bool:
-        import pickle
         from collections import defaultdict
-        full_path = path + ".npy"
+        full_path = path + ".json"
+        
+        # 针对老版本 .npy 缓存文件提供自愈与静默物理迁移
+        old_path = path + ".npy"
+        if not os.path.exists(full_path) and os.path.exists(old_path):
+            try:
+                import pickle
+                with self.lock:
+                    with open(old_path, "rb") as f:
+                        data = pickle.load(f)
+                    self.vectors = data.get("vectors", [])
+                    self.ids = data.get("ids", [])
+                    self.hashes = data.get("hashes", [])
+                    self.inserted_hashes = _normalize_inserted_entries(
+                        data.get("inserted_hashes", set()),
+                        self.hashes,
+                        self.ids
+                    )
+                    self.buckets = defaultdict(list)
+                    raw_buckets = data.get("buckets", {})
+                    for k, v in raw_buckets.items():
+                        self.buckets[k] = v
+                self.save(path)
+                try:
+                    os.remove(old_path)
+                except Exception:
+                    pass
+                return True
+            except Exception as e:
+                print(f"Warning: Failed to migrate legacy npy LocalVectorIndex: {e}")
+
         if not os.path.exists(full_path):
             return False
         try:
             with self.lock:
-                with open(full_path, "rb") as f:
-                    data = pickle.load(f)
+                with open(full_path, "r", encoding="utf-8") as f:
+                    json_str = f.read()
+                data = deserialize_meta_json(json_str)
                 self.vectors = data.get("vectors", [])
                 self.ids = data.get("ids", [])
                 self.hashes = data.get("hashes", [])
@@ -269,7 +351,6 @@ class FaissVectorIndex:
 
     def save(self, path: str) -> None:
         import faiss
-        import pickle
         with self.lock:
             # 分离保存 index 和对应的元数据 ids, hashes, inserted_hashes
             faiss.write_index(self.index, path + ".index")
@@ -278,19 +359,52 @@ class FaissVectorIndex:
                 "hashes": self.hashes,
                 "inserted_hashes": self.inserted_hashes
             }
-            with open(path + ".meta", "wb") as f:
-                pickle.dump(meta, f)
+            json_str = serialize_meta_json(meta)
+            with open(path + ".meta_json", "w", encoding="utf-8") as f:
+                f.write(json_str)
 
     def load(self, path: str) -> bool:
         import faiss
-        import pickle
-        if not os.path.exists(path + ".index") or not os.path.exists(path + ".meta"):
+        
+        # 兼容旧版 .meta 物理迁移与自愈
+        old_meta_path = path + ".meta"
+        has_new_meta = os.path.exists(path + ".meta_json")
+        
+        if not os.path.exists(path + ".index"):
             return False
+            
+        if not has_new_meta and os.path.exists(old_meta_path):
+            try:
+                import pickle
+                with self.lock:
+                    self.index = faiss.read_index(path + ".index")
+                    with open(old_meta_path, "rb") as f:
+                        meta = pickle.load(f)
+                    self.ids = meta.get("ids", [])
+                    self.hashes = meta.get("hashes", [])
+                    self.inserted_hashes = _normalize_inserted_entries(
+                        meta.get("inserted_hashes", set()),
+                        self.hashes,
+                        self.ids
+                    )
+                self.save(path)
+                try:
+                    os.remove(old_meta_path)
+                except Exception:
+                    pass
+                return True
+            except Exception as e:
+                print(f"Warning: Failed to migrate legacy Faiss meta from {old_meta_path}: {e}")
+
+        if not os.path.exists(path + ".meta_json"):
+            return False
+            
         try:
             with self.lock:
                 self.index = faiss.read_index(path + ".index")
-                with open(path + ".meta", "rb") as f:
-                    meta = pickle.load(f)
+                with open(path + ".meta_json", "r", encoding="utf-8") as f:
+                    json_str = f.read()
+                meta = deserialize_meta_json(json_str)
                 self.ids = meta.get("ids", [])
                 self.hashes = meta.get("hashes", [])
                 self.inserted_hashes = _normalize_inserted_entries(

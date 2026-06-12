@@ -98,6 +98,37 @@ def test_system_auto_healer_operations():
     assert "zombie_locks" in results
     assert results["zombie_locks"]["healed_count"] >= 0
 
+def test_system_auto_healer_developer_artifacts():
+    """测试开发缓存与临时日志自愈清理机制"""
+    config = ConfigManager()
+    
+    # 模拟在项目下生成一个临时的缓存目录及测试字节码
+    cache_root = os.path.abspath(config.get("storage.cleanup.developer_artifacts.cache_root", "."))
+    test_cache_dir = os.path.join(cache_root, "__pycache__")
+    os.makedirs(test_cache_dir, exist_ok=True)
+    dummy_cache_file = os.path.join(test_cache_dir, "dummy_test_healer.pyc")
+    with open(dummy_cache_file, "w") as f:
+        f.write("dummy pyc bytecode")
+        
+    # 模拟在 data 目录下生成一个 celery 重定向日志文件
+    data_dir = os.path.abspath(config.get("storage.data_dir", "data"))
+    os.makedirs(data_dir, exist_ok=True)
+    dummy_log_file = os.path.join(data_dir, "celery-worker.stdout.log")
+    with open(dummy_log_file, "w") as f:
+        f.write("[test logs] worker started successfully.")
+        
+    healer = SystemAutoHealer(config)
+    results = healer.run_all()
+    
+    # 验证返回值中包含了 developer_artifacts 的结果
+    assert "developer_artifacts" in results
+    assert results["developer_artifacts"]["status"] == "SUCCESS"
+    
+    # 验证模拟的 pyc 临时缓存目录及文件已被彻底自愈清理
+    assert not os.path.exists(dummy_cache_file)
+    # 验证模拟的 celery 运行重定向日志已被清除
+    assert not os.path.exists(dummy_log_file)
+
 def test_report_generator_markdown_output():
     """测试科幻质感 Markdown 体检巡检报告能否完整无误组装并持久化写盘"""
     config = ConfigManager()

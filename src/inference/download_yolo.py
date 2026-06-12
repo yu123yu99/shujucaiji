@@ -13,20 +13,23 @@ def download_yolo_onnx():
         from src.config.config_manager import ConfigManager
         config = ConfigManager("config.yaml")
         model_dir = config.get("storage.model_dir", "data/models")
+        url = config.get("models.local.yolo.download_url", "https://mirror.ghproxy.com/https://github.com/ultralytics/assets/releases/download/v8.2.0/yolov8n.onnx")
+        fallback_url = config.get("models.local.yolo.fallback_download_url", "https://github.com/ultralytics/assets/releases/download/v8.2.0/yolov8n.onnx")
+        onnx_model_name = config.get("models.local.yolo.onnx_model_name", "yolov8n.onnx")
     except Exception:
         model_dir = "data/models"
+        url = "https://mirror.ghproxy.com/https://github.com/ultralytics/assets/releases/download/v8.2.0/yolov8n.onnx"
+        fallback_url = "https://github.com/ultralytics/assets/releases/download/v8.2.0/yolov8n.onnx"
+        onnx_model_name = "yolov8n.onnx"
 
     os.makedirs(model_dir, exist_ok=True)
     
-    target_path = os.path.join(model_dir, "yolov8n.onnx")
+    target_path = os.path.join(model_dir, onnx_model_name)
     if os.path.exists(target_path):
-        print(f"[INFO] yolov8n.onnx 已存在于: {target_path}，无需重复下载。")
+        print(f"[INFO] {onnx_model_name} 已存在于: {target_path}，无需重复下载。")
         return True
         
-    # YOLOv8 官方 ONNX 权重的 Ghproxy 国内高速镜像代理地址 (约 12MB)
-    url = "https://mirror.ghproxy.com/https://github.com/ultralytics/assets/releases/download/v8.2.0/yolov8n.onnx"
-    
-    print(f"正在从高速通道下载 YOLOv8n ONNX 权重...\n源地址: {url}\n保存目标: {os.path.abspath(target_path)}")
+    print(f"正在从高速通道下载 {onnx_model_name} ONNX 权重...\n源地址: {url}\n保存目标: {os.path.abspath(target_path)}")
     
     # 进度条回调
     def progress_callback(block_num, block_size, total_size):
@@ -48,7 +51,6 @@ def download_yolo_onnx():
     except Exception as e:
         print(f"\n[ERROR] 权重下载失败: {e}")
         # 如果代理失败，尝试直接从官方地址下载
-        fallback_url = "https://github.com/ultralytics/assets/releases/download/v8.2.0/yolov8n.onnx"
         print(f"尝试从 Github 官方直连下载...\n源地址: {fallback_url}")
         try:
             urllib.request.urlretrieve(fallback_url, target_path, progress_callback)

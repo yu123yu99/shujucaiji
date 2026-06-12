@@ -288,7 +288,7 @@ export default function DashboardTab({ showToast }) {
               <div className="flex-row justify-between">
                 <span>当前状态</span>
                 <span style={{ color: rateLimiterEnabled ? 'var(--cyber-green)' : 'var(--text-muted)', fontWeight: 700 }}>
-                  {rateLimiterEnabled ? 'ACTIVE' : 'OFFLINE'}
+                  {rateLimiterEnabled ? '已启用' : '已禁用'}
                 </span>
               </div>
             </div>
@@ -305,8 +305,11 @@ export default function DashboardTab({ showToast }) {
           </div>
 
           {workers.length === 0 ? (
-            <div style={{ padding: '26px', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.8rem', fontFamily: 'monospace', border: '1px dashed rgba(255,255,255,0.06)', borderRadius: '8px' }}>
-              暂无活跃 Worker 实例在线。异步模型微调与视频切片算子处于降级等待态。
+            <div style={{ padding: '26px', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.8rem', fontFamily: 'monospace', border: '1px dashed rgba(255,255,255,0.06)', borderRadius: '8px', lineHeight: 1.8 }}>
+              <div>暂无活跃 Worker 实例在线。异步模型微调与视频切片算子处于降级等待态。</div>
+              <div style={{ marginTop: '8px', color: 'var(--accent-color)', opacity: 0.8 }}>
+                提示: 请在项目根目录下执行命令行启动消费节点: <code style={{ background: 'rgba(0,0,0,0.3)', padding: '2px 6px', borderRadius: '4px', border: '1px solid rgba(45,212,191,0.2)', color: 'var(--accent-color)' }}>celery -A src.runtime.worker worker --loglevel=info</code>
+              </div>
             </div>
           ) : (
             <div className="workers-hud-grid flex-column gap-12" style={{ width: '100%' }}>
@@ -323,10 +326,10 @@ export default function DashboardTab({ showToast }) {
 
                     <div className="flex-row gap-20 flex-1 justify-center align-center" style={{ fontSize: '0.75rem', fontFamily: 'monospace' }}>
                       {[
-                        ['CPU', isOffline ? '--' : `${worker.cpu || 0}%`, '#00f3ff'],
-                        ['RAM', isOffline ? '--' : `${worker.ram_used || 0} MB`, 'var(--cyber-green)'],
-                        ['GPU', isOffline ? '--' : `${worker.gpu || 0}%`, 'var(--cyber-gold)'],
-                        ['FPS', isOffline ? '--' : worker.fps || 0, '#ef4444']
+                        ['CPU 负载', isOffline ? '--' : `${worker.cpu || 0}%`, '#00f3ff'],
+                        ['内存 (RAM)', isOffline ? '--' : `${worker.ram_used || 0} MB`, 'var(--cyber-green)'],
+                        ['GPU 负载', isOffline ? '--' : `${worker.gpu || 0}%`, 'var(--cyber-gold)'],
+                        ['FPS (帧率)', isOffline ? '--' : worker.fps || 0, '#ef4444']
                       ].map(([label, value, color]) => (
                         <div key={label} className="flex-column align-center" style={{ width: '80px' }}>
                           <span style={{ color: 'var(--text-muted)', fontSize: '0.65rem' }}>{label}</span>

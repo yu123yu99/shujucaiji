@@ -163,9 +163,9 @@ export default function App() {
             <Layers3 size={20} strokeWidth={2.2} color="var(--accent-color)" aria-hidden="true" />
           </div>
           <div>
-            <h1 className="header-title">COLLECTIVE.AI</h1>
+            <h1 className="header-title">COLLECTIVE.AI 协同智能平台</h1>
             <span className="header-subtitle">
-              Continuous dataset curation and training pipeline.
+              持续数据集精选与模型训练流水线
             </span>
           </div>
         </div>

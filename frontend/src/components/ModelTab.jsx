@@ -662,7 +662,7 @@ export default function ModelTab({ showToast, showAlert, showConfirm }) {
 
       {/* 右侧微调任务状态监测与本地权重管理大屏 */}
       <div className="double-bezel-outer flex-1">
-        <div className="double-bezel-inner main-display-panel">
+        <div className="double-bezel-inner main-display-panel model-workspace-scroll">
           
           {/* 1. 仪表盘监控卡片 */}
           <div className="model-monitor-panel">

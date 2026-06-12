@@ -218,7 +218,7 @@ export default function ArchiveDashboard() {
       <div className="relative w-full overflow-hidden glass-panel scatter-container" style={{ background: '#07090e', border: '1px solid rgba(0, 246, 255, 0.15)', borderRadius: '12px', padding: '20px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px' }}>
           <h3 style={{ margin: 0, fontSize: '1.05rem', color: '#00f6ff', textShadow: '0 0 10px rgba(0,246,255,0.4)', fontFamily: 'Orbitron, sans-serif', letterSpacing: '1px' }}>
-            图像复杂度与模糊度双轴关联映射图
+            IMAGE COMPLEXITY & BLURRINESS DOUBLE-AXIS MAP
           </h3>
           <span style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,0.4)' }}>
             横轴：对数压缩模糊度(Var) | 纵轴：特征香农熵(Entropy)
@@ -258,10 +258,10 @@ export default function ArchiveDashboard() {
 
           {/* 轴名称 */}
           <text x={width / 2} y={height - 10} fill="rgba(0, 246, 255, 0.7)" fontSize="11" textAnchor="middle" letterSpacing="1">
-            拉普拉斯模糊度方差 (LAPLACIAN VAR) →
+            BLURRINESS VARIANCE (LAPLACIAN VAR) →
           </text>
           <text x={18} y={height / 2} fill="rgba(0, 246, 255, 0.7)" fontSize="11" textAnchor="middle" transform={`rotate(-90 18 ${height/2})`} letterSpacing="1">
-            香农熵复杂度 (SHANNON ENTROPY) →
+            SHANNON ENTROPY (COMPLEXITY) →
           </text>
 
           {/* 绘制数据点 */}
@@ -420,7 +420,7 @@ export default function ArchiveDashboard() {
 
           <div style={{ borderBottom: '1px solid rgba(255,255,255,0.08)', paddingBottom: '10px' }}>
             <h4 style={{ margin: 0, fontSize: '1rem', color: '#00f6ff', fontFamily: 'Orbitron, sans-serif', letterSpacing: '0.5px' }}>
-              资产物理穿透审计 HUD 控制台
+              ASSET PENETRATION AUDIT HUD | 资产物理穿透审计
             </h4>
             <div style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,0.4)', marginTop: '2px' }}>
               图像指纹: {previewPoint.filename} (ID: {previewPoint.id})
@@ -660,7 +660,7 @@ export default function ArchiveDashboard() {
 
       <div className="glass-panel" style={{ padding: '20px' }}>
         <h3 style={{ margin: '0 0 15px 0', fontSize: '0.95rem', color: '#cbd5e1', letterSpacing: '0.5px' }}>
-          流水线配置与触发器
+          PIPELINE CONFIGURATION & TRIGGERS
         </h3>
 
         <form onSubmit={handleStartAudit} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '15px', alignItems: 'end' }}>
@@ -670,7 +670,7 @@ export default function ArchiveDashboard() {
             </label>
             <input
               type="text"
-              placeholder="例如: data/raw"
+              placeholder="e.g. data/raw"
               value={path}
               onChange={(e) => setPath(e.target.value)}
               className="input-field"
@@ -732,7 +732,7 @@ export default function ArchiveDashboard() {
               style={{ width: '100%', padding: '10px', height: '38px', cursor: currentTaskId ? 'not-allowed' : 'pointer', background: currentTaskId ? 'rgba(255,255,255,0.05)' : 'var(--accent-color)' }}
               disabled={!!currentTaskId}
             >
-              {currentTaskId ? "流水线后台执行中..." : "启动清洗归档流水线"}
+              {currentTaskId ? "RUNNING PIPELINE..." : "启动清洗归档 Pipeline"}
             </button>
           </div>
         </form>
@@ -743,7 +743,7 @@ export default function ArchiveDashboard() {
         <div className="glass-panel" style={{ padding: '20px', border: '1px solid rgba(255,140,0,0.3)', background: 'rgba(255,140,0,0.02)' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
             <span style={{ fontSize: '0.8rem', color: '#FF8C00', fontWeight: 'bold' }}>
-              ⚠️ 清洗归档后台流水线执行中
+              ⚠️ PIPELINE BACKGROUND TASK RUNNING
             </span>
             <span style={{ fontSize: '0.8rem', fontFamily: 'monospace', color: '#FF8C00' }}>
               {progress}%
@@ -774,7 +774,7 @@ export default function ArchiveDashboard() {
           <div ref={statsContainerRef} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '15px' }}>
 
             <div className="glass-panel hud-stats-card" style={{ padding: '15px', position: 'relative', borderLeft: '4px solid #00F6FF' }}>
-              <div style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,0.4)', letterSpacing: '0.5px' }}>审计总量 (TOTAL CHECKED)</div>
+              <div style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,0.4)', letterSpacing: '0.5px' }}>TOTAL CHECKED</div>
               <div style={{ fontSize: '1.75rem', fontWeight: 'bold', fontFamily: 'Orbitron, monospace', color: '#fff', marginTop: '5px' }}>
                 {reportData.stats.total_checked}
               </div>
@@ -784,7 +784,7 @@ export default function ArchiveDashboard() {
             </div>
 
             <div className="glass-panel hud-stats-card" style={{ padding: '15px', position: 'relative', borderLeft: '4px solid #FF3E6C' }}>
-              <div style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,0.4)', letterSpacing: '0.5px' }}>冗余重复图片 (DUPLICATES FOUND)</div>
+              <div style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,0.4)', letterSpacing: '0.5px' }}>DUPLICATES FOUND</div>
               <div style={{ fontSize: '1.75rem', fontWeight: 'bold', fontFamily: 'Orbitron, monospace', color: '#FF3E6C', marginTop: '5px', textShadow: '0 0 10px rgba(255,62,108,0.2)' }}>
                 {reportData.stats.duplicates_found}
               </div>
@@ -794,7 +794,7 @@ export default function ArchiveDashboard() {
             </div>
 
             <div className="glass-panel hud-stats-card" style={{ padding: '15px', position: 'relative', borderLeft: '4px solid #FF8C00' }}>
-              <div style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,0.4)', letterSpacing: '0.5px' }}>低清晰度/模糊图片 (LOW RESOLUTION)</div>
+              <div style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,0.4)', letterSpacing: '0.5px' }}>LOW RESOLUTION (BLUR)</div>
               <div style={{ fontSize: '1.75rem', fontWeight: 'bold', fontFamily: 'Orbitron, monospace', color: '#FF8C00', marginTop: '5px', textShadow: '0 0 10px rgba(255,140,0,0.2)' }}>
                 {reportData.stats.blurry_found}
               </div>
@@ -804,7 +804,7 @@ export default function ArchiveDashboard() {
             </div>
 
             <div className="glass-panel hud-stats-card" style={{ padding: '15px', position: 'relative', borderLeft: '4px solid #10B981' }}>
-              <div style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,0.4)', letterSpacing: '0.5px' }}>物理粉碎回收数 (EXPIRED CLEANED)</div>
+              <div style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,0.4)', letterSpacing: '0.5px' }}>EXPIRED CLEANED</div>
               <div style={{ fontSize: '1.75rem', fontWeight: 'bold', fontFamily: 'Orbitron, monospace', color: '#10B981', marginTop: '5px' }}>
                 {reportData.stats.expired_cleaned}
               </div>

@@ -125,11 +125,11 @@ export default function ActiveLearningHUD({ showToast }) {
     ctx.fillStyle = 'rgba(255, 255, 255, 0.4)';
     ctx.font = '8px Orbitron, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText("DIVERSITY FEATURE (BK-TREE X)", W / 2, H - 8);
+    ctx.fillText("多样性特征 (BK-TREE X)", W / 2, H - 8);
     ctx.save();
     ctx.translate(10, H / 2);
     ctx.rotate(-Math.PI / 2);
-    ctx.fillText("UNCERTAINTY SCORE (ENTROPY Y)", 0, 0);
+    ctx.fillText("不确定度评分 (ENTROPY Y)", 0, 0);
     ctx.restore();
     ctx.textAlign = 'start';
 
@@ -299,7 +299,7 @@ export default function ActiveLearningHUD({ showToast }) {
             boxShadow: '0 0 8px #a855f7'
           }}></span>
           <span style={{ fontSize: '11px', fontWeight: 'bold', color: '#c084fc', letterSpacing: '0.6px' }}>
-            🛰️ ACTIVE LEARNING DIVERSITY & CLUSTERING DIAGNOSTICS HUD
+            🛰️ 主动学习多样性与聚类诊断控制台 HUD
           </span>
         </div>
         <button
@@ -316,7 +316,7 @@ export default function ActiveLearningHUD({ showToast }) {
             fontFamily: 'monospace'
           }}
         >
-          {isExpanded ? '[-] COLLAPSE' : '[+] EXPAND'}
+          {isExpanded ? '[-] 折叠' : '[+] 展开'}
         </button>
       </div>
 
@@ -367,7 +367,7 @@ export default function ActiveLearningHUD({ showToast }) {
                   lineHeight: '1.4'
                 }}>
                   <div style={{ color: '#00f6ff', fontWeight: 'bold', borderBottom: '1px solid rgba(255,255,255,0.08)', paddingBottom: '3px', marginBottom: '4px' }}>
-                    🛰️ SAMPLE DIAGNOSTICS
+                    🛰️ 样本诊断分析
                   </div>
                   <b>图片名称:</b> {hoveredPoint.filename.substring(0, 15)}...<br />
                   <b>标注状态:</b> <span style={{ color: hoveredPoint.status === 'labeled' ? '#10b981' : '#ff0055' }}>{hoveredPoint.status === 'labeled' ? '已标注' : '未标注'}</span><br />
@@ -456,7 +456,7 @@ export default function ActiveLearningHUD({ showToast }) {
                   gap: '6px'
                 }}
               >
-                <span>{saveLoading ? 'WRITING YAML...' : '🎯 写入 config.yaml 配置'}</span>
+                <span>{saveLoading ? '写入配置中...' : '🎯 写入 config.yaml 配置'}</span>
               </button>
 
             </div>

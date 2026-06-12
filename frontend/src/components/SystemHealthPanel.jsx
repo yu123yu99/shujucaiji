@@ -56,7 +56,7 @@ export default function SystemHealthPanel({ showToast }) {
   if (!statusData) {
     return (
       <div className="glass-panel" style={{ padding: '15px', color: 'rgba(255,255,255,0.4)', fontSize: '0.8rem', fontFamily: 'monospace' }}>
-        ⚡ LOADING CYBERNETIC GATEWAY TELEMETRY...
+        ⚡ 正在加载系统网关遥测数据...
       </div>
     );
   }
@@ -70,7 +70,7 @@ export default function SystemHealthPanel({ showToast }) {
       <div className="health-hud-card health-hud-card-circuit">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', borderBottom: '1px solid var(--border-color)', paddingBottom: '6px' }}>
           <h4 style={{ margin: 0, fontSize: '0.85rem', color: 'var(--accent-color)', fontFamily: 'Orbitron, sans-serif', letterSpacing: '0.5px' }}>
-            🤖 API CIRCUIT BREAKER GATEWAY
+            🤖 API 熔断器网关
           </h4>
           <span className="system-pulse-dot" style={{ width: '6px', height: '6px', borderRadius: '50%', background: 'var(--accent-color)' }} />
         </div>
@@ -78,22 +78,22 @@ export default function SystemHealthPanel({ showToast }) {
         <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
           {Object.entries(circuit_breakers).map(([name, cb]) => {
             let stateColor = 'var(--cyber-green)'; // CLOSED -> Green
-            let stateText = 'CLOSED';
+            let stateText = '关闭 (CLOSED)';
             let bgShadow = 'var(--accent-glow)';
             let isAlert = false;
 
             if (!cb.configured) {
               stateColor = 'var(--text-muted)';
-              stateText = 'DISABLED / 未配置';
+              stateText = '未配置 (DISABLED)';
               bgShadow = 'transparent';
             } else if (cb.state === 'OPEN') {
               stateColor = 'var(--danger)'; // OPEN -> Red
-              stateText = 'OPEN / BLOCKED';
+              stateText = '开启 / 已阻断 (OPEN)';
               bgShadow = 'rgba(239, 68, 68, 0.08)';
               isAlert = true;
             } else if (cb.state === 'HALF_OPEN') {
               stateColor = 'var(--warning)'; // HALF_OPEN -> Yellow
-              stateText = 'HALF-OPEN / PROBING';
+              stateText = '半开 / 探测中 (HALF-OPEN)';
               bgShadow = 'rgba(245, 158, 11, 0.06)';
             }
 
@@ -152,10 +152,10 @@ export default function SystemHealthPanel({ showToast }) {
       <div className="health-hud-card health-hud-card-limiter">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', borderBottom: '1px solid var(--border-color)', paddingBottom: '6px' }}>
           <h4 style={{ margin: 0, fontSize: '0.85rem', color: 'var(--accent-color)', fontFamily: 'Orbitron, sans-serif', letterSpacing: '0.5px' }}>
-            ⚡ API RATE LIMITER QUOTA
+            ⚡ API 限流配额
           </h4>
           <span style={{ fontSize: '0.7rem', color: rate_limiter.enabled ? 'var(--cyber-green)' : 'var(--text-muted)', fontWeight: 'bold' }}>
-            {rate_limiter.enabled ? "ACTIVE" : "DISABLED"}
+            {rate_limiter.enabled ? "运行中 (ACTIVE)" : "已禁用 (DISABLED)"}
           </span>
         </div>
 
@@ -163,7 +163,7 @@ export default function SystemHealthPanel({ showToast }) {
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', color: 'var(--text-secondary)', marginBottom: '4px' }}>
               <span>普通低开销请求限制 (Common Routes)</span>
-              <span style={{ fontFamily: 'monospace', color: 'var(--accent-color)', fontWeight: 'bold' }}>{rate_limiter.requests_per_minute_common} req/min</span>
+              <span style={{ fontFamily: 'monospace', color: 'var(--accent-color)', fontWeight: 'bold' }}>{rate_limiter.requests_per_minute_common} 次请求/分钟</span>
             </div>
             <div style={{ width: '100%', height: '4px', background: 'var(--border-color)', borderRadius: '2px', overflow: 'hidden' }}>
               <div style={{ width: '45%', height: '100%', background: 'var(--accent-color)' }} />
@@ -173,7 +173,7 @@ export default function SystemHealthPanel({ showToast }) {
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', color: 'var(--text-secondary)', marginBottom: '4px' }}>
               <span>重度深度学习算力请求 (Heavy Compute)</span>
-              <span style={{ fontFamily: 'monospace', color: 'var(--danger)', fontWeight: 'bold' }}>{rate_limiter.requests_per_minute_heavy} req/min</span>
+              <span style={{ fontFamily: 'monospace', color: 'var(--danger)', fontWeight: 'bold' }}>{rate_limiter.requests_per_minute_heavy} 次请求/分钟</span>
             </div>
             <div style={{ width: '100%', height: '4px', background: 'var(--border-color)', borderRadius: '2px', overflow: 'hidden' }}>
               <div style={{ width: '20%', height: '100%', background: 'var(--danger)' }} />
@@ -181,7 +181,7 @@ export default function SystemHealthPanel({ showToast }) {
           </div>
 
           <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', background: 'var(--shimmer-bg)', padding: '6px 8px', borderRadius: '4px', border: '1px solid var(--border-color)', textAlign: 'center', marginTop: '5px' }}>
-            ℹ️ VIP Level 3 API-Key 会自动在底层触发 {rate_limiter.requests_per_minute_common * 3} req/min 自适应加倍限额
+            ℹ️ VIP Level 3 API-Key 会自动在底层触发 {rate_limiter.requests_per_minute_common * 3} 次请求/分钟 自适应加倍限额
           </div>
         </div>
       </div>
@@ -190,7 +190,7 @@ export default function SystemHealthPanel({ showToast }) {
       <div className="health-hud-card health-hud-card-workers">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', borderBottom: '1px solid var(--border-color)', paddingBottom: '6px' }}>
           <h4 style={{ margin: 0, fontSize: '0.85rem', color: 'var(--cyber-green)', fontFamily: 'Orbitron, sans-serif', letterSpacing: '0.5px' }}>
-            🌐 AI COMPUTE NODES MONITOR
+            🌐 AI 计算节点监控
           </h4>
           {workers.some(w => w.status === 'offline') && (
             <button
@@ -207,7 +207,7 @@ export default function SystemHealthPanel({ showToast }) {
                 fontFamily: 'monospace'
               }}
             >
-              {cleanupLoading ? "CLEANING..." : "PRUNE OFFLINE"}
+              {cleanupLoading ? "正在清理..." : "清理离线节点"}
             </button>
           )}
         </div>
@@ -250,7 +250,7 @@ export default function SystemHealthPanel({ showToast }) {
                       </span>
                     </div>
                     <span style={{ fontSize: '0.65rem', color: 'var(--text-muted)', fontFamily: 'monospace' }}>
-                      IP: {w.ip} | FPS: <span style={{ color: 'var(--cyber-green)', fontWeight: 'bold' }}>{isOnline ? w.fps || 0 : 0}</span>
+                      IP地址: {w.ip} | 帧率 (FPS): <span style={{ color: 'var(--cyber-green)', fontWeight: 'bold' }}>{isOnline ? w.fps || 0 : 0}</span>
                     </span>
                   </div>
 
@@ -260,7 +260,7 @@ export default function SystemHealthPanel({ showToast }) {
                       {/* CPU 负载 */}
                       <div>
                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '2px' }}>
-                          <span>CPU:</span>
+                          <span>CPU使用率:</span>
                           <span style={{ color: 'var(--accent-color)' }}>{w.cpu}%</span>
                         </div>
                         <div style={{ width: '100%', height: '3px', background: 'var(--border-color)', borderRadius: '1.5px', overflow: 'hidden' }}>
@@ -270,7 +270,7 @@ export default function SystemHealthPanel({ showToast }) {
                       {/* GPU 负载 */}
                       <div>
                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '2px' }}>
-                          <span>GPU:</span>
+                          <span>GPU使用率:</span>
                           <span style={{ color: 'var(--cyber-green)' }}>{w.gpu}%</span>
                         </div>
                         <div style={{ width: '100%', height: '3px', background: 'var(--border-color)', borderRadius: '1.5px', overflow: 'hidden' }}>
@@ -280,7 +280,7 @@ export default function SystemHealthPanel({ showToast }) {
                       {/* 物理内存 (RAM) */}
                       <div>
                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '2px' }}>
-                          <span>RAM:</span>
+                          <span>系统内存:</span>
                           <span>{w.ram_used}M/{w.ram_total}M</span>
                         </div>
                         <div style={{ width: '100%', height: '3px', background: 'var(--border-color)', borderRadius: '1.5px', overflow: 'hidden' }}>
@@ -290,7 +290,7 @@ export default function SystemHealthPanel({ showToast }) {
                       {/* 显存占用 (VRAM) */}
                       <div>
                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '2px' }}>
-                          <span>VRAM:</span>
+                          <span>显卡显存:</span>
                           <span style={{ color: 'var(--warning)' }}>{w.vram_used}M/{w.vram_total}M</span>
                         </div>
                         <div style={{ width: '100%', height: '3px', background: 'var(--border-color)', borderRadius: '1.5px', overflow: 'hidden' }}>

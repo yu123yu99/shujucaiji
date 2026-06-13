@@ -10,6 +10,7 @@ import { calculatePredictedPath as calculatePredictedPathUtil } from '../utils/k
 import { runRansacGroundSegmentation as runRansacGroundSegmentationUtil } from '../utils/ransac';
 import { generateRawPointCloudArrayBuffer as generateRawPointCloudArrayBufferUtil } from '../utils/lidarSimulator';
 import { calculateSnappedSizeAndPos as calculateSnappedSizeAndPosUtil } from '../utils/lidarGeometry';
+import { preparePointCloudRenderAttributes } from '../utils/lidarPointCloudRendering';
 
 // 导入解耦的着色器配置以满足模块化和 SRP 原则
 import LidarCalibrationPanel from './LidarCalibrationPanel';
@@ -901,54 +902,22 @@ export default function LidarPoint3DViewer({
       threeRef.current.points = null;
     }
 
-    const renderPts = points.filter((pt, idx) => {
-      if (hideGround && groundIndices.has(idx)) return false;
-      if (pt.intensity !== undefined && pt.intensity < minIntensity) return false;
-      return true;
+    const {
+      positions,
+      colors,
+      intensities,
+      renderCount
+    } = preparePointCloudRenderAttributes(points, {
+      hideGround,
+      groundIndices,
+      minIntensity,
+      isSmoothMode,
+      performanceMode,
+      distance,
+      colorMode
     });
 
-    if (renderPts.length === 0) return;
-
-    // 点云 LOD 抽稀步长换算
-    let lodStep = 1;
-    const basePtsLimit = isSmoothMode ? 3500 : (performanceMode ? 5000 : 15000);
-    if (renderPts.length > basePtsLimit) {
-      lodStep = Math.ceil(renderPts.length / basePtsLimit);
-    }
-    if (distance > 7.0) {
-      lodStep = Math.max(lodStep, isSmoothMode ? 5 : (performanceMode ? 4 : 2));
-    }
-
-    const lodRenderPts = lodStep === 1
-      ? renderPts
-      : renderPts.filter((_, idx) => idx % lodStep === 0);
-
-    const positions = [];
-    const colors = [];
-
-    lodRenderPts.forEach(pt => {
-      positions.push(pt.x, pt.y, pt.z);
-
-      const color = new THREE.Color();
-      if (colorMode === 'depth') {
-        const dist = Math.hypot(pt.x, pt.y, pt.z);
-        const t = Math.min(1.0, Math.max(0.0, (dist - 0.5) / 5.5));
-        color.lerpColors(new THREE.Color(0.0, 0.95, 1.0), new THREE.Color(0.68, 0.0, 1.0), t);
-      } else {
-        if (pt.z > 0.0) {
-          color.setRGB(0.96, 0.26, 0.26);
-        } else if (pt.z > -0.8) {
-          color.setRGB(0.98, 0.8, 0.08);
-        } else if (pt.z > -1.4) {
-          color.setRGB(0.13, 0.85, 0.35);
-        } else {
-          color.setRGB(0.0, 0.75, 0.95);
-        }
-      }
-      colors.push(color.r, color.g, color.b);
-    });
-
-    const intensities = lodRenderPts.map(pt => pt.intensity !== undefined ? pt.intensity : 1.0);
+    if (renderCount === 0) return;
 
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));

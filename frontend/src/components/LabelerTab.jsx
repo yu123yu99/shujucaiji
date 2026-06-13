@@ -18,7 +18,16 @@ import './LabelerTab.css';
 
 // 引入解耦后的自定义 Hooks
 import { useCalibrationProjection } from '../hooks/useCalibrationProjection';
+import { useLabelerAIPrediction } from '../hooks/useLabelerAIPrediction';
 import { useTemporalExtrapolation } from '../hooks/useTemporalExtrapolation';
+import { buildAnnotationStaticKey } from './labeler/canvasCacheKey';
+import {
+  canvasPointToNormalizedImagePoint,
+  canvasRectToNormalizedBox,
+  getCanvasViewportPoint,
+  getImageFitTransform,
+  normalizedToCanvasPoint
+} from './labeler/canvasTransforms';
 
 /**
  * 智能标定主标签页 Container 组件
@@ -50,12 +59,17 @@ export default function LabelerTab({
   const canvasRef = useRef(null);
   const offscreenCanvasRef = useRef(null);
   const lastStaticKeyRef = useRef("");
+  const lastSelectedImageIdRef = useRef(null);
   const imageRef = useRef(null);
   const drawCanvasRef = useRef(() => {});
   const handleSaveRef = useRef(null);
   const handlePrevImageRef = useRef(null);
   const handleNextImageRef = useRef(null);
   const handleClosePolygonRef = useRef(null);
+  const lockRequestRef = useRef({ key: null, promise: null });
+  const activeLockKeyRef = useRef(null);
+  const conflictLockKeyRef = useRef(null);
+  const lastLockEffectKeyRef = useRef(null);
 
   // 3D 联合标定框参数共享状态
   const [boxPos, setBoxPos] = useState({ x: 0.0, y: 0.0, z: -0.5 });
@@ -125,6 +139,7 @@ export default function LabelerTab({
   });
   const [isReadOnly, setIsReadOnly] = useState(false);
   const [, setLockedByUser] = useState(null);
+  const selectedImageId = selectedImage?.id;
 
   // 图像切片金字塔瓦片缓存及加载器
   const tileCacheRef = useRef({});
@@ -187,12 +202,14 @@ export default function LabelerTab({
   const getUntransformedPos = (x, y) => {
     const canvas = canvasRef.current;
     if (!canvas) return { x, y };
-    const cx = canvas.width / 2;
-    const cy = canvas.height / 2;
-    return {
-      x: (x - panOffset.x - cx) / zoom + cx,
-      y: (y - panOffset.y - cy) / zoom + cy
-    };
+    return getCanvasViewportPoint({
+      x,
+      y,
+      canvasWidth: canvas.width,
+      canvasHeight: canvas.height,
+      zoom,
+      panOffset
+    });
   };
 
   // 运行后台半自动前景分割 GrabCut
@@ -204,15 +221,10 @@ export default function LabelerTab({
       if (res.status === 'success' && res.polygons && res.polygons.length > 0) {
         const canvas = canvasRef.current;
         const img = imageRef.current;
-        const scale = Math.min(canvas.width / img.naturalWidth, canvas.height / img.naturalHeight);
-        const xOffset = (canvas.width - img.naturalWidth * scale) / 2;
-        const yOffset = (canvas.height - img.naturalHeight * scale) / 2;
+        const transform = getImageFitTransform(canvas, img);
 
         // 还原为图像上的物理视口坐标以供渲染和闭合
-        const restoredPoints = res.polygons[0].map(pt => ({
-          x: pt[0] * (img.naturalWidth * scale) + xOffset,
-          y: pt[1] * (img.naturalHeight * scale) + yOffset
-        }));
+        const restoredPoints = res.polygons[0].map(pt => normalizedToCanvasPoint(pt[0], pt[1], transform));
         setPolygonPoints(restoredPoints);
         showToast("前景语义轮廓已提取成功，按 Enter 键或双击即可确认生成标注框！", "success");
       } else {
@@ -268,35 +280,26 @@ export default function LabelerTab({
   };
 
   // AI 预标注配置
-  const [modelSource, setModelSource] = useState('api');      // 'api', 'onnx', 'pytorch'
-  const [modelPath, setModelPath] = useState('data/models/yolov8n.onnx');
-  const [backbone, setBackbone] = useState('resnet50');
-  const [apiProvider, setApiProvider] = useState('domestic');
-  const [aiLoading, setAiLoading] = useState(false);
+  const {
+    modelSource,
+    setModelSource,
+    modelPath,
+    setModelPath,
+    backbone,
+    setBackbone,
+    apiProvider,
+    setApiProvider,
+    aiLoading,
+    modelsList,
+    handleAIPredict
+  } = useLabelerAIPrediction({
+    selectedImage,
+    taskType,
+    setClassLabel,
+    setBboxes,
+    showToast
+  });
   const [hoverPos, setHoverPos] = useState(null);
-  const [modelsList, setModelsList] = useState([]);
-
-  // 自动从后台模型库加载权重文件
-  useEffect(() => {
-    const loadModels = async () => {
-      try {
-        const list = await apiService.getModels();
-        setModelsList(list);
-        if (list.length > 0) {
-          const onnxModels = list.filter(m => m.filename.endsWith('.onnx'));
-          const pthModels = list.filter(m => m.filename.endsWith('.pth') || m.filename.endsWith('.pt'));
-          if (modelSource === 'onnx' && onnxModels.length > 0) {
-            setModelPath(onnxModels[0].local_path);
-          } else if (modelSource === 'pytorch' && pthModels.length > 0) {
-            setModelPath(pthModels[0].local_path);
-          }
-        }
-      } catch (err) {
-        console.error("加载模型文件列表失败:", err);
-      }
-    };
-    loadModels();
-  }, [modelSource]);
 
 
 
@@ -373,34 +376,80 @@ export default function LabelerTab({
 
   // 载入图片已有的标注数据并同步锁定该图片资源
   useEffect(() => {
-    if (!selectedImage) return;
-    setImgLoaded(false);
-    tileCacheRef.current = {};
+    if (!selectedImageId) return;
+
+    const activeImageId = selectedImageId;
+    const isImageChanged = lastSelectedImageIdRef.current !== activeImageId;
+    lastSelectedImageIdRef.current = activeImageId;
+
+    if (isImageChanged) {
+      setImgLoaded(false);
+      tileCacheRef.current = {};
+      setZoom(1.0);
+      setPanOffset({ x: 0, y: 0 });
+      targetZoomRef.current = 1.0;
+      targetPanOffsetRef.current = { x: 0, y: 0 };
+      velocityRef.current = { x: 0, y: 0 };
+    } else if (imageRef.current?.complete) {
+      setImgLoaded(true);
+    }
+
     setBboxes([]);
     setClassLabel('');
     setPolygonPoints([]);
-    setZoom(1.0);
-    setPanOffset({ x: 0, y: 0 });
-    targetZoomRef.current = 1.0;
-    targetPanOffsetRef.current = { x: 0, y: 0 };
-    velocityRef.current = { x: 0, y: 0 };
     setIsPanning(false);
     setIsReadOnly(false);
     setLockedByUser(null);
 
-    const activeImageId = selectedImage.id;
     const currentTaskType = taskType; // 缓存当前的标注任务类型以做锁隔离
+
+    const lockKey = `${activeImageId}:${currentTaskType}:${username}`;
+    let isEffectActive = true;
+    let lockAcquiredByThisEffect = false;
+
+    if (lastLockEffectKeyRef.current !== lockKey) {
+      conflictLockKeyRef.current = null;
+      lastLockEffectKeyRef.current = lockKey;
+    }
+
+    const getLockPromise = () => {
+      const currentRequest = lockRequestRef.current;
+      if (currentRequest.key === lockKey && currentRequest.promise) {
+        return currentRequest.promise;
+      }
+
+      const promise = apiService.lockImage(activeImageId, username, currentTaskType);
+      lockRequestRef.current = { key: lockKey, promise };
+      promise.finally(() => {
+        if (lockRequestRef.current.key === lockKey && lockRequestRef.current.promise === promise) {
+          lockRequestRef.current = { key: null, promise: null };
+        }
+      }).catch(() => {});
+      return promise;
+    };
 
     const initializeLockAndFetch = async () => {
       try {
-        await apiService.lockImage(activeImageId, username, currentTaskType);
+        await getLockPromise();
+        if (!isEffectActive) return;
+        lockAcquiredByThisEffect = true;
+        activeLockKeyRef.current = lockKey;
+        conflictLockKeyRef.current = null;
+        setIsReadOnly(false);
       } catch (err) {
+        if (!isEffectActive) return;
+        conflictLockKeyRef.current = lockKey;
+        if (activeLockKeyRef.current === lockKey) {
+          activeLockKeyRef.current = null;
+        }
         setIsReadOnly(true);
         try {
           const status = await apiService.getImageLockStatus(activeImageId, currentTaskType);
+          if (!isEffectActive) return;
           setLockedByUser(status.locked_by);
           showToast(`⚠️ 本图片 ${currentTaskType} 标定类别已被 [${status.locked_by}] 锁定！您处于只读预览状态。`, "warning");
         } catch (_) {
+          if (!isEffectActive) return;
           showToast(`⚠️ 本图片 ${currentTaskType} 标定类别已被其他协作用户锁定。`, "warning");
         }
       }
@@ -409,20 +458,26 @@ export default function LabelerTab({
         const data = await apiService.getImageDetails(activeImageId);
         const annotations = data.annotations || [];
 
-        if (annotations.length > 0) {
-          const type = annotations[0].annotation_type;
-          setTaskType(type);
+        // 仅在切换新图片的瞬间，根据已有标注自动同步 taskType 模式
+        let activeTaskType = currentTaskType;
+        if (isImageChanged && annotations.length > 0) {
+          activeTaskType = annotations[0].annotation_type;
+          setTaskType(activeTaskType);
+        }
 
-          if (type === 'classification') {
-            setClassLabel(annotations[0].label);
-          } else {
-            setBboxes(annotations.map(ann => ({
-              label: ann.label,
-              box: ann.box, // [ymin, xmin, ymax, xmax]
-              polygon: ann.polygon || null,
-              is_ai: ann.is_ai_prelabeled === 1
-            })));
-          }
+        // 严格根据 activeTaskType 过滤渲染标注列表，避免跨模态数据混淆或覆盖
+        if (activeTaskType === 'classification') {
+          const classAnn = annotations.find(ann => ann.annotation_type === 'classification');
+          setClassLabel(classAnn ? classAnn.label : '');
+        } else {
+          const modeAnnotations = annotations.filter(ann => ann.annotation_type === activeTaskType);
+          setBboxes(modeAnnotations.map(ann => ({
+            label: ann.label,
+            box: ann.box, // [ymin, xmin, ymax, xmax]
+            polygon: ann.polygon || null,
+            is_ai: ann.is_ai_prelabeled === 1,
+            confidence: ann.confidence !== undefined ? ann.confidence : 1.0
+          })));
         }
       } catch (err) {
         console.error("加载已存标注出错:", err);
@@ -432,7 +487,7 @@ export default function LabelerTab({
     initializeLockAndFetch();
 
     const handleBeforeUnload = () => {
-      if (activeImageId && username) {
+      if (activeImageId && username && activeLockKeyRef.current === lockKey) {
         const url = `/api/images/${activeImageId}/unlock`;
         const payload = JSON.stringify({
           username: username,
@@ -445,12 +500,16 @@ export default function LabelerTab({
     window.addEventListener('beforeunload', handleBeforeUnload);
 
     return () => {
+      isEffectActive = false;
       window.removeEventListener('beforeunload', handleBeforeUnload);
-      apiService.unlockImage(activeImageId, username, currentTaskType).catch(err => {
+      if (lockAcquiredByThisEffect && activeLockKeyRef.current === lockKey) {
+        activeLockKeyRef.current = null;
+        apiService.unlockImage(activeImageId, username, currentTaskType).catch(err => {
         console.warn("自动解锁图片失败:", err);
       });
+      }
     };
-  }, [selectedImage, username, showToast, taskType]);
+  }, [selectedImageId, username, showToast, taskType]);
 
   // 绘制 Canvas 核心渲染 (离屏双缓冲技术，交互帧率达 60FPS)
   const drawCanvas = () => {
@@ -473,7 +532,8 @@ export default function LabelerTab({
     }
 
     // 2. 检查静态缓存状态 key 决定是否重绘静态离屏层
-    const currentStaticKey = `${selectedImage?.id}_${zoom}_${panOffset.x}_${panOffset.y}_${bboxes.length}_${minConfidence}_${canvas.width}_${canvas.height}_${showConsensusOverlay}_${consensusReport ? consensusReport.consensus_score : 'none'}`;
+    const annotationStaticKey = buildAnnotationStaticKey(bboxes);
+    const currentStaticKey = `${selectedImage?.id}_${taskType}_${zoom}_${panOffset.x}_${panOffset.y}_${annotationStaticKey}_${minConfidence}_${canvas.width}_${canvas.height}_${showConsensusOverlay}_${consensusReport ? consensusReport.consensus_score : 'none'}`;
     const offCtx = offscreenCanvas ? offscreenCanvas.getContext('2d') : ctx;
 
     if (offscreenCanvas && lastStaticKeyRef.current !== currentStaticKey) {
@@ -584,7 +644,7 @@ export default function LabelerTab({
 
         if (bbox.polygon && bbox.polygon.length > 0) {
           offCtx.shadowBlur = breatheIntensity;
-          offCtx.shadowColor = bbox.is_ai ? 'rgba(239, 68, 68, 0.8)' : 'rgba(168, 85, 247, 0.8)';
+          offCtx.shadowColor = bbox.is_ai ? 'rgba(239, 68, 68, 0.8)' : 'rgba(217, 184, 108, 0.8)';
           offCtx.beginPath();
           bbox.polygon.forEach((pt, i) => {
             const px = pt[0] * (img.naturalWidth * scale) + xOffset;
@@ -593,16 +653,16 @@ export default function LabelerTab({
             else offCtx.lineTo(px, py);
           });
           offCtx.closePath();
-          offCtx.strokeStyle = bbox.is_ai ? 'rgba(239, 68, 68, 0.8)' : 'rgba(168, 85, 247, 0.8)';
+          offCtx.strokeStyle = bbox.is_ai ? 'rgba(239, 68, 68, 0.8)' : 'rgba(217, 184, 108, 0.8)';
           offCtx.lineWidth = 2.0 / zoom;
           offCtx.stroke();
           offCtx.shadowBlur = 0;
-          offCtx.fillStyle = bbox.is_ai ? 'rgba(239, 68, 68, 0.15)' : 'rgba(168, 85, 247, 0.15)';
+          offCtx.fillStyle = bbox.is_ai ? 'rgba(239, 68, 68, 0.15)' : 'rgba(217, 184, 108, 0.15)';
           offCtx.fill();
 
           const labelX = Math.min(...bbox.polygon.map(pt => pt[0] * (img.naturalWidth * scale) + xOffset));
           const labelY = Math.min(...bbox.polygon.map(pt => pt[1] * (img.naturalHeight * scale) + yOffset));
-          offCtx.fillStyle = bbox.is_ai ? '#ef4444' : '#a855f7';
+          offCtx.fillStyle = bbox.is_ai ? '#ef4444' : '#d9b86c';
           offCtx.font = `bold ${Math.max(10, 12 / zoom)}px sans-serif`;
           offCtx.fillText(`${bbox.label} [${idx + 1}]`, labelX + 5, labelY + 16);
         } else {
@@ -758,7 +818,7 @@ export default function LabelerTab({
     }
 
     if (taskType === 'detection' && isDrawing) {
-      ctx.strokeStyle = '#a855f7';
+      ctx.strokeStyle = '#d9b86c';
       ctx.lineWidth = 1.5 / zoom;
       ctx.setLineDash([4, 4]);
       ctx.strokeRect(startPos.x, startPos.y, currentPos.x - startPos.x, currentPos.y - startPos.y);
@@ -766,7 +826,7 @@ export default function LabelerTab({
 
       const tempW = Math.round(Math.abs(currentPos.x - startPos.x));
       const tempH = Math.round(Math.abs(currentPos.y - startPos.y));
-      ctx.fillStyle = '#a855f7';
+      ctx.fillStyle = '#d9b86c';
       ctx.font = `bold ${Math.max(9, 11 / zoom)}px monospace`;
       const textX = Math.max(startPos.x, currentPos.x) + 5;
       const textY = Math.min(startPos.y, currentPos.y) - 5;
@@ -784,7 +844,7 @@ export default function LabelerTab({
 
       const tempPts = [...polygonPoints, currentPos];
       const isCurrentSelfIntersecting = checkSelfIntersection(tempPts);
-      ctx.strokeStyle = isCurrentSelfIntersecting ? '#ef4444' : '#a855f7';
+      ctx.strokeStyle = isCurrentSelfIntersecting ? '#ef4444' : '#d9b86c';
       ctx.lineWidth = 1.5 / zoom;
       ctx.setLineDash([4, 4]);
       ctx.stroke();
@@ -793,7 +853,7 @@ export default function LabelerTab({
       polygonPoints.forEach((pt, i) => {
         ctx.beginPath();
         ctx.arc(pt.x, pt.y, 4 / zoom, 0, 2 * Math.PI);
-        ctx.fillStyle = isCurrentSelfIntersecting ? '#ef4444' : (i === 0 ? '#ef4444' : '#a855f7');
+        ctx.fillStyle = isCurrentSelfIntersecting ? '#ef4444' : (i === 0 ? '#ef4444' : '#d9b86c');
         ctx.fill();
         ctx.strokeStyle = '#ffffff';
         ctx.lineWidth = 1 / zoom;
@@ -858,11 +918,11 @@ export default function LabelerTab({
           ctx.stroke();
         };
 
-        ctx.strokeStyle = '#22d3ee';
+        ctx.strokeStyle = '#8db7e8';
         ctx.lineWidth = 1.5 / zoom;
         drawEdge2D(0, 1); drawEdge2D(1, 2); drawEdge2D(2, 3); drawEdge2D(3, 0);
 
-        ctx.strokeStyle = '#a855f7';
+        ctx.strokeStyle = '#d9b86c';
         ctx.lineWidth = 1.5 / zoom;
         drawEdge2D(4, 5, true); drawEdge2D(5, 6, true); drawEdge2D(6, 7, true); drawEdge2D(7, 4, true);
 
@@ -1047,14 +1107,11 @@ export default function LabelerTab({
 
     const canvas = canvasRef.current;
     const img = imageRef.current;
-    const scale = Math.min(canvas.width / img.naturalWidth, canvas.height / img.naturalHeight);
-    const xOffset = (canvas.width - img.naturalWidth * scale) / 2;
-    const yOffset = (canvas.height - img.naturalHeight * scale) / 2;
+    const transform = getImageFitTransform(canvas, img);
 
     const normalizedPoints = polygonPoints.map(p => {
-      const nx = Math.max(0, Math.min(1.0, (p.x - xOffset) / (img.naturalWidth * scale)));
-      const ny = Math.max(0, Math.min(1.0, (p.y - yOffset) / (img.naturalHeight * scale)));
-      return [nx, ny];
+      const normalizedPoint = canvasPointToNormalizedImagePoint(p, transform);
+      return [normalizedPoint.x, normalizedPoint.y];
     });
 
     const xs = normalizedPoints.map(p => p[0]);
@@ -1193,12 +1250,8 @@ export default function LabelerTab({
       const img = imageRef.current;
       if (!img) return;
 
-      const scale = Math.min(canvas.width / img.naturalWidth, canvas.height / img.naturalHeight);
-      const xOffset = (canvas.width - img.naturalWidth * scale) / 2;
-      const yOffset = (canvas.height - img.naturalHeight * scale) / 2;
-
-      const nx = (tx - xOffset) / (img.naturalWidth * scale);
-      const ny = (ty - yOffset) / (img.naturalHeight * scale);
+      const transform = getImageFitTransform(canvas, img);
+      const { x: nx, y: ny } = canvasPointToNormalizedImagePoint({ x: tx, y: ty }, transform, { clamp: false });
 
       const lidarPos = projectCameraToLidar(nx, ny, calibration);
       setBoxPos(p => ({
@@ -1230,12 +1283,8 @@ export default function LabelerTab({
         setCurrentPos({ x: tx, y: ty });
       } else if (semiAutoMode === 'clicks') {
         const img = imageRef.current;
-        const scale = Math.min(canvas.width / img.naturalWidth, canvas.height / img.naturalHeight);
-        const xOffset = (canvas.width - img.naturalWidth * scale) / 2;
-        const yOffset = (canvas.height - img.naturalHeight * scale) / 2;
-
-        const nx = (tx - xOffset) / (img.naturalWidth * scale);
-        const ny = (ty - yOffset) / (img.naturalHeight * scale);
+        const transform = getImageFitTransform(canvas, img);
+        const { x: nx, y: ny } = canvasPointToNormalizedImagePoint({ x: tx, y: ty }, transform, { clamp: false });
 
         const isForeground = !e.shiftKey && !e.ctrlKey;
         const newClick = { x: nx, y: ny, is_foreground: isForeground };
@@ -1275,12 +1324,8 @@ export default function LabelerTab({
       if (!img) return;
       const { x: tx, y: ty } = getUntransformedPos(x, y);
 
-      const scale = Math.min(canvas.width / img.naturalWidth, canvas.height / img.naturalHeight);
-      const xOffset = (canvas.width - img.naturalWidth * scale) / 2;
-      const yOffset = (canvas.height - img.naturalHeight * scale) / 2;
-
-      const nx = (tx - xOffset) / (img.naturalWidth * scale);
-      const ny = (ty - yOffset) / (img.naturalHeight * scale);
+      const transform = getImageFitTransform(canvas, img);
+      const { x: nx, y: ny } = canvasPointToNormalizedImagePoint({ x: tx, y: ty }, transform, { clamp: false });
 
       const pt3dInfo = get3DVerticesProjected();
       if (pt3dInfo) {
@@ -1429,10 +1474,6 @@ export default function LabelerTab({
       const rect = canvas.getBoundingClientRect();
       const { x: tx, y: ty } = getUntransformedPos(e.clientX - rect.left, e.clientY - rect.top);
 
-      const scale = Math.min(canvas.width / img.naturalWidth, canvas.height / img.naturalHeight);
-      const xOffset = (canvas.width - img.naturalWidth * scale) / 2;
-      const yOffset = (canvas.height - img.naturalHeight * scale) / 2;
-
       const x1 = Math.min(startPos.x, tx);
       const y1 = Math.min(startPos.y, ty);
       const x2 = Math.max(startPos.x, tx);
@@ -1440,10 +1481,8 @@ export default function LabelerTab({
 
       if (x2 - x1 < 8 || y2 - y1 < 8) return;
 
-      const ymin = Math.max(0, (y1 - yOffset) / (img.naturalHeight * scale));
-      const xmin = Math.max(0, (x1 - xOffset) / (img.naturalWidth * scale));
-      const ymax = Math.min(1.0, (y2 - yOffset) / (img.naturalHeight * scale));
-      const xmax = Math.min(1.0, (x2 - xOffset) / (img.naturalWidth * scale));
+      const transform = getImageFitTransform(canvas, img);
+      const [ymin, xmin, ymax, xmax] = canvasRectToNormalizedBox(startPos, { x: tx, y: ty }, transform);
 
       runGrabCutInteraction([ymin, xmin, ymax, xmax], null);
       return;
@@ -1458,10 +1497,6 @@ export default function LabelerTab({
 
     const { x: tx, y: ty } = getUntransformedPos(x, y);
 
-    const scale = Math.min(canvas.width / img.naturalWidth, canvas.height / img.naturalHeight);
-    const xOffset = (canvas.width - img.naturalWidth * scale) / 2;
-    const yOffset = (canvas.height - img.naturalHeight * scale) / 2;
-
     const x1 = Math.min(startPos.x, tx);
     const y1 = Math.min(startPos.y, ty);
     const x2 = Math.max(startPos.x, tx);
@@ -1469,10 +1504,8 @@ export default function LabelerTab({
 
     if (x2 - x1 < 8 || y2 - y1 < 8) return;
 
-    const ymin = Math.max(0, (y1 - yOffset) / (img.naturalHeight * scale));
-    const xmin = Math.max(0, (x1 - xOffset) / (img.naturalWidth * scale));
-    const ymax = Math.min(1.0, (y2 - yOffset) / (img.naturalHeight * scale));
-    const xmax = Math.min(1.0, (x2 - xOffset) / (img.naturalWidth * scale));
+    const transform = getImageFitTransform(canvas, img);
+    const [ymin, xmin, ymax, xmax] = canvasRectToNormalizedBox(startPos, { x: tx, y: ty }, transform);
 
     showPrompt("输入标注类别", "请输入该框的标注标签名称 (例如: car, person):", activeBoxLabel || "target", (labelInput) => {
       if (labelInput) {
@@ -1491,41 +1524,6 @@ export default function LabelerTab({
   };
 
   // AI 辅助预标注
-  const handleAIPredict = async () => {
-    if (!selectedImage) return;
-    setAiLoading(true);
-    showToast("云端/本地大模型 AI 推理进行中，请稍候...", "info");
-
-    const extra = {};
-    if (modelSource === 'api') extra.api_provider = apiProvider;
-    if (modelSource === 'onnx') extra.model_path = modelPath;
-    if (modelSource === 'pytorch') {
-      extra.model_path = modelPath;
-      extra.backbone = backbone;
-    }
-
-    try {
-      const res = await apiService.predictPrelabel(selectedImage.id, modelSource, taskType, extra);
-
-      if (taskType === 'classification') {
-        setClassLabel(res.result.label);
-        showToast(`AI 分类推荐标签为：${res.result.label}`, "success");
-      } else {
-        setBboxes(res.results.map(item => ({
-          label: item.label,
-          box: item.box,
-          is_ai: true,
-          confidence: item.confidence !== undefined ? item.confidence : 1.0
-        })));
-        showToast(`AI 辅助推理成功！已绘制 ${res.results.length} 个备选矩形框`, "success");
-      }
-    } catch (err) {
-      showToast(`AI预标注出错: ${err.message}`, "error");
-    } finally {
-      setAiLoading(false);
-    }
-  };
-
   const handleClearLowConfAI = () => {
     const updated = bboxes.filter(b => !b.is_ai || b.confidence >= minConfidence);
     setBboxes(updated);

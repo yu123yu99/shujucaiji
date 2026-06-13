@@ -30,6 +30,15 @@ def test_database_url_overrides_database_fields(monkeypatch):
     assert config.get("database.name") == "prod_db"
 
 
+def test_main_config_does_not_store_database_password(monkeypatch):
+    config = ConfigManager("config.yaml")
+    _clear_database_field_env(monkeypatch)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+
+    assert "password" not in config.raw_config.get("database", {})
+    assert config.get("database.password") is None
+
+
 def test_specific_database_env_overrides_database_url(monkeypatch):
     config = ConfigManager()
     _clear_database_field_env(monkeypatch)

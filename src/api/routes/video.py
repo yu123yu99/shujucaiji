@@ -165,6 +165,16 @@ async def get_processed_video(path: str, request: Request):
     return FileResponse(abs_path, media_type="video/mp4")
 
 
+@router.get("/video-stream")
+async def get_video_stream(path: str, request: Request):
+    """
+    Stream a raw or processed video file for browser preview.
+    """
+    config = get_config(request)
+    video_path = resolve_video_path(config, path)
+    return FileResponse(video_path, media_type="video/mp4")
+
+
 @router.get("/video/hls")
 async def get_video_hls(path: str, request: Request):
     """

@@ -273,48 +273,8 @@ class DBManager:
                     logger.warning("Failed to enable WAL mode in SQLAlchemy connect: %s", e)
                 cursor.close()
 
-        # 动态扫描声明并创建所有数据表
-        from src.db.models import Base
-        Base.metadata.create_all(self.engine)
-
-        # 自动迁移：使用 SQLAlchemy Inspector 确保在 SQLite、PostgreSQL、MySQL 下都是完全中立且兼容的
-        try:
-            from sqlalchemy import inspect, text
-            inspector = inspect(self.engine)
-
-            # 检测 images 表的列
-            img_columns = [col["name"] for col in inspector.get_columns("images")]
-
-            with self.engine.connect() as conn:
-                if "locked_by" not in img_columns:
-                    conn.execute(text("ALTER TABLE images ADD COLUMN locked_by VARCHAR(100) NULL"))
-                    logger.info("DB migration added column locked_by to images table.")
-                if "locked_at" not in img_columns:
-                    dt_type = "TIMESTAMP" if db_type == "postgresql" else "DATETIME"
-                    conn.execute(text(f"ALTER TABLE images ADD COLUMN locked_at {dt_type} NULL"))
-                    logger.info("DB migration added column locked_at to images table.")
-                if "uncertainty_score" not in img_columns:
-                    conn.execute(text("ALTER TABLE images ADD COLUMN uncertainty_score FLOAT DEFAULT 0.0 NULL"))
-                    logger.info("DB migration added column uncertainty_score to images table.")
-                if "calibration_params" not in img_columns:
-                    conn.execute(text("ALTER TABLE images ADD COLUMN calibration_params TEXT NULL"))
-                    logger.info("DB migration added column calibration_params to images table.")
-
-                # 检测 annotations 表的列
-                ann_columns = [col["name"] for col in inspector.get_columns("annotations")]
-                if "version" not in ann_columns:
-                    conn.execute(text("ALTER TABLE annotations ADD COLUMN version INTEGER DEFAULT 1 NOT NULL"))
-                    logger.info("DB migration added column version to annotations table.")
-                if "confidence" not in ann_columns:
-                    conn.execute(text("ALTER TABLE annotations ADD COLUMN confidence FLOAT DEFAULT 1.0 NULL"))
-                    logger.info("DB migration added column confidence to annotations table.")
-
-                conn.commit()
-        except Exception as migration_err:
-            logger.warning("Auto DB migration failed: %s", migration_err)
-
-        from src.db.schema_manager import ensure_declared_indexes
-        ensure_declared_indexes(self.engine)
+        from src.db.schema_manager import SchemaMigrator
+        SchemaMigrator(self.engine, db_type).upgrade()
 
         # 创建线程安全的 Session 代理
         self.session_factory = sessionmaker(bind=self.engine)
@@ -482,34 +442,214 @@ class DBManager:
         """
         self.dedup_service.sync_bk_tree(force=force)
 
-    def __getattr__(self, name: str) -> Any:
-        """
-        动态属性与方法转发代理，符合 SOLID 开闭原则与 DRY 规范。
-        当调用非原生方法时，自动检索子业务仓储（Repositories），并按需对写操作施加锁保护与指数退避。
-        """
-        # 兼容性别名转换映射
-        if name == "get_all_hashes":
-            return self._image_repo.get_all_active_hashes
+    def _repo_call(self, repo: Any, method_name: str, *args: Any, write: bool = False, **kwargs: Any) -> Any:
+        method = getattr(repo, method_name)
+        if write and getattr(self, "_last_db_type", "sqlite") == "sqlite":
+            return retry_on_db_locked()(method)(*args, **kwargs)
+        return method(*args, **kwargs)
 
-        # 具体底层职责仓库检索列表
-        repos = [
-            getattr(self, "_sys_repo", None),
-            getattr(self, "_image_repo", None),
-            getattr(self, "_ann_repo", None),
-            getattr(self, "_task_repo", None),
-            getattr(self, "dedup_service", None)
-        ]
+    def add_image(self, filename: str, local_path: str) -> int:
+        return self._repo_call(self._image_repo, "add_image", filename, local_path, write=True)
 
-        for repo in repos:
-            if repo and hasattr(repo, name):
-                attr = getattr(repo, name)
-                if callable(attr):
-                    # 动态检测是否为写入事务方法。若是，且底层数据库当前激活 SQLite，则加上物理排他锁防护
-                    write_keywords = ["add", "save", "update", "delete", "rollback", "lock", "unlock", "set_system_status"]
-                    is_write_op = any(kw in name.lower() for kw in write_keywords)
-                    if is_write_op and getattr(self, "_last_db_type", "sqlite") == "sqlite":
-                        return retry_on_db_locked()(attr)
-                    return attr
-                return attr
+    def add_images_batch(self, image_list: List[Dict[str, str]]) -> List[int]:
+        return self._repo_call(self._image_repo, "add_images_batch", image_list, write=True)
 
-        raise AttributeError(f"'{self.__class__.__name__}' object has no attribute '{name}'")
+    def get_all_images(self, include_missing: bool = True) -> List[Dict[str, Any]]:
+        return self._repo_call(self._image_repo, "get_all_images", include_missing=include_missing)
+
+    def get_image_by_id(self, image_id: int) -> Dict[str, Any]:
+        return self._repo_call(self._image_repo, "get_image_by_id", image_id)
+
+    def update_image_status(self, image_id: int, status: str) -> None:
+        return self._repo_call(self._image_repo, "update_image_status", image_id, status, write=True)
+
+    def delete_image(self, image_id: int) -> bool:
+        return self._repo_call(self._image_repo, "delete_image", image_id, write=True)
+
+    def update_image_hash(self, image_id: int, image_hash: str) -> bool:
+        return self._repo_call(self._image_repo, "update_image_hash", image_id, image_hash, write=True)
+
+    def get_all_active_hashes(self) -> List[Dict[str, Any]]:
+        return self._repo_call(self._image_repo, "get_all_active_hashes")
+
+    def get_all_hashes(self) -> List[Dict[str, Any]]:
+        return self.get_all_active_hashes()
+
+    def get_active_hashes_after_id(self, after_id: int) -> List[Dict[str, Any]]:
+        return self._repo_call(self._image_repo, "get_active_hashes_after_id", after_id)
+
+    def lock_image(self, image_id: int, username: str) -> bool:
+        return self._repo_call(self._image_repo, "lock_image", image_id, username, write=True)
+
+    def unlock_image(self, image_id: int, username: str) -> bool:
+        return self._repo_call(self._image_repo, "unlock_image", image_id, username, write=True)
+
+    def check_image_lock(self, image_id: int) -> dict:
+        return self._repo_call(self._image_repo, "check_image_lock", image_id)
+
+    def update_image_uncertainty(self, image_id: int, score: float) -> None:
+        return self._repo_call(self._image_repo, "update_image_uncertainty", image_id, score, write=True)
+
+    def get_active_recommend_images(self, limit: int = 10) -> List[Dict[str, Any]]:
+        return self._repo_call(self._image_repo, "get_active_recommend_images", limit)
+
+    def get_images_page(self, last_id: int, limit: int) -> List[Dict[str, Any]]:
+        return self._repo_call(self._image_repo, "get_images_page", last_id, limit)
+
+    def update_image_calibration(self, image_id: int, calibration: dict) -> None:
+        return self._repo_call(self._image_repo, "update_image_calibration", image_id, calibration, write=True)
+
+    def get_annotations_for_image(self, image_id: int) -> List[Dict[str, Any]]:
+        return self._repo_call(self._ann_repo, "get_annotations_for_image", image_id)
+
+    def save_annotations(self, image_id: int, annotation_type: str, ann_list: List[Dict[str, Any]]) -> None:
+        return self._repo_call(
+            self._ann_repo,
+            "save_annotations",
+            image_id,
+            annotation_type,
+            ann_list,
+            write=True,
+        )
+
+    def save_annotations_batch(self, batch_data: List[Dict[str, Any]]) -> None:
+        return self._repo_call(self._ann_repo, "save_annotations_batch", batch_data, write=True)
+
+    def get_annotation_history(self, image_id: int, annotation_type: str) -> List[Dict[str, Any]]:
+        return self._repo_call(self._ann_repo, "get_annotation_history", image_id, annotation_type)
+
+    def rollback_annotation_version(self, image_id: int, annotation_type: str, target_version: int) -> bool:
+        return self._repo_call(
+            self._ann_repo,
+            "rollback_annotation_version",
+            image_id,
+            annotation_type,
+            target_version,
+            write=True,
+        )
+
+    def get_all_labels(self, annotation_type: str) -> List[str]:
+        return self._repo_call(self._ann_repo, "get_all_labels", annotation_type)
+
+    def get_label_distribution(self, annotation_type: str) -> Dict[str, int]:
+        return self._repo_call(self._ann_repo, "get_label_distribution", annotation_type)
+
+    def get_labeled_dataset(self, annotation_type: str) -> List[Dict[str, Any]]:
+        return self._repo_call(self._ann_repo, "get_labeled_dataset", annotation_type)
+
+    def lock_image_fine_grained(self, image_id: int, annotation_type: str, username: str) -> bool:
+        return self._repo_call(
+            self._ann_repo,
+            "lock_image_fine_grained",
+            image_id,
+            annotation_type,
+            username,
+            write=True,
+        )
+
+    def unlock_image_fine_grained(self, image_id: int, annotation_type: str, username: str) -> bool:
+        return self._repo_call(
+            self._ann_repo,
+            "unlock_image_fine_grained",
+            image_id,
+            annotation_type,
+            username,
+            write=True,
+        )
+
+    def check_image_lock_fine_grained(self, image_id: int, annotation_type: str) -> dict:
+        return self._repo_call(self._ann_repo, "check_image_lock_fine_grained", image_id, annotation_type)
+
+    def save_lidar_annotations(
+        self,
+        image_id: int,
+        label: str,
+        box_pos: dict,
+        box_size: dict,
+        box_yaw: float,
+        version: int = 1,
+    ) -> bool:
+        return self._repo_call(
+            self._ann_repo,
+            "save_lidar_annotations",
+            image_id,
+            label,
+            box_pos,
+            box_size,
+            box_yaw,
+            version,
+            write=True,
+        )
+
+    def get_lidar_annotations(self, image_id: int) -> List[Dict[str, Any]]:
+        return self._repo_call(self._ann_repo, "get_lidar_annotations", image_id)
+
+    def set_system_status(self, key: str, value: str) -> None:
+        return self._repo_call(self._sys_repo, "set_system_status", key, value, write=True)
+
+    def get_system_status(self, key: str) -> Any:
+        return self._repo_call(self._sys_repo, "get_system_status", key)
+
+    def get_all_celery_workers(self) -> List[Dict[str, Any]]:
+        return self._repo_call(self._sys_repo, "get_all_celery_workers")
+
+    def delete_system_status(self, key: str) -> bool:
+        return self._repo_call(self._sys_repo, "delete_system_status", key, write=True)
+
+    def delete_expired_statuses(
+        self,
+        prefixes: List[str],
+        max_age_seconds: float,
+        now=None,
+    ) -> int:
+        return self._repo_call(
+            self._sys_repo,
+            "delete_expired_statuses",
+            prefixes,
+            max_age_seconds,
+            now,
+            write=True,
+        )
+
+    def delete_missing_export_statuses(self, prefix: str) -> int:
+        return self._repo_call(self._sys_repo, "delete_missing_export_statuses", prefix, write=True)
+
+    def add_video_task(self, task_id: str, video_path: str) -> None:
+        return self._repo_call(self._task_repo, "add_video_task", task_id, video_path, write=True)
+
+    def update_video_task(
+        self,
+        task_id: str,
+        status: str,
+        progress: float,
+        message: str,
+        processed_path: str = None,
+    ) -> None:
+        return self._repo_call(
+            self._task_repo,
+            "update_video_task",
+            task_id,
+            status,
+            progress,
+            message,
+            processed_path,
+            write=True,
+        )
+
+    def get_video_task_by_id(self, task_id: str) -> Dict[str, Any]:
+        return self._repo_call(self._task_repo, "get_video_task_by_id", task_id)
+
+    def get_all_video_tasks(self) -> List[Dict[str, Any]]:
+        return self._repo_call(self._task_repo, "get_all_video_tasks")
+
+    def recover_stale_processing_tasks(self, timeout_seconds: float, now=None) -> int:
+        return self._repo_call(
+            self._task_repo,
+            "recover_stale_processing_tasks",
+            timeout_seconds,
+            now,
+            write=True,
+        )
+
+    def delete_video_task(self, task_id: str) -> bool:
+        return self._repo_call(self._task_repo, "delete_video_task", task_id, write=True)

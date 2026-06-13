@@ -399,8 +399,9 @@ def test_frontend_finetune_websocket_uses_api_prefix():
     with open(os.path.join("frontend", "src", "components", "ModelTab.jsx"), "r", encoding="utf-8") as f:
         source = f.read()
 
-    assert "/api/finetune/status/ws" in source
+    assert "createAuthenticatedWebSocket('/finetune/status/ws')" in source
     assert "}//${window.location.host}/finetune/status/ws" not in source
+    assert "}//${window.location.host}/api/finetune/status/ws" not in source
 
 
 def test_traditional_model_upload(client):
@@ -511,9 +512,115 @@ def test_coco_export_writes_valid_instances_json(client):
     assert any(item["image_id"] == image_id for item in payload["annotations"])
 
 
+def test_imagenet_export_writes_class_directories(client):
+    import zipfile
+    from PIL import Image
+    from src.exporter.dataset_exporter import DatasetExporter
+
+    filename = "imagenet_classification.png"
+    image_path = os.path.join(TEST_DATA_DIR, filename)
+    Image.new("RGB", (16, 16), (30, 120, 210)).save(image_path)
+    image_id = app.state.db.add_image(filename, image_path)
+    app.state.db.save_annotations(
+        image_id,
+        "classification",
+        [{"label": "qa class/one", "confidence": 1.0}],
+    )
+
+    exporter = DatasetExporter(app.state.config, app.state.db)
+    zip_path = exporter.export_dataset("imagenet")
+
+    with zipfile.ZipFile(zip_path) as archive:
+        names = archive.namelist()
+        metadata = json.loads(archive.read("metadata.json").decode("utf-8"))
+        classes = archive.read("classes.txt").decode("utf-8")
+
+    assert f"train/qa_class_one/{image_id}_imagenet_classification.png" in names
+    assert "qa_class_one\tqa class/one" in classes
+    assert metadata["format"] == "imagenet"
+    assert metadata["class_count"] >= 1
+    assert any(item["archive_path"].endswith(f"{image_id}_imagenet_classification.png") for item in metadata["items"])
+
+
+def test_imagenet_export_route_is_allowed(client):
+    resp_start = client.get("/api/export-dataset?format=imagenet")
+
+    assert resp_start.status_code == 200
+    assert resp_start.json()["status"] == "success"
+
+
+def test_export_download_rejects_zip_path_outside_export_dir(client):
+    outside_zip_path = os.path.join(TEST_DATA_DIR, "outside_export.zip")
+    with open(outside_zip_path, "wb") as fh:
+        fh.write(b"not a permitted export")
+
+    task_id = "outside-path"
+    app.state.db.set_system_status(
+        f"export_status_{task_id}",
+        json.dumps({
+            "status": "completed",
+            "progress": 100,
+            "message": "ready",
+            "zip_path": outside_zip_path,
+            "filename": "outside_export.zip",
+        }),
+    )
+
+    resp_download = client.get(f"/api/export-dataset/download?task_id={task_id}")
+
+    assert resp_download.status_code == 403
+
+
 # ==========================================
 # 3. 高并发 ETag 轮询优化测试
 # ==========================================
+
+def test_images_endpoint_filters_missing_files_by_default(client):
+    db = app.state.db
+    import uuid
+
+    suffix = uuid.uuid4().hex[:8]
+    existing_path = os.path.join(TEST_DATA_DIR, f"route_visible_{suffix}.png")
+    missing_path = os.path.join(TEST_DATA_DIR, f"route_missing_{suffix}.png")
+    with open(existing_path, "wb") as fh:
+        fh.write(b"visible image bytes")
+
+    existing_id = db.add_image(f"route_visible_{suffix}.png", existing_path)
+    missing_id = db.add_image(f"route_missing_{suffix}.png", missing_path)
+
+    default_resp = client.get("/api/images")
+    assert default_resp.status_code == 200
+    default_items = default_resp.json()
+    default_ids = {item["id"] for item in default_items}
+    assert existing_id in default_ids
+    assert missing_id not in default_ids
+    assert next(item for item in default_items if item["id"] == existing_id)["file_available"] is True
+
+    diagnostic_resp = client.get("/api/images?include_missing=true")
+    assert diagnostic_resp.status_code == 200
+    diagnostic_items = diagnostic_resp.json()
+    diagnostic_missing = next(item for item in diagnostic_items if item["id"] == missing_id)
+    assert diagnostic_missing["file_available"] is False
+    assert default_resp.headers.get("ETag") != diagnostic_resp.headers.get("ETag")
+
+
+def test_video_stream_endpoint_serves_allowed_media(client):
+    raw_dir = app.state.config.get("storage.raw_data_dir")
+    os.makedirs(raw_dir, exist_ok=True)
+    video_path = os.path.join(raw_dir, "route_preview_video.mp4")
+    with open(video_path, "wb") as fh:
+        fh.write(b"fake mp4 bytes")
+
+    ok_resp = client.get("/api/video-stream", params={"path": video_path})
+    assert ok_resp.status_code == 200
+    assert ok_resp.headers["content-type"].startswith("video/mp4")
+
+    blocked_path = os.path.join(TEST_DATA_DIR, "outside_preview_video.mp4")
+    with open(blocked_path, "wb") as fh:
+        fh.write(b"outside")
+    blocked_resp = client.get("/api/video-stream", params={"path": blocked_path})
+    assert blocked_resp.status_code == 403
+
 
 def test_images_etag_caching(client):
     """测试 list_images 端点的微秒级 ETag 指纹匹配和 304 快速返回"""
@@ -526,6 +633,7 @@ def test_images_etag_caching(client):
     # 2. 带上 If-None-Match 请求头再次请求，如果数据未更新，应该极其快速返回 304 Not Modified 且无 Response Body 开销
     resp2 = client.get("/api/images", headers={"If-None-Match": etag})
     assert resp2.status_code == 304
+    assert resp2.headers.get("ETag") == etag
     assert resp2.content == b""
 
     # 3. 模拟一次新图片入库或者标注增加以更改服务器端指纹
@@ -544,3 +652,4 @@ def test_images_etag_caching(client):
     # 5. 校验新 ETag 在 304 拦截下正常运转
     resp4 = client.get("/api/images", headers={"If-None-Match": new_etag})
     assert resp4.status_code == 304
+    assert resp4.headers.get("ETag") == new_etag

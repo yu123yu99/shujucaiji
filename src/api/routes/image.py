@@ -35,7 +35,7 @@ from fastapi import Response
 import hashlib
 
 @router.get("/images")
-async def list_images(request: Request, response: Response):
+async def list_images(request: Request, response: Response, include_missing: bool = False):
     """
     获取全部图片及标注状态，引入自适应 ETag 缓存协商与 304 快速返回，彻底消除高频轮询的数据库负担。
     """
@@ -51,14 +51,20 @@ async def list_images(request: Request, response: Response):
         img_count = session.query(func.count(ImageModel.id)).scalar() or 0
         ann_count = session.query(func.count(AnnotationModel.id)).scalar() or 0
         locked_count = session.query(func.count(ImageModel.id)).filter(ImageModel.locked_by.isnot(None)).scalar() or 0
+        image_paths = session.query(ImageModel.local_path).all()
+        available_count = sum(
+            1
+            for (local_path,) in image_paths
+            if local_path and os.path.exists(local_path)
+        )
 
-        fingerprint = f"{max_img_id}_{img_count}_{ann_count}_{locked_count}"
+        fingerprint = f"{max_img_id}_{img_count}_{available_count}_{ann_count}_{locked_count}_{include_missing}"
         etag = f'W/"{hashlib.md5(fingerprint.encode()).hexdigest()}"'
 
         # 比对客户端传入的 If-None-Match 头部
         if_none_match = request.headers.get("if-none-match")
         if if_none_match and if_none_match == etag:
-            return Response(status_code=304)
+            return Response(status_code=304, headers={"ETag": etag})
 
         # 设置当前的 etag 到 header
         response.headers["ETag"] = etag
@@ -67,7 +73,7 @@ async def list_images(request: Request, response: Response):
     finally:
         db.Session.remove()
 
-    return db.get_all_images()
+    return db.get_all_images(include_missing=include_missing)
 
 
 @router.get("/images/active-learning/candidates")

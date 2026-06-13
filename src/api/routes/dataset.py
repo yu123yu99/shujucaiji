@@ -9,8 +9,36 @@ from src.api.dependencies import get_config, get_db
 from src.config.config_manager import ConfigManager
 from src.db.db_manager import DBManager
 from src.exporter.dataset_exporter import DatasetExporter
+from src.security.path_policy import resolve_path_inside, safe_filename
 
 router = APIRouter()
+
+SUPPORTED_EXPORT_FORMATS = ("coco", "yolo", "voc", "kitti", "imagenet")
+
+
+def resolve_export_download_path(config: ConfigManager, zip_path: str | None) -> str:
+    if not zip_path:
+        raise HTTPException(status_code=404, detail="Export zip file not found on disk.")
+
+    try:
+        return str(resolve_path_inside(
+            zip_path,
+            [config.get("storage.export_dir", "data/exports")],
+            must_exist=True,
+            allowed_extensions={".zip"},
+        ))
+    except ValueError as exc:
+        message = str(exc)
+        if "existing file" in message:
+            raise HTTPException(status_code=404, detail="Export zip file not found on disk.") from exc
+        raise HTTPException(status_code=403, detail=message) from exc
+
+
+def resolve_export_download_filename(filename: str | None) -> str:
+    try:
+        return safe_filename(filename or "dataset.zip")
+    except ValueError:
+        return "dataset.zip"
 
 def run_export_task(task_id: str, format: str, config: ConfigManager, db: DBManager):
     status_key = f"export_status_{task_id}"
@@ -61,8 +89,9 @@ async def start_export_dataset(format: str, background_tasks: BackgroundTasks, r
     """
     数据集一键打包导出异步任务启动接口，支持 COCO、YOLO、VOC 或 KITTI 格式
     """
-    if format not in ["coco", "yolo", "voc", "kitti"]:
-        raise HTTPException(status_code=400, detail="Invalid export format. Must be 'coco', 'yolo', 'voc' or 'kitti'.")
+    if format not in SUPPORTED_EXPORT_FORMATS:
+        allowed = "', '".join(SUPPORTED_EXPORT_FORMATS)
+        raise HTTPException(status_code=400, detail=f"Invalid export format. Must be one of: '{allowed}'.")
 
     config = get_config(request)
     db = get_db(request)
@@ -106,6 +135,7 @@ async def download_exported_dataset(task_id: str, request: Request):
     """
     导出任务完成后，通过 task_id 下载生成的 ZIP 压缩包
     """
+    config = get_config(request)
     db = get_db(request)
     status_key = f"export_status_{task_id}"
     val = db.get_system_status(status_key)
@@ -116,11 +146,8 @@ async def download_exported_dataset(task_id: str, request: Request):
     if status_dict.get("status") != "completed":
         raise HTTPException(status_code=400, detail=f"Export is not ready. Current status: {status_dict.get('status')}")
 
-    zip_path = status_dict.get("zip_path")
-    filename = status_dict.get("filename", "dataset.zip")
-
-    if not zip_path or not os.path.exists(zip_path):
-        raise HTTPException(status_code=404, detail="Export zip file not found on disk.")
+    zip_path = resolve_export_download_path(config, status_dict.get("zip_path"))
+    filename = resolve_export_download_filename(status_dict.get("filename"))
 
     return FileResponse(
         zip_path,

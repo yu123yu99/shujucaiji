@@ -8,6 +8,7 @@ from src.exporter.coco_exporter import CocoDatasetExporter
 from src.exporter.voc_exporter import VocDatasetExporter
 from src.exporter.kitti_exporter import KittiDatasetExporter
 from src.exporter.nuscenes_exporter import NuscenesDatasetExporter
+from src.exporter.imagenet_exporter import ImagenetDatasetExporter
 
 class DatasetExporter:
     """
@@ -26,7 +27,8 @@ class DatasetExporter:
             "coco": CocoDatasetExporter,
             "voc": VocDatasetExporter,
             "kitti": KittiDatasetExporter,
-            "nuscenes": NuscenesDatasetExporter
+            "nuscenes": NuscenesDatasetExporter,
+            "imagenet": ImagenetDatasetExporter
         }
 
     def export_dataset(self, format_type: str) -> str:
@@ -64,3 +66,7 @@ class DatasetExporter:
     def export_nuscenes(self) -> str:
         """nuScenes 3D/2D 跨模态联合标注数据集导出"""
         return self.export_dataset("nuscenes")
+
+    def export_imagenet(self) -> str:
+        """ImageNet classification dataset export."""
+        return self.export_dataset("imagenet")

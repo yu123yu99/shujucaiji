@@ -125,7 +125,7 @@ def test_celery_broker_redis_sentinel_parser():
     assert sentinels[1] == ("node2", 26379)
     assert sentinels[2] == ("node3", 26379)
 
-def test_active_learning_composite_weighted_recommendation(clean_db):
+def test_active_learning_composite_weighted_recommendation(clean_db, tmp_path):
     """测试海明指纹 + 信息熵复合加权推荐算法在不确定度和相似度交织下的智能决策"""
     db = clean_db
     config = db.config
@@ -136,10 +136,19 @@ def test_active_learning_composite_weighted_recommendation(clean_db):
     config.set("active_learning.max_candidates", 10)
 
     # 插入 4 张未标注的样本图片
-    id1 = db.add_image("seed_1.jpg", "path1")
-    id2 = db.add_image("seed_2_dup.jpg", "path2")
-    id3 = db.add_image("seed_3_diff.jpg", "path3")
-    id4 = db.add_image("seed_4_low.jpg", "path4")
+    sample_paths = [
+        tmp_path / "seed_1.jpg",
+        tmp_path / "seed_2_dup.jpg",
+        tmp_path / "seed_3_diff.jpg",
+        tmp_path / "seed_4_low.jpg",
+    ]
+    for sample_path in sample_paths:
+        sample_path.write_bytes(b"active-learning-test-image")
+
+    id1 = db.add_image("seed_1.jpg", str(sample_paths[0]))
+    id2 = db.add_image("seed_2_dup.jpg", str(sample_paths[1]))
+    id3 = db.add_image("seed_3_diff.jpg", str(sample_paths[2]))
+    id4 = db.add_image("seed_4_low.jpg", str(sample_paths[3]))
 
     # 赋予特征指纹 (seed_1 和 seed_2_dup 汉明距离极小，seed_3_diff 距离极远)
     hash_a = "ffff0000ffff0000"

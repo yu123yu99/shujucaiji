@@ -3,7 +3,8 @@ from sqlalchemy import create_engine
 from sqlalchemy.engine import URL
 from sqlalchemy.orm import sessionmaker
 from src.config.config_manager import ConfigManager
-from src.db.models import Base, ImageModel, AnnotationModel, VideoTaskModel, SystemStatusModel, AnnotationLockModel, LidarAnnotationModel
+from src.db.models import ImageModel, AnnotationModel, VideoTaskModel, SystemStatusModel, AnnotationLockModel, LidarAnnotationModel
+from src.db.schema_manager import SchemaMigrator
 
 class DBMigrationWizard:
     """
@@ -64,7 +65,7 @@ class DBMigrationWizard:
         try:
             pg_engine = create_engine(pg_url)
             # 在 PostgreSQL 目的端自动创建全套 Schema 数据表结构
-            Base.metadata.create_all(pg_engine)
+            SchemaMigrator(pg_engine, "postgresql").upgrade()
             pg_session_factory = sessionmaker(bind=pg_engine)
             pg_session = pg_session_factory()
         except Exception as conn_err:

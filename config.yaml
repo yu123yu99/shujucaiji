@@ -95,7 +95,7 @@ data_augmentation:
   flip_prob: 0.5
   noise_std: 5.0
 database:
-  allow_sqlite_fallback: true
+  allow_sqlite_fallback: false
   backup_dir: data/backups
   db_type: postgresql
   expiring_status_prefixes:
@@ -107,7 +107,6 @@ database:
   max_overflow: 20
   max_retries: 5
   name: shujucaiji
-  password: '060122'
   pool_pre_ping: true
   pool_recycle: 1800
   pool_size: 10

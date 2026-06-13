@@ -76,16 +76,19 @@ class ImageRepository:
 
             return result_ids
 
-    def get_all_images(self) -> List[Dict[str, Any]]:
+    def get_all_images(self, include_missing: bool = True) -> List[Dict[str, Any]]:
         """获取所有图片列表"""
         session = self.db.Session()
         try:
             from src.db.models import ImageModel
             rows = session.query(ImageModel).order_by(ImageModel.id.desc()).all()
+            if not include_missing:
+                rows = [r for r in rows if r.local_path and os.path.exists(r.local_path)]
             return [{
                 "id": r.id,
                 "filename": r.filename,
                 "local_path": r.local_path,
+                "file_available": bool(r.local_path and os.path.exists(r.local_path)),
                 "status": r.status,
                 "image_hash": r.image_hash,
                 "uncertainty_score": r.uncertainty_score or 0.0,
@@ -374,6 +377,7 @@ class ImageRepository:
             rows = session.query(ImageModel).filter_by(status='unlabeled').order_by(
                 ImageModel.uncertainty_score.desc(), ImageModel.id.asc()
             ).limit(max_candidates).all()
+            rows = [r for r in rows if r.local_path and os.path.exists(r.local_path)]
 
             if not rows:
                 return []

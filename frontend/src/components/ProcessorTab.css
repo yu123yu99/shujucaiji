@@ -353,3 +353,89 @@
   padding-bottom: 10px;
   border-bottom: 1px solid rgba(148, 163, 184, 0.10);
 }
+
+/* Phase 3: preprocessing queue and empty-state refinement */
+.processor-pipeline-list-container {
+  gap: 12px;
+}
+
+.processor-pipeline-box {
+  min-height: 176px;
+  padding: 12px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.018), transparent 46%),
+    rgba(8, 12, 17, 0.46);
+}
+
+.processor-pipeline-empty-text {
+  min-height: 126px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  border: 1px dashed rgba(148, 163, 184, 0.16);
+  border-radius: var(--radius-sm);
+  background: rgba(15, 23, 42, 0.22);
+  line-height: 1.55;
+}
+
+.processor-pipeline-item {
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(148, 163, 184, 0.12);
+  background: rgba(15, 23, 42, 0.34);
+}
+
+.processor-pipeline-item:hover {
+  border-color: rgba(94, 234, 212, 0.22);
+  background: rgba(15, 23, 42, 0.46);
+}
+
+.processor-add-pipeline-btn {
+  min-height: 36px;
+}
+
+.processor-topology-box {
+  min-height: 108px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.018), transparent),
+    rgba(8, 12, 17, 0.44) !important;
+  border-color: rgba(148, 163, 184, 0.14) !important;
+  border-radius: var(--radius-sm) !important;
+}
+
+.processor-topology-empty {
+  min-height: 72px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted) !important;
+  line-height: 1.55;
+}
+
+.processor-empty-viewport-text,
+.processor-empty-preview-hint {
+  padding: 24px;
+  text-align: center;
+  line-height: 1.6;
+}
+
+.processor-empty-preview-hint {
+  align-items: center;
+  justify-content: center;
+  min-height: 180px;
+  border: 1px dashed rgba(148, 163, 184, 0.14);
+  border-radius: var(--radius-sm);
+  background: rgba(8, 12, 17, 0.34);
+}
+
+@media screen and (max-width: 768px) {
+  .processor-pipeline-box {
+    min-height: 140px;
+  }
+
+  .processor-pipeline-empty-text,
+  .processor-topology-empty {
+    min-height: 88px;
+    padding: 14px;
+  }
+}

@@ -301,6 +301,54 @@
   border-radius: var(--radius-md);
 }
 
+/* Phase 3: high-frequency acquisition workflow refinement */
+.crawler-empty-panel {
+  min-height: 260px;
+  padding: 28px;
+  gap: 10px;
+  text-align: center;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.022), transparent 42%),
+    rgba(8, 12, 17, 0.48);
+  border-color: rgba(148, 163, 184, 0.20);
+}
+
+.crawler-empty-panel span,
+.crawler-empty-panel p {
+  max-width: 420px;
+  line-height: 1.55;
+}
+
+.crawler-empty-icon {
+  color: rgba(148, 163, 184, 0.72);
+}
+
+.image-card {
+  background: rgba(8, 12, 17, 0.42);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.image-card:hover {
+  border-color: rgba(94, 234, 212, 0.22);
+}
+
+.image-card.al-recommended-card {
+  background:
+    linear-gradient(180deg, rgba(217, 184, 108, 0.075), rgba(8, 12, 17, 0.46));
+  border-color: rgba(217, 184, 108, 0.32);
+}
+
+.crawler-grid-header .btn-secondary,
+.crawler-grid-header .btn-premium-action {
+  min-height: 34px;
+  padding-inline: 12px;
+}
+
+.crawler-video-card-inner {
+  min-height: 150px;
+}
+
 .crawler-progress-bar-container {
   height: 6px;
   background: rgba(8, 12, 17, 0.60);

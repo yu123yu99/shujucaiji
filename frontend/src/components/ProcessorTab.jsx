@@ -660,8 +660,8 @@ export default function ProcessorTab({
                     className={`pipeline-item ${debugActiveIndex === idx ? 'active-debug-item' : ''}`}
                     style={debugActiveIndex === idx ? {
                       borderColor: '#8db7e8',
-                      boxShadow: '0 0 8px rgba(6, 185, 212, 0.25)',
-                      background: 'rgba(6, 185, 212, 0.03)'
+                      boxShadow: 'none',
+                      background: 'rgba(6, 185, 212, 0.07)'
                     } : {}}
                   >
                     <div className="processor-pipeline-item-desc" style={{ flex: 1, overflow: 'hidden' }}>
@@ -727,7 +727,7 @@ export default function ProcessorTab({
           {/* Pipeline 可视化流程拓扑图 */}
           <div className="processor-pipeline-list-container" style={{ marginTop: '20px', width: '100%' }}>
             <label className="processor-pipeline-label">3. Pipeline 可视化流程拓扑图 (Topology Stream)</label>
-            <div style={{
+            <div className="processor-topology-box" style={{
               width: '100%',
               backgroundColor: 'rgba(15, 23, 42, 0.4)',
               border: '1px solid rgba(255, 255, 255, 0.08)',
@@ -738,7 +738,7 @@ export default function ProcessorTab({
               alignItems: 'center'
             }}>
               {pipeline.length === 0 ? (
-                <div style={{ padding: '20px', color: 'rgba(255, 255, 255, 0.4)', fontSize: '12px', textAlign: 'center', width: '100%' }}>
+                <div className="processor-topology-empty" style={{ padding: '20px', color: 'rgba(255, 255, 255, 0.4)', fontSize: '12px', textAlign: 'center', width: '100%' }}>
                   💡 请在上方配置并添加算子到 Pipeline，在此处自动呈现连线拓扑图。
                 </div>
               ) : (
@@ -754,7 +754,7 @@ export default function ProcessorTab({
                     flexDirection: 'column',
                     justifyContent: 'center',
                     alignItems: 'center',
-                    boxShadow: '0 0 10px rgba(6, 182, 212, 0.15)',
+                    boxShadow: 'none',
                     flexShrink: 0
                   }}>
                     <span style={{ fontSize: '11px', fontWeight: 'bold', color: '#8db7e8' }}>Input 原始帧</span>
@@ -810,7 +810,7 @@ export default function ProcessorTab({
                             flexDirection: 'column',
                             justifyContent: 'center',
                             padding: '0 10px',
-                            boxShadow: isDebugged ? '0 0 12px rgba(217, 184, 108, 0.3)' : 'none',
+                            boxShadow: 'none',
                             cursor: (activeMode === 'image' && selectedImage) ? 'pointer' : 'default',
                             transition: 'all 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
                             flexShrink: 0,
@@ -906,7 +906,7 @@ export default function ProcessorTab({
                     flexDirection: 'column',
                     justifyContent: 'center',
                     alignItems: 'center',
-                    boxShadow: '0 0 10px rgba(34, 197, 94, 0.15)',
+                    boxShadow: 'none',
                     flexShrink: 0
                   }}>
                     <span style={{ fontSize: '11px', fontWeight: 'bold', color: '#22c55e' }}>Output 输出帧</span>

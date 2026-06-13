@@ -483,7 +483,7 @@ export default function ModelTab({ showToast }) {
                   className="btn-secondary"
                   style={{ padding: '2px 8px', fontSize: '11px', height: '24px' }}
                 >
-                  💡 一键拉取已有标签
+                  拉取已有标签
                 </button>
               </div>
               <div className="label-map-table-container" style={{
@@ -631,7 +631,7 @@ export default function ModelTab({ showToast }) {
               style={{ width: '100%', justifyContent: 'center' }}
               disabled={loading || trainingStatus.status === 'training'}
             >
-              <span>{trainingStatus.status === 'training' ? '🔒 训练信道被占用中' : '🚀 启动标注反哺微调'}</span>
+              <span>{trainingStatus.status === 'training' ? '训练信道被占用中' : '启动标注反哺微调'}</span>
               <span className="btn-icon-circle">
                 {trainingStatus.status === 'training' ? (
                   <span className="spinner-container"></span>
@@ -653,7 +653,7 @@ export default function ModelTab({ showToast }) {
           {/* 1. 仪表盘监控卡片 */}
           <div className="model-monitor-panel">
             <div className="model-monitor-header">
-              <span className="model-monitor-title">📊 微调实时状态监测</span>
+              <span className="model-monitor-title">微调实时状态监测</span>
               <span className={`model-monitor-badge model-status-${trainingStatus.status}`}>
                 {trainingStatus.status === 'training' ? '训练进行中' : 
                  trainingStatus.status === 'completed' ? '微调成功' : 
@@ -1010,7 +1010,7 @@ export default function ModelTab({ showToast }) {
                 </span>
                 <div className="model-logs-console">
                   {logs.length === 0 ? (
-                    <div className="model-logs-line loading">⚡ 正在建立与后台日志信道的链路连接...</div>
+                    <div className="model-logs-line loading">正在建立与后台日志信道的链路连接...</div>
                   ) : (
                     logs.map((logLine, idx) => (
                       <div key={idx} className="model-logs-line">
@@ -1042,7 +1042,7 @@ export default function ModelTab({ showToast }) {
             className="drag-upload-zone model-assets-zone"
           >
             <div className="flex-row justify-between align-center model-section-header">
-              <h4 className="model-assets-title">📦 本地模型库资产大盘</h4>
+              <h4 className="model-assets-title">本地模型库资产</h4>
               <input 
                 ref={modelFileInputRef}
                 type="file"
@@ -1120,7 +1120,7 @@ export default function ModelTab({ showToast }) {
           {/* 3. 算力集群分布式 Worker 节点监控大盘 */}
           <div className="drag-upload-zone model-workers-zone">
             <div className="flex-row justify-between align-center model-section-header">
-              <h4 className="model-assets-title">⚡ 算力集群分布式 Worker 节点监控大盘</h4>
+              <h4 className="model-assets-title">Worker 节点监控</h4>
               <button
                 type="button"
                 className="btn-premium-action model-workers-cleanup-btn"

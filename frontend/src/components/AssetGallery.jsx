@@ -149,19 +149,19 @@ const LazyImageCard = ({ img, alMode, isLockedActive, onImageSelected }) => {
         const yc = ((y / rect.height) - 0.5) * 2;
         const rotateX = -yc * 12;
         const rotateY = xc * 12;
-        card.style.transform = `perspective(1000px) rotateX(${rotateX}deg) rotateY(${rotateY}deg) scale3d(1.03, 1.03, 1.03)`;
-        card.style.boxShadow = `0 15px 35px rgba(0, 0, 0, 0.45), 0 0 15px rgba(217, 184, 108, 0.25)`;
+        card.style.transform = `perspective(900px) rotateX(${rotateX}deg) rotateY(${rotateY}deg) scale3d(1.018, 1.018, 1.018)`;
+        card.style.boxShadow = `0 16px 34px rgba(0, 0, 0, 0.34)`;
         card.style.zIndex = '10';
       }}
       onMouseLeave={(e) => {
         const card = e.currentTarget;
         card.style.transform = `perspective(1000px) rotateX(0deg) rotateY(0deg) scale3d(1, 1, 1)`;
-        card.style.boxShadow = alMode ? '0 0 10px rgba(245, 158, 11, 0.15)' : 'none';
+        card.style.boxShadow = alMode ? '0 10px 24px rgba(0, 0, 0, 0.22)' : 'none';
         card.style.zIndex = '1';
       }}
       style={{
         border: alMode ? '1px solid rgba(245, 158, 11, 0.4)' : '1px solid rgba(255,255,255,0.06)',
-        boxShadow: alMode ? '0 0 10px rgba(245, 158, 11, 0.15)' : 'none',
+        boxShadow: alMode ? '0 10px 24px rgba(0, 0, 0, 0.22)' : 'none',
         position: 'relative',
         transition: 'transform 0.1s ease-out, box-shadow 0.1s ease-out',
         cursor: 'pointer',
@@ -186,7 +186,7 @@ const LazyImageCard = ({ img, alMode, isLockedActive, onImageSelected }) => {
             fontSize: '9px',
             fontWeight: 'bold',
             fontFamily: 'monospace',
-            boxShadow: '0 0 8px rgba(239, 68, 68, 0.6)',
+            boxShadow: '0 8px 18px rgba(0, 0, 0, 0.28)',
             zIndex: 5
           }}
         >
@@ -438,11 +438,11 @@ export default function AssetGallery({
                   fontSize: '12px',
                   borderColor: alMode ? 'var(--accent-color)' : '',
                   color: alMode ? 'var(--accent-color)' : '',
-                  boxShadow: alMode ? '0 0 8px rgba(16, 185, 129, 0.2)' : ''
+                  boxShadow: 'none'
                 }}
                 disabled={alLoading}
               >
-                {alLoading ? '⚡ 正在计算熵值...' : alMode ? '✨ 全量图库' : '💡 主动学习推荐'}
+                {alLoading ? '正在计算推荐...' : alMode ? '显示全量图库' : '主动学习推荐'}
               </button>
             )}
 

@@ -482,3 +482,117 @@
   background: rgba(94, 234, 212, 0.10);
   border-color: rgba(94, 234, 212, 0.42);
 }
+
+/* Phase 3: model fine-tuning workspace density and readability */
+.model-monitor-panel {
+  padding: 14px;
+  border-radius: var(--radius-md);
+}
+
+.model-monitor-header {
+  align-items: flex-start;
+  gap: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.10);
+}
+
+.model-monitor-title {
+  line-height: 1.35;
+}
+
+.model-monitor-badge {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.model-monitor-msg {
+  margin-top: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.10);
+  line-height: 1.55;
+}
+
+.model-card-grid {
+  gap: 10px;
+}
+
+.model-curve-panel {
+  border-radius: var(--radius-sm);
+  padding: 12px;
+}
+
+.model-curve-title {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.model-assets-zone,
+.model-workers-zone {
+  padding: 14px;
+  border-radius: var(--radius-md);
+}
+
+.model-assets-list-box,
+.model-workers-list-box {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.018), transparent),
+    rgba(8, 12, 17, 0.46);
+}
+
+.model-assets-list-box {
+  min-height: 156px;
+}
+
+.model-asset-card {
+  border-color: rgba(148, 163, 184, 0.12);
+  background: rgba(15, 23, 42, 0.34);
+  box-shadow: none;
+}
+
+.model-asset-card:hover {
+  border-color: rgba(94, 234, 212, 0.22);
+  background: rgba(15, 23, 42, 0.46);
+}
+
+.model-assets-empty {
+  min-height: 128px;
+  border: 1px dashed rgba(148, 163, 184, 0.14);
+  border-radius: var(--radius-sm);
+  background: rgba(15, 23, 42, 0.22);
+}
+
+.model-workers-table-shell {
+  border-radius: var(--radius-sm);
+  background: rgba(15, 23, 42, 0.28);
+}
+
+.model-workers-table-shell table {
+  border-spacing: 0 4px;
+}
+
+.model-logs-line.loading,
+.model-logs-line {
+  text-shadow: none;
+}
+
+@media (max-width: 640px) {
+  .model-monitor-header {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .model-monitor-badge {
+    width: fit-content;
+  }
+
+  .model-assets-zone,
+  .model-workers-zone {
+    padding: 12px;
+  }
+
+  .model-assets-list-box {
+    min-height: 132px;
+  }
+}

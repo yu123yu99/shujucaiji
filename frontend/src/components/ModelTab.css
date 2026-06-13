@@ -234,6 +234,41 @@
   flex: 1;
 }
 
+.model-section-header {
+  gap: 12px;
+  min-width: 0;
+}
+
+.model-section-header .model-assets-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.model-assets-zone,
+.model-workers-zone {
+  flex: 0 0 auto;
+  min-height: 0;
+}
+
+.model-workers-zone {
+  margin-top: 20px;
+}
+
+.model-workers-cleanup-btn {
+  flex: 0 0 auto;
+}
+
+.model-workers-list-box {
+  min-height: 180px;
+  max-height: 300px;
+  overflow: auto;
+}
+
+.model-workers-table-shell {
+  padding: 5px;
+  min-width: 620px;
+}
+
 .model-workspace-scroll {
   overflow-x: hidden;
   overflow-y: auto;
@@ -360,4 +395,90 @@
 
 .model-asset-card.active .model-asset-card-title {
   color: var(--text-primary);
+}
+
+@media (max-width: 640px) {
+  .model-grid-1-1 {
+    grid-template-columns: 1fr;
+  }
+
+  .model-section-header {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .model-section-header .btn-premium-action {
+    width: 100%;
+    min-height: 42px;
+  }
+
+  .model-card-grid {
+    grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  }
+
+  .model-assets-list-box {
+    padding: 10px;
+  }
+
+  .model-workers-list-box {
+    max-height: none;
+  }
+
+  .model-workers-table-shell {
+    min-width: 560px;
+  }
+}
+
+/* Professional model workspace polish */
+.model-title,
+.model-assets-title,
+.model-monitor-title {
+  color: var(--text-primary);
+  font-weight: 700;
+}
+
+.model-desc,
+.model-label,
+.model-textarea-hint {
+  color: var(--text-muted);
+}
+
+.model-aug-panel,
+.model-monitor-panel,
+.model-curve-panel,
+.model-assets-list-box,
+.model-workers-list-box,
+.model-export-panel {
+  background: rgba(8, 12, 17, 0.38);
+  border-color: rgba(148, 163, 184, 0.14);
+  box-shadow: none;
+}
+
+.model-monitor-msg {
+  background: rgba(148, 163, 184, 0.055);
+  color: var(--text-secondary);
+  font-style: normal;
+}
+
+.model-progress-bar-bg {
+  height: 6px;
+  background: rgba(8, 12, 17, 0.65);
+}
+
+.model-progress-bar-fill {
+  background: var(--accent-color);
+  box-shadow: none;
+}
+
+.model-curve-panel {
+  margin-top: 10px;
+}
+
+.model-export-path {
+  background: rgba(8, 12, 17, 0.54);
+}
+
+.model-drag-overlay {
+  background: rgba(94, 234, 212, 0.10);
+  border-color: rgba(94, 234, 212, 0.42);
 }

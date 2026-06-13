@@ -25,7 +25,7 @@ export default function LidarCalibrationPanel({
         gap: '15px'
       }}
     >
-      <span style={{ fontSize: '12px', fontWeight: 'bold', color: '#38bdf8', display: 'flex', alignItems: 'center', gap: '6px' }}>
+      <span style={{ fontSize: '12px', fontWeight: 'bold', color: '#8db7e8', display: 'flex', alignItems: 'center', gap: '6px' }}>
         📐 相机与 3D 激光雷达传感器跨模态联合校准 (Camera-to-Lidar Calibration Matrix)
       </span>
 
@@ -34,7 +34,7 @@ export default function LidarCalibrationPanel({
         <div className="flex-column gap-5" style={{ flex: '1 1 23%', minWidth: '220px' }}>
           <span style={{ fontSize: '11px', color: 'rgba(255,255,255,0.5)', display: 'flex', justifyContent: 'space-between' }}>
             <span>外参平移向量 T (X/Y/Z) m</span>
-            <span style={{ color: '#00f6ff', fontFamily: 'monospace', fontWeight: 'bold' }}>[{calibration.T.x.toFixed(2)}, {calibration.T.y.toFixed(2)}, {calibration.T.z.toFixed(2)}]</span>
+            <span style={{ color: '#5eead4', fontFamily: 'monospace', fontWeight: 'bold' }}>[{calibration.T.x.toFixed(2)}, {calibration.T.y.toFixed(2)}, {calibration.T.z.toFixed(2)}]</span>
           </span>
           <div className="flex-column gap-8" style={{ background: 'rgba(255,255,255,0.01)', padding: '8px 10px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.03)' }}>
             <div className="flex-row gap-10 align-center">
@@ -80,7 +80,7 @@ export default function LidarCalibrationPanel({
         <div className="flex-column gap-5" style={{ flex: '1 1 23%', minWidth: '200px' }}>
           <span style={{ fontSize: '11px', color: 'rgba(255,255,255,0.5)', display: 'flex', justifyContent: 'space-between' }}>
             <span>相机焦距 K.fx / K.fy (px)</span>
-            <span style={{ color: '#00f6ff', fontFamily: 'monospace', fontWeight: 'bold' }}>{calibration.K.fx.toFixed(0)}/{calibration.K.fy.toFixed(0)}</span>
+            <span style={{ color: '#5eead4', fontFamily: 'monospace', fontWeight: 'bold' }}>{calibration.K.fx.toFixed(0)}/{calibration.K.fy.toFixed(0)}</span>
           </span>
           <div className="flex-column gap-8" style={{ background: 'rgba(255,255,255,0.01)', padding: '8px 10px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.03)' }}>
             <div className="flex-row gap-10 align-center" style={{ height: '24px' }}>
@@ -114,7 +114,7 @@ export default function LidarCalibrationPanel({
         <div className="flex-column gap-5" style={{ flex: '1 1 23%', minWidth: '200px' }}>
           <span style={{ fontSize: '11px', color: 'rgba(255,255,255,0.5)', display: 'flex', justifyContent: 'space-between' }}>
             <span>光心原点 K.cx / K.cy (px)</span>
-            <span style={{ color: '#00f6ff', fontFamily: 'monospace', fontWeight: 'bold' }}>{calibration.K.cx.toFixed(0)}/{calibration.K.cy.toFixed(0)}</span>
+            <span style={{ color: '#5eead4', fontFamily: 'monospace', fontWeight: 'bold' }}>{calibration.K.cx.toFixed(0)}/{calibration.K.cy.toFixed(0)}</span>
           </span>
           <div className="flex-column gap-8" style={{ background: 'rgba(255,255,255,0.01)', padding: '8px 10px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.03)' }}>
             <div className="flex-row gap-10 align-center" style={{ height: '24px' }}>
@@ -148,7 +148,7 @@ export default function LidarCalibrationPanel({
         <div className="flex-column gap-5" style={{ flex: '1 1 23%', minWidth: '180px' }}>
           <span style={{ fontSize: '11px', color: 'rgba(255,255,255,0.5)', display: 'flex', justifyContent: 'space-between' }}>
             <span>俯仰 pitch (°) / 地面 (m)</span>
-            <span style={{ color: '#00f6ff', fontFamily: 'monospace', fontWeight: 'bold' }}>{calibration.pitch.toFixed(1)}°/{calibration.groundZ.toFixed(2)}m</span>
+            <span style={{ color: '#5eead4', fontFamily: 'monospace', fontWeight: 'bold' }}>{calibration.pitch.toFixed(1)}°/{calibration.groundZ.toFixed(2)}m</span>
           </span>
           <div className="flex-column gap-8" style={{ background: 'rgba(255,255,255,0.01)', padding: '8px 10px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.03)' }}>
             <div className="flex-row gap-10 align-center" style={{ height: '24px' }}>

@@ -215,9 +215,9 @@ export default function ArchiveDashboard() {
     const yTicks = [0, 2, 4, 6, 8];
 
     return (
-      <div className="relative w-full overflow-hidden glass-panel scatter-container" style={{ background: '#07090e', border: '1px solid rgba(0, 246, 255, 0.15)', borderRadius: '12px', padding: '20px' }}>
+      <div className="relative w-full overflow-hidden glass-panel scatter-container" style={{ background: '#07090e', border: '1px solid rgba(94, 234, 212, 0.15)', borderRadius: '12px', padding: '20px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px' }}>
-          <h3 style={{ margin: 0, fontSize: '1.05rem', color: '#00f6ff', textShadow: '0 0 10px rgba(0,246,255,0.4)', fontFamily: 'Orbitron, sans-serif', letterSpacing: '1px' }}>
+          <h3 style={{ margin: 0, fontSize: '1.05rem', color: '#5eead4', textShadow: '0 0 10px rgba(94,234,212,0.4)', fontFamily: 'Orbitron, sans-serif', letterSpacing: '1px' }}>
             IMAGE COMPLEXITY & BLURRINESS DOUBLE-AXIS MAP
           </h3>
           <span style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,0.4)' }}>
@@ -253,14 +253,14 @@ export default function ArchiveDashboard() {
           })}
 
           {/* 轴线 */}
-          <line x1={padding.left} y1={height - padding.bottom} x2={width - padding.right} y2={height - padding.bottom} stroke="rgba(0, 246, 255, 0.3)" strokeWidth="1.5" />
-          <line x1={padding.left} y1={padding.top} x2={padding.left} y2={height - padding.bottom} stroke="rgba(0, 246, 255, 0.3)" strokeWidth="1.5" />
+          <line x1={padding.left} y1={height - padding.bottom} x2={width - padding.right} y2={height - padding.bottom} stroke="rgba(94, 234, 212, 0.3)" strokeWidth="1.5" />
+          <line x1={padding.left} y1={padding.top} x2={padding.left} y2={height - padding.bottom} stroke="rgba(94, 234, 212, 0.3)" strokeWidth="1.5" />
 
           {/* 轴名称 */}
-          <text x={width / 2} y={height - 10} fill="rgba(0, 246, 255, 0.7)" fontSize="11" textAnchor="middle" letterSpacing="1">
+          <text x={width / 2} y={height - 10} fill="rgba(94, 234, 212, 0.7)" fontSize="11" textAnchor="middle" letterSpacing="1">
             BLURRINESS VARIANCE (LAPLACIAN VAR) →
           </text>
-          <text x={18} y={height / 2} fill="rgba(0, 246, 255, 0.7)" fontSize="11" textAnchor="middle" transform={`rotate(-90 18 ${height/2})`} letterSpacing="1">
+          <text x={18} y={height / 2} fill="rgba(94, 234, 212, 0.7)" fontSize="11" textAnchor="middle" transform={`rotate(-90 18 ${height/2})`} letterSpacing="1">
             SHANNON ENTROPY (COMPLEXITY) →
           </text>
 
@@ -270,9 +270,9 @@ export default function ArchiveDashboard() {
             const cy = yScale(pt.entropy);
 
             // 配色逻辑
-            let color = '#00F6FF'; // 正常点 - 青色/冰蓝
+            let color = '#5eead4'; // 正常点 - 青色/冰蓝
             if (pt.is_duplicate) {
-              color = '#FF3E6C'; // 重复图片 - 霓虹红
+              color = '#ef4444'; // 重复图片 - 霓虹红
             } else if (pt.is_blurry) {
               color = '#FF8C00'; // 模糊图片 - 霓虹橙
             }
@@ -308,20 +308,20 @@ export default function ArchiveDashboard() {
             left: `${xScale(hoveredPoint.blurriness) - 30}px`,
             top: `${yScale(hoveredPoint.entropy) - 120}px`,
             background: 'rgba(5, 8, 15, 0.95)',
-            border: '1px solid rgba(0, 246, 255, 0.4)',
+            border: '1px solid rgba(94, 234, 212, 0.4)',
             borderRadius: '6px',
             padding: '10px',
             pointerEvents: 'none',
             zIndex: 10,
             width: '260px',
-            boxShadow: '0 0 15px rgba(0, 246, 255, 0.2)'
+            boxShadow: '0 0 15px rgba(94, 234, 212, 0.2)'
           }}>
             <div style={{ fontWeight: 'bold', fontSize: '0.8rem', color: '#fff', marginBottom: '5px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {hoveredPoint.filename}
             </div>
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', color: '#cbd5e1' }}>
               <span>模糊度 (Var):</span>
-              <span style={{ fontFamily: 'monospace', color: hoveredPoint.is_blurry ? '#FF8C00' : '#00F6FF' }}>
+              <span style={{ fontFamily: 'monospace', color: hoveredPoint.is_blurry ? '#FF8C00' : '#5eead4' }}>
                 {hoveredPoint.blurriness} {hoveredPoint.is_blurry ? '(模糊)' : ''}
               </span>
             </div>
@@ -332,7 +332,7 @@ export default function ArchiveDashboard() {
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', color: '#cbd5e1', marginTop: '3px' }}>
               <span>资产状态:</span>
               <span style={{
-                color: hoveredPoint.is_duplicate ? '#FF3E6C' : (hoveredPoint.is_blurry ? '#FF8C00' : '#00F6FF'),
+                color: hoveredPoint.is_duplicate ? '#ef4444' : (hoveredPoint.is_blurry ? '#FF8C00' : '#5eead4'),
                 fontWeight: 'bold'
               }}>
                 {hoveredPoint.is_duplicate ? `重复 (与 ID:${hoveredPoint.duplicate_with} 相似)` : (hoveredPoint.is_blurry ? '低清晰度' : '健康/独特')}
@@ -375,10 +375,10 @@ export default function ArchiveDashboard() {
   const renderPreviewModal = () => {
     if (!previewPoint) return null;
 
-    let stateColor = '#00F6FF';
+    let stateColor = '#5eead4';
     let statusText = '健康/独特';
     if (previewPoint.is_duplicate) {
-      stateColor = '#FF3E6C';
+      stateColor = '#ef4444';
       statusText = `冗余重复 (相似于 ID:${previewPoint.duplicate_with})`;
     } else if (previewPoint.is_blurry) {
       stateColor = '#FF8C00';
@@ -399,8 +399,8 @@ export default function ArchiveDashboard() {
         <div className="glass-panel" style={{
           width: '500px',
           background: 'rgba(10, 15, 30, 0.95)',
-          border: '1px solid rgba(0, 246, 255, 0.25)',
-          boxShadow: '0 0 30px rgba(0, 246, 255, 0.15)',
+          border: '1px solid rgba(94, 234, 212, 0.25)',
+          boxShadow: '0 0 30px rgba(94, 234, 212, 0.15)',
           borderRadius: '16px',
           padding: '24px',
           display: 'flex',
@@ -419,7 +419,7 @@ export default function ArchiveDashboard() {
           }} onClick={() => setPreviewPoint(null)}>✕</button>
 
           <div style={{ borderBottom: '1px solid rgba(255,255,255,0.08)', paddingBottom: '10px' }}>
-            <h4 style={{ margin: 0, fontSize: '1rem', color: '#00f6ff', fontFamily: 'Orbitron, sans-serif', letterSpacing: '0.5px' }}>
+            <h4 style={{ margin: 0, fontSize: '1rem', color: '#5eead4', fontFamily: 'Orbitron, sans-serif', letterSpacing: '0.5px' }}>
               ASSET PENETRATION AUDIT HUD | 资产物理穿透审计
             </h4>
             <div style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,0.4)', marginTop: '2px' }}>
@@ -493,13 +493,13 @@ export default function ArchiveDashboard() {
                 flex: 1,
                 padding: '10px',
                 borderRadius: '8px',
-                border: '1px solid #00F6FF',
-                background: 'rgba(0, 246, 255, 0.05)',
-                color: '#00F6FF',
+                border: '1px solid #5eead4',
+                background: 'rgba(94, 234, 212, 0.05)',
+                color: '#5eead4',
                 fontSize: '0.85rem',
                 fontWeight: 'bold',
                 cursor: 'pointer',
-                boxShadow: '0 0 10px rgba(0, 246, 255, 0.1)',
+                boxShadow: '0 0 10px rgba(94, 234, 212, 0.1)',
                 transition: 'all 0.2s'
               }}
             >
@@ -511,9 +511,9 @@ export default function ArchiveDashboard() {
                 flex: 1,
                 padding: '10px',
                 borderRadius: '8px',
-                border: '1px solid #FF3E6C',
+                border: '1px solid #ef4444',
                 background: 'rgba(255, 62, 108, 0.05)',
-                color: '#FF3E6C',
+                color: '#ef4444',
                 fontSize: '0.85rem',
                 fontWeight: 'bold',
                 cursor: 'pointer',
@@ -541,8 +541,8 @@ export default function ArchiveDashboard() {
 
       {/* 顶部标题与描述栏 */}
       <div className="glass-panel crawler-title-sec" style={{ position: 'relative', overflow: 'hidden' }}>
-        <div style={{ position: 'absolute', top: 0, right: 0, bottom: 0, width: '30%', background: 'linear-gradient(90deg, transparent, rgba(0, 246, 255, 0.04))', pointerEvents: 'none' }} />
-        <h2 style={{ margin: 0, fontSize: '1.25rem', display: 'flex', alignItems: 'center', gap: '10px', color: '#00f6ff', textShadow: '0 0 10px rgba(0,246,255,0.2)' }}>
+        <div style={{ position: 'absolute', top: 0, right: 0, bottom: 0, width: '30%', background: 'linear-gradient(90deg, transparent, rgba(94, 234, 212, 0.04))', pointerEvents: 'none' }} />
+        <h2 style={{ margin: 0, fontSize: '1.25rem', display: 'flex', alignItems: 'center', gap: '10px', color: '#5eead4', textShadow: '0 0 10px rgba(94,234,212,0.2)' }}>
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
           </svg>
@@ -729,7 +729,15 @@ export default function ArchiveDashboard() {
             <button
               type="submit"
               className="btn-primary"
-              style={{ width: '100%', padding: '10px', height: '38px', cursor: currentTaskId ? 'not-allowed' : 'pointer', background: currentTaskId ? 'rgba(255,255,255,0.05)' : 'var(--accent-color)' }}
+              style={{
+                width: '100%',
+                padding: '10px',
+                height: '38px',
+                cursor: currentTaskId ? 'not-allowed' : 'pointer',
+                background: currentTaskId ? 'rgba(255,255,255,0.05)' : 'var(--accent-color)',
+                color: currentTaskId ? 'var(--text-muted)' : '#06221f',
+                fontWeight: 800
+              }}
               disabled={!!currentTaskId}
             >
               {currentTaskId ? "RUNNING PIPELINE..." : "启动清洗归档 Pipeline"}
@@ -773,19 +781,19 @@ export default function ArchiveDashboard() {
           {/* 健康大盘 HUD 统计卡片 */}
           <div ref={statsContainerRef} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '15px' }}>
 
-            <div className="glass-panel hud-stats-card" style={{ padding: '15px', position: 'relative', borderLeft: '4px solid #00F6FF' }}>
+            <div className="glass-panel hud-stats-card" style={{ padding: '15px', position: 'relative', borderLeft: '4px solid #5eead4' }}>
               <div style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,0.4)', letterSpacing: '0.5px' }}>TOTAL CHECKED</div>
               <div style={{ fontSize: '1.75rem', fontWeight: 'bold', fontFamily: 'Orbitron, monospace', color: '#fff', marginTop: '5px' }}>
                 {reportData.stats.total_checked}
               </div>
-              <div style={{ fontSize: '0.7rem', color: '#00F6FF', marginTop: '5px' }}>
+              <div style={{ fontSize: '0.7rem', color: '#5eead4', marginTop: '5px' }}>
                 已审计的媒体文件总量
               </div>
             </div>
 
-            <div className="glass-panel hud-stats-card" style={{ padding: '15px', position: 'relative', borderLeft: '4px solid #FF3E6C' }}>
+            <div className="glass-panel hud-stats-card" style={{ padding: '15px', position: 'relative', borderLeft: '4px solid #ef4444' }}>
               <div style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,0.4)', letterSpacing: '0.5px' }}>DUPLICATES FOUND</div>
-              <div style={{ fontSize: '1.75rem', fontWeight: 'bold', fontFamily: 'Orbitron, monospace', color: '#FF3E6C', marginTop: '5px', textShadow: '0 0 10px rgba(255,62,108,0.2)' }}>
+              <div style={{ fontSize: '1.75rem', fontWeight: 'bold', fontFamily: 'Orbitron, monospace', color: '#ef4444', marginTop: '5px', textShadow: '0 0 10px rgba(239,68,68,0.2)' }}>
                 {reportData.stats.duplicates_found}
               </div>
               <div style={{ fontSize: '0.7rem', color: 'rgba(255,255,255,0.4)', marginTop: '5px' }}>

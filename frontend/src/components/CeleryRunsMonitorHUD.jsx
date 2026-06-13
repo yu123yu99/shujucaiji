@@ -120,17 +120,17 @@ export default function CeleryRunsMonitorHUD({ showToast }) {
       if (idx === 0) ctx.moveTo(cx, cy);
       else ctx.lineTo(cx, cy);
     });
-    ctx.strokeStyle = '#ff0055';
+    ctx.strokeStyle = '#d9b86c';
     ctx.lineWidth = 2;
     ctx.shadowBlur = 8;
-    ctx.shadowColor = '#ff0055';
+    ctx.shadowColor = '#d9b86c';
     ctx.stroke();
     ctx.shadowBlur = 0;
 
     // Loss 渐变填充
     const lossGrad = ctx.createLinearGradient(0, padding, 0, H - padding);
-    lossGrad.addColorStop(0, 'rgba(255, 0, 85, 0.15)');
-    lossGrad.addColorStop(1, 'rgba(255, 0, 85, 0.0)');
+    lossGrad.addColorStop(0, 'rgba(217, 184, 108, 0.15)');
+    lossGrad.addColorStop(1, 'rgba(217, 184, 108, 0.0)');
     ctx.lineTo(padding + graphW, H - padding);
     ctx.lineTo(padding, H - padding);
     ctx.fillStyle = lossGrad;
@@ -144,17 +144,17 @@ export default function CeleryRunsMonitorHUD({ showToast }) {
       if (idx === 0) ctx.moveTo(cx, cy);
       else ctx.lineTo(cx, cy);
     });
-    ctx.strokeStyle = '#00f6ff';
+    ctx.strokeStyle = '#5eead4';
     ctx.lineWidth = 2;
     ctx.shadowBlur = 8;
-    ctx.shadowColor = '#00f6ff';
+    ctx.shadowColor = '#5eead4';
     ctx.stroke();
     ctx.shadowBlur = 0;
 
     // Accuracy 渐变填充
     const accGrad = ctx.createLinearGradient(0, padding, 0, H - padding);
-    accGrad.addColorStop(0, 'rgba(0, 246, 255, 0.15)');
-    accGrad.addColorStop(1, 'rgba(0, 246, 255, 0.0)');
+    accGrad.addColorStop(0, 'rgba(94, 234, 212, 0.15)');
+    accGrad.addColorStop(1, 'rgba(94, 234, 212, 0.0)');
     ctx.lineTo(padding + graphW, H - padding);
     ctx.lineTo(padding, H - padding);
     ctx.fillStyle = accGrad;
@@ -166,8 +166,8 @@ export default function CeleryRunsMonitorHUD({ showToast }) {
       const cyLoss = H - padding - (m.loss / maxLoss) * graphH;
       const cyAcc = H - padding - m.accuracy * graphH;
 
-      ctx.beginPath(); ctx.arc(cx, cyLoss, 3, 0, 2 * Math.PI); ctx.fillStyle = '#ff0055'; ctx.fill();
-      ctx.beginPath(); ctx.arc(cx, cyAcc, 3, 0, 2 * Math.PI); ctx.fillStyle = '#00f6ff'; ctx.fill();
+      ctx.beginPath(); ctx.arc(cx, cyLoss, 3, 0, 2 * Math.PI); ctx.fillStyle = '#d9b86c'; ctx.fill();
+      ctx.beginPath(); ctx.arc(cx, cyAcc, 3, 0, 2 * Math.PI); ctx.fillStyle = '#5eead4'; ctx.fill();
     });
 
   }, [runMetrics]);
@@ -276,7 +276,7 @@ export default function CeleryRunsMonitorHUD({ showToast }) {
                       }}
                     >
                       <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 'bold' }}>
-                        <span style={{ color: '#00f6ff' }}>{w.name?.substring(0, 18)}...</span>
+                        <span style={{ color: '#5eead4' }}>{w.name?.substring(0, 18)}...</span>
                         <span style={{ color: w.status === 'active' ? '#10b981' : '#f59e0b' }}>
                           ● {w.status === 'active' ? '活跃' : w.status === 'offline' ? '离线' : w.status || '未知'}
                         </span>

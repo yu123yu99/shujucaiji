@@ -1610,245 +1610,426 @@ body[data-theme="light"] .perf-toggle-btn {
   }
 }
 
-
-
-/* ========================================================
-   浅色护眼模式专属样式调优 (Light Mode Eye-Care & Noise Pruning)
-   ======================================================== */
-body[data-theme="light"] .double-bezel-inner::before {
-  filter: none !important; /* 彻底禁用高开销的赛博噪点 SVG 滤镜，降噪护眼 */
-  opacity: 0 !important;
+/* Professional industrial console refresh */
+.layout-container {
+  width: min(100%, 1540px);
+  padding: 18px 24px 24px;
+  gap: 16px;
 }
 
-body[data-theme="light"] .model-logs-line {
-  text-shadow: none !important; /* 移除高强度发光文字特效，降低视觉疲劳 */
-  color: #047857 !important; /* 替换为对比度舒适的高可读性深绿色 */
+.app-header {
+  min-height: 68px;
+  padding: 12px 18px;
+  background: rgba(18, 25, 34, 0.94);
+  border-color: rgba(148, 163, 184, 0.18);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.20);
 }
 
-body[data-theme="light"] .system-pulse-dot {
-  box-shadow: none !important; /* 去除呼吸发光效果 */
+.header-brand {
+  min-width: 260px;
 }
 
-/* 亮色商务美学升级：将高对比度刺眼边框与冷光字体进行优雅调色板融合 */
-body[data-theme="light"] {
-  background-color: #f6f5f0 !important; /* 淡雅奶油暖白 */
-  background-image:
-    linear-gradient(180deg, rgba(12, 90, 143, 0.035), transparent 28%),
-    linear-gradient(rgba(0, 0, 0, 0.015) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(0, 0, 0, 0.015) 1px, transparent 1px) !important;
-  background-size: 100% 100%, 40px 40px, 40px 40px !important;
+.header-logo-container {
+  width: 36px;
+  height: 36px;
+  border-color: rgba(94, 234, 212, 0.24);
+  background: rgba(94, 234, 212, 0.09);
 }
 
-body[data-theme="light"]::before {
-  background: none !important;
+.header-title {
+  font-size: 16px;
+  line-height: 1.15;
+  font-weight: 700;
 }
 
-body[data-theme="light"]::after {
-  background: none !important;
+.header-subtitle {
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
 }
 
-/* 亮色模式下，对赛博蓝色、紫色文字/边框用深海蓝与红豆绛紫覆盖以保障对比度 */
-body[data-theme="light"] .health-hud-card {
-  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.04) !important;
+.header-nav {
+  flex: 1 1 auto;
+  justify-content: center;
+  gap: 3px;
+  padding: 4px;
+  background: rgba(8, 12, 17, 0.46);
+  border-color: rgba(148, 163, 184, 0.12);
 }
 
-body[data-theme="light"] .badge-lidar,
-body[data-theme="light"] [style*="#00f6ff"],
-body[data-theme="light"] [style*="#00f0ff"] {
-  color: #0c5a8f !important; /* 优雅深海蓝 */
-  border-color: rgba(12, 90, 143, 0.25) !important;
+.header-nav-btn {
+  min-height: 36px;
+  padding: 7px 11px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.header-nav-btn.btn-primary {
+  background: rgba(94, 234, 212, 0.14);
+  border-color: rgba(94, 234, 212, 0.28);
+  color: var(--accent-color);
+}
+
+.header-nav-btn.btn-primary::after {
+  left: 12px;
+  right: 12px;
+  width: auto;
+  height: 2px;
+  background: rgba(94, 234, 212, 0.85);
+}
+
+.header-nav-btn.btn-secondary:hover {
+  background: rgba(148, 163, 184, 0.075);
+  border-color: rgba(148, 163, 184, 0.18);
+}
+
+.perf-toggle-btn,
+.theme-toggle-btn {
+  background: rgba(148, 163, 184, 0.055) !important;
+  border: 1px solid rgba(148, 163, 184, 0.16) !important;
+  box-shadow: none !important;
+}
+
+.perf-toggle-btn:hover,
+.theme-toggle-btn:hover {
+  background: rgba(94, 234, 212, 0.10) !important;
+  border-color: rgba(94, 234, 212, 0.26) !important;
+}
+
+.crawler-container,
+.processor-container,
+.labeler-container,
+.model-container {
+  gap: 18px;
+  height: calc(100dvh - 136px);
+}
+
+.labeler-container {
+  grid-template-columns: minmax(250px, 280px) minmax(520px, 1fr) minmax(250px, 280px);
+}
+
+.double-bezel-outer {
+  padding: 0;
+  background: transparent;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+
+.double-bezel-outer::before {
+  content: none;
+}
+
+.double-bezel-outer:hover {
+  background: transparent;
+  border-color: rgba(148, 163, 184, 0.24);
+  box-shadow: var(--shadow-sm);
+  transform: none;
+}
+
+.double-bezel-inner {
+  background: var(--surface-raised);
+  border: 0;
+  border-radius: var(--radius-lg);
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.double-bezel-inner::before {
+  content: none;
+}
+
+.sidebar-panel {
+  padding: 20px;
+  gap: 18px;
+}
+
+.main-display-panel {
+  padding: 20px;
+  gap: 18px;
+  background: linear-gradient(180deg, rgba(24, 33, 44, 0.96), rgba(13, 18, 25, 0.96));
+}
+
+.tab-select-container {
+  background: rgba(8, 12, 17, 0.58);
+  border-color: rgba(148, 163, 184, 0.12);
+}
+
+.tab-select-btn {
+  min-height: 34px;
+  color: var(--text-secondary);
+}
+
+.tab-select-btn.active {
+  background: rgba(94, 234, 212, 0.14);
+  border-color: rgba(94, 234, 212, 0.28);
+  color: var(--accent-color);
+  box-shadow: none;
+}
+
+.btn-premium-action {
+  min-height: 40px;
+  background: rgba(148, 163, 184, 0.055);
+  border-color: rgba(148, 163, 184, 0.14);
+  color: var(--text-primary);
+  box-shadow: none;
+}
+
+.btn-premium-action::after {
+  content: none;
+}
+
+.btn-premium-action:hover {
+  background: rgba(94, 234, 212, 0.10);
+  border-color: rgba(94, 234, 212, 0.28);
+  box-shadow: none;
+  transform: translateY(-1px);
+}
+
+.dashboard-tab-container {
+  gap: 16px;
+}
+
+.dashboard-bento-grid {
+  gap: 16px !important;
+}
+
+.dashboard-card,
+.bento-item {
+  border-radius: var(--radius-md);
+}
+
+.dashboard-card.glass-panel,
+.dashboard-bento-grid .glass-panel {
+  background: var(--surface-raised);
+  border-color: rgba(148, 163, 184, 0.15);
+  box-shadow: var(--shadow-sm);
+}
+
+.image-card,
+.video-card,
+.model-asset-card,
+.stat-card-blue,
+.stat-card-purple {
+  background: rgba(18, 25, 34, 0.92);
+  border-color: rgba(148, 163, 184, 0.14);
+  box-shadow: none;
+}
+
+.image-card:hover,
+.video-card:hover,
+.model-asset-card:hover {
+  border-color: rgba(94, 234, 212, 0.28);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.18);
+}
+
+input,
+select,
+textarea {
+  background: rgba(8, 12, 17, 0.62);
+  border-color: rgba(148, 163, 184, 0.15);
+  color: var(--text-primary);
+  box-shadow: none;
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+  border-color: rgba(94, 234, 212, 0.42);
+  box-shadow: 0 0 0 3px rgba(94, 234, 212, 0.08);
+}
+
+.offline-status-banner,
+.collaboration-hud {
+  box-shadow: none;
+}
+
+@media screen and (max-width: 768px) {
+  .layout-container {
+    padding: 10px;
+    gap: 10px;
+  }
+
+  .app-header {
+    padding: 10px;
+    border-radius: var(--radius-md);
+  }
+
+  .header-title {
+    font-size: 13px;
+  }
+
+  .header-nav {
+    padding: 4px;
+    gap: 4px;
+  }
+
+  .header-nav-btn {
+    min-height: 40px;
+    padding: 7px 9px;
+  }
+
+  .crawler-container,
+  .processor-container,
+  .labeler-container,
+  .model-container {
+    gap: 10px;
+  }
+
+  .labeler-container {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+  }
+
+  .sidebar-panel,
+  .main-display-panel {
+    padding: 14px;
+    min-width: 0;
+  }
+
+  .labeler-container .main-display-panel {
+    min-height: 300px;
+  }
+}
+
+/* Professional industrial console refresh - phase 2 */
+.active-learning-page,
+.archive-dashboard-container {
+  color: var(--text-primary);
+}
+
+.active-learning-page .glass-panel,
+.archive-dashboard-container .glass-panel,
+.archive-dashboard-container .scatter-container,
+.crawler-container .image-card,
+.crawler-container .video-card {
+  background: var(--surface-raised);
+  border-color: rgba(148, 163, 184, 0.14);
+  box-shadow: var(--shadow-sm);
+}
+
+.active-learning-page .glass-panel:hover,
+.archive-dashboard-container .glass-panel:hover,
+.crawler-container .image-card:hover,
+.crawler-container .video-card:hover {
+  border-color: rgba(94, 234, 212, 0.26);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.20);
+}
+
+.active-learning-page canvas,
+.archive-dashboard-container svg,
+.archive-dashboard-container img,
+.crawler-container img {
+  border-radius: var(--radius-sm);
+}
+
+.active-learning-page .active-learning-card {
+  min-width: 0;
+}
+
+.archive-dashboard-container .scatter-container {
+  background: linear-gradient(180deg, rgba(18, 25, 34, 0.98), rgba(10, 15, 21, 0.98));
+  padding: 18px;
+}
+
+.archive-dashboard-container h2,
+.archive-dashboard-container h3,
+.active-learning-page h2,
+.active-learning-page h3,
+.active-learning-page .processor-canvas-title {
+  color: var(--text-primary) !important;
   text-shadow: none !important;
+  letter-spacing: 0 !important;
 }
 
-body[data-theme="light"] .badge-lora,
-body[data-theme="light"] [style*="#a855f7"],
-body[data-theme="light"] [style*="#d946ef"] {
-  color: #7b3b80 !important; /* 典雅绛紫 */
-  border-color: rgba(123, 59, 128, 0.25) !important;
-  text-shadow: none !important;
+.archive-dashboard-container [style*="Orbitron"],
+.active-learning-page [style*="Orbitron"] {
+  font-family: "Outfit", "Plus Jakarta Sans", sans-serif !important;
 }
 
-body[data-theme="light"] .badge-ai,
-body[data-theme="light"] [style*="#39ff14"],
-body[data-theme="light"] [style*="#10b981"] {
-  color: #067264 !important; /* 商务墨绿 */
-  border-color: rgba(6, 114, 100, 0.25) !important;
-  text-shadow: none !important;
+.archive-dashboard-container [style*="box-shadow: 0 0"],
+.active-learning-page [style*="box-shadow: 0 0"] {
+  box-shadow: none !important;
 }
 
-/* 亮色商务美学升级：覆盖硬编码的背景和阴影以增强视觉可读性与高清晰度对比 */
-body[data-theme="light"] .double-bezel-outer {
-  background: rgba(255, 255, 255, 0.75) !important;
-  border-color: rgba(0, 0, 0, 0.03) !important;
-  box-shadow:
-    inset 0 0 20px rgba(255, 255, 255, 0.9),
-    0 10px 25px rgba(0, 0, 0, 0.03) !important;
+.archive-dashboard-container .hud-stats-card {
+  border-left-width: 3px !important;
 }
 
-body[data-theme="light"] .double-bezel-outer:hover {
-  border-color: rgba(16, 185, 129, 0.3) !important;
-  background: rgba(255, 255, 255, 0.95) !important;
-  box-shadow:
-    0 15px 35px rgba(16, 185, 129, 0.05),
-    inset 0 0 10px rgba(16, 185, 129, 0.02) !important;
+.archive-dashboard-container .hud-stats-card:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-sm);
 }
 
-body[data-theme="light"] .double-bezel-inner {
-  background: rgba(255, 255, 255, 0.96) !important;
-  border-color: rgba(0, 0, 0, 0.05) !important;
-  box-shadow:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.95),
-    0 4px 10px rgba(0, 0, 0, 0.02) !important;
+.crawler-container .resource-grid,
+.crawler-container .video-resource-grid {
+  gap: 14px;
 }
 
-body[data-theme="light"] .double-bezel-outer::before {
-  background: linear-gradient(90deg, transparent, rgba(16, 185, 129, 0.4), transparent) !important;
+.crawler-container .image-card {
+  border-radius: var(--radius-md) !important;
+  overflow: hidden;
 }
 
-body[data-theme="light"] .app-header {
-  background: rgba(255, 255, 255, 0.85) !important;
-  border-color: rgba(0, 0, 0, 0.04) !important;
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.02) !important;
+.crawler-container .placeholder-card {
+  background: rgba(18, 25, 34, 0.72);
+  border: 1px dashed rgba(148, 163, 184, 0.16);
 }
 
-body[data-theme="light"] .header-nav {
-  background: rgba(0, 0, 0, 0.04) !important;
-  border-color: rgba(0, 0, 0, 0.02) !important;
-  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.03) !important;
+.crawler-container .lock-hud-badge {
+  background: rgba(239, 68, 68, 0.78) !important;
+  box-shadow: none !important;
 }
 
-body[data-theme="light"] .header-nav-btn {
-  color: #475569 !important;
+.crawler-container .al-recommended-card {
+  border-color: rgba(217, 184, 108, 0.36) !important;
+  box-shadow: inset 0 0 0 1px rgba(217, 184, 108, 0.08) !important;
 }
 
-body[data-theme="light"] .header-nav-btn:hover {
-  color: #0f172a !important;
-  background: rgba(0, 0, 0, 0.02) !important;
+.crawler-container .toggle-switch-label {
+  color: var(--text-secondary) !important;
+  background: rgba(8, 12, 17, 0.46) !important;
+  border-color: rgba(148, 163, 184, 0.14) !important;
 }
 
-body[data-theme="light"] .header-nav-btn.btn-primary {
-  background: var(--accent-color) !important;
-  color: #ffffff !important;
-  border-color: var(--accent-color) !important;
-  box-shadow: 0 4px 12px rgba(5, 150, 105, 0.25) !important;
+.keyboard-hud-panel,
+.health-hud-card,
+.model-logs-panel,
+.eval-matrix-container,
+.eval-pr-container {
+  box-shadow: var(--shadow-sm) !important;
 }
 
-body[data-theme="light"] .header-nav-btn.btn-primary::after {
-  background: #ffffff !important;
-  box-shadow: 0 0 8px #ffffff !important;
-}
+@media screen and (max-width: 768px) {
+  .active-learning-page .flex-row,
+  .archive-dashboard-container .flex-row {
+    min-width: 0;
+  }
 
-body[data-theme="light"] .collaboration-hud {
-  background: rgba(255, 255, 255, 0.6) !important;
-  border-color: rgba(0, 0, 0, 0.04) !important;
-  box-shadow: 0 4px 15px rgba(0, 0, 0, 0.02) !important;
-}
+  .active-learning-page > .flex-row,
+  .archive-dashboard-container form,
+  .archive-dashboard-container [style*="gridTemplateColumns"] {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
 
-body[data-theme="light"] .collaboration-hud-text {
-  color: #334155 !important;
-}
+  .active-learning-page canvas {
+    width: 100% !important;
+    height: auto !important;
+    aspect-ratio: 1 / 1;
+  }
 
-body[data-theme="light"] .tab-select-container {
-  background: rgba(0, 0, 0, 0.04) !important;
-  border-color: rgba(0, 0, 0, 0.02) !important;
-}
+  .archive-dashboard-container .scatter-container {
+    padding: 12px;
+    overflow-x: auto;
+  }
 
-body[data-theme="light"] .tab-select-btn {
-  color: #64748b !important;
-}
-
-body[data-theme="light"] .tab-select-btn.active {
-  background: rgba(16, 185, 129, 0.08) !important;
-  color: #067264 !important;
-  border-color: rgba(16, 185, 129, 0.2) !important;
-  box-shadow: 0 2px 8px rgba(16, 185, 129, 0.05) !important;
-}
-
-body[data-theme="light"] .model-logs-panel {
-  background: rgba(255, 255, 255, 0.9) !important;
-  border-color: rgba(0, 0, 0, 0.05) !important;
-  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.03) !important;
-}
-
-body[data-theme="light"] .model-logs-console {
-  background: #f8fafc !important;
-  border-color: rgba(16, 185, 129, 0.25) !important;
-  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.02) !important;
-}
-
-body[data-theme="light"] .model-logs-prompt {
-  color: #059669 !important;
-}
-
-body[data-theme="light"] .keyboard-hud-panel {
-  background: rgba(255, 255, 255, 0.9) !important;
-  border-color: rgba(16, 185, 129, 0.3) !important;
-  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.05) !important;
-}
-
-body[data-theme="light"] .keyboard-hud-row span {
-  color: #475569 !important;
-}
-
-body[data-theme="light"] .keyboard-hud-row kbd {
-  background: #e2e8f0 !important;
-  border-color: rgba(0, 0, 0, 0.1) !important;
-  color: #0f172a !important;
-  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.1) !important;
-}
-
-body[data-theme="light"] .eval-matrix-container,
-body[data-theme="light"] .eval-pr-container {
-  background: rgba(255, 255, 255, 0.8) !important;
-  border-color: rgba(0, 0, 0, 0.04) !important;
-}
-
-body[data-theme="light"] .matrix-stat-row {
-  color: #334155 !important;
-  border-color: rgba(0, 0, 0, 0.04) !important;
-}
-
-
-
-
-/* ========================================================
-   高性能模式折中体验策略 (PerformanceMode Trade-off)
-   ======================================================== */
-body[data-performance="true"] .glass-panel,
-body[data-performance="true"] .double-bezel-outer,
-body[data-performance="true"] .double-bezel-inner,
-body[data-performance="true"] .app-header,
-body[data-performance="true"] .collaboration-hud,
-body[data-performance="true"] .health-hud-card {
-  /* 彻底禁用毛玻璃滤镜以确保在老旧或低端 GPU 下获得绝对流畅性能 */
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-  background-color: rgba(10, 14, 23, 0.98) !important;
-  box-shadow: 0 4px 15px rgba(0, 0, 0, 0.5) !important;
-}
-
-body[data-performance="true"] * {
-  text-shadow: none !important;
-}
-
-body[data-performance="true"] {
-  /* 使用极短但平滑的 0.15s 过渡，不生硬秒切，避免体验断崖下跌 */
-  --transition-spring: 0.15s ease-out !important;
-  --transition-fast: 0.1s ease-out !important;
-}
-
-/* 仅在物理层面上，禁用需要大量重绘的高开销循环动画，确保高帧率 */
-body[data-performance="true"] .scanning-overlay,
-body[data-performance="true"] .glow-border-active::after,
-body[data-performance="true"] .header-logo-container::after,
-body[data-performance="true"] .glass-panel::after,
-body[data-performance="true"] .btn-premium-action::after,
-body[data-performance="true"] .btn-primary::after {
-  display: none !important;
-  animation: none !important;
-}
-
-body[data-performance="true"] .double-bezel-inner::before,
-body[data-performance="true"] .health-hud-card::before {
-  display: none !important;
+  .crawler-container .resource-grid,
+  .crawler-container .video-resource-grid {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
 }

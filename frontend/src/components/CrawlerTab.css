@@ -257,6 +257,75 @@
   filter: grayscale(70%);
 }
 
+/* Professional acquisition workflow polish */
+.crawler-title,
+.crawler-title-sec,
+.crawler-grid-title {
+  color: var(--text-primary);
+  font-weight: 700;
+}
+
+.crawler-desc,
+.crawler-desc-sm {
+  color: var(--text-muted);
+}
+
+.crawler-local-upload,
+.crawler-status-box,
+.crawler-video-panel {
+  background: rgba(8, 12, 17, 0.36);
+  border-color: rgba(148, 163, 184, 0.14);
+}
+
+.crawler-upload-button {
+  min-height: 38px;
+  background: rgba(94, 234, 212, 0.10);
+  border-color: rgba(94, 234, 212, 0.24);
+  color: var(--accent-color);
+}
+
+.crawler-upload-button:hover {
+  background: rgba(94, 234, 212, 0.16);
+  border-color: rgba(94, 234, 212, 0.34);
+}
+
+.crawler-grid-header {
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.10);
+}
+
+.crawler-empty-panel {
+  min-height: 240px;
+  background: rgba(8, 12, 17, 0.38);
+  border: 1px dashed rgba(148, 163, 184, 0.18);
+  border-radius: var(--radius-md);
+}
+
+.crawler-progress-bar-container {
+  height: 6px;
+  background: rgba(8, 12, 17, 0.60);
+  border-color: rgba(148, 163, 184, 0.12);
+}
+
+.crawler-progress-bar-fill {
+  background: var(--accent-color);
+  box-shadow: none;
+}
+
+@media screen and (max-width: 768px) {
+  .crawler-grid-header {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .crawler-grid-header-left {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 8px;
+  }
+}
+
 .crawler-trash-badge {
   background-color: rgba(239, 68, 68, 0.8);
   border: 1px solid rgba(239, 68, 68, 0.3);

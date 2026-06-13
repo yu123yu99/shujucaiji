@@ -1,0 +1,41 @@
+/* ========================================================
+   高性能模式折中体验策略 (PerformanceMode Trade-off)
+   ======================================================== */
+body[data-performance="true"] .glass-panel,
+body[data-performance="true"] .double-bezel-outer,
+body[data-performance="true"] .double-bezel-inner,
+body[data-performance="true"] .app-header,
+body[data-performance="true"] .collaboration-hud,
+body[data-performance="true"] .health-hud-card {
+  /* 彻底禁用毛玻璃滤镜以确保在老旧或低端 GPU 下获得绝对流畅性能 */
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background-color: rgba(10, 14, 23, 0.98) !important;
+  box-shadow: 0 4px 15px rgba(0, 0, 0, 0.5) !important;
+}
+
+body[data-performance="true"] * {
+  text-shadow: none !important;
+}
+
+body[data-performance="true"] {
+  /* 使用极短但平滑的 0.15s 过渡，不生硬秒切，避免体验断崖下跌 */
+  --transition-spring: 0.15s ease-out !important;
+  --transition-fast: 0.1s ease-out !important;
+}
+
+/* 仅在物理层面上，禁用需要大量重绘的高开销循环动画，确保高帧率 */
+body[data-performance="true"] .scanning-overlay,
+body[data-performance="true"] .glow-border-active::after,
+body[data-performance="true"] .header-logo-container::after,
+body[data-performance="true"] .glass-panel::after,
+body[data-performance="true"] .btn-premium-action::after,
+body[data-performance="true"] .btn-primary::after {
+  display: none !important;
+  animation: none !important;
+}
+
+body[data-performance="true"] .double-bezel-inner::before,
+body[data-performance="true"] .health-hud-card::before {
+  display: none !important;
+}

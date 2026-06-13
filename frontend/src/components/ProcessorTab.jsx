@@ -659,7 +659,7 @@ export default function ProcessorTab({
                     key={idx}
                     className={`pipeline-item ${debugActiveIndex === idx ? 'active-debug-item' : ''}`}
                     style={debugActiveIndex === idx ? {
-                      borderColor: '#06b6d4',
+                      borderColor: '#8db7e8',
                       boxShadow: '0 0 8px rgba(6, 185, 212, 0.25)',
                       background: 'rgba(6, 185, 212, 0.03)'
                     } : {}}
@@ -682,9 +682,9 @@ export default function ProcessorTab({
                         style={{
                           marginLeft: 'auto',
                           marginRight: '8px',
-                          background: debugActiveIndex === idx ? '#06b6d4' : 'rgba(6, 185, 212, 0.1)',
-                          border: '1px solid #06b6d4',
-                          color: debugActiveIndex === idx ? '#fff' : '#06b6d4',
+                          background: debugActiveIndex === idx ? '#8db7e8' : 'rgba(6, 185, 212, 0.1)',
+                          border: '1px solid #8db7e8',
+                          color: debugActiveIndex === idx ? '#fff' : '#8db7e8',
                           fontSize: '10px',
                           padding: '2px 6px',
                           borderRadius: '4px',
@@ -702,7 +702,7 @@ export default function ProcessorTab({
                             width: '8px',
                             height: '8px',
                             border: '1.5px solid rgba(6, 185, 212, 0.3)',
-                            borderTopColor: '#06b6d4',
+                            borderTopColor: '#8db7e8',
                             borderRadius: '50%',
                             animation: 'spin 0.8s linear infinite'
                           }}></span>
@@ -748,7 +748,7 @@ export default function ProcessorTab({
                     width: '100px',
                     height: '54px',
                     backgroundColor: 'rgba(6, 182, 212, 0.1)',
-                    border: '1px solid #06b6d4',
+                    border: '1px solid #8db7e8',
                     borderRadius: '8px',
                     display: 'flex',
                     flexDirection: 'column',
@@ -757,7 +757,7 @@ export default function ProcessorTab({
                     boxShadow: '0 0 10px rgba(6, 182, 212, 0.15)',
                     flexShrink: 0
                   }}>
-                    <span style={{ fontSize: '11px', fontWeight: 'bold', color: '#06b6d4' }}>Input 原始帧</span>
+                    <span style={{ fontSize: '11px', fontWeight: 'bold', color: '#8db7e8' }}>Input 原始帧</span>
                     <span style={{ fontSize: '9px', color: 'rgba(255, 255, 255, 0.4)' }}>
                       {activeMode === 'image' ? 'IMAGE' : 'VIDEO'}
                     </span>
@@ -779,12 +779,12 @@ export default function ProcessorTab({
                           <path
                             d="M 0 30 C 20 30, 40 30, 60 30"
                             fill="none"
-                            stroke={isDebugged ? '#a855f7' : '#06b6d4'}
+                            stroke={isDebugged ? '#d9b86c' : '#8db7e8'}
                             strokeWidth="2"
                             strokeOpacity={isDebugged ? '0.8' : '0.4'}
                             style={{ transition: 'stroke 0.3s ease' }}
                           />
-                          <circle r="4" fill={isDebugged ? '#c084fc' : '#22d3ee'} filter="url(#glow-cyan)">
+                          <circle r="4" fill={isDebugged ? '#d9b86c' : '#8db7e8'} filter="url(#glow-cyan)">
                             <animateMotion
                               path="M 0 30 C 20 30, 40 30, 60 30"
                               dur={isDebugged ? "0.8s" : "2s"}
@@ -803,14 +803,14 @@ export default function ProcessorTab({
                           style={{
                             width: '130px',
                             height: '56px',
-                            backgroundColor: isDebugged ? 'rgba(168, 85, 247, 0.12)' : 'rgba(255, 255, 255, 0.03)',
-                            border: isDebugged ? '1.5px solid #a855f7' : '1px solid rgba(255, 255, 255, 0.08)',
+                            backgroundColor: isDebugged ? 'rgba(217, 184, 108, 0.12)' : 'rgba(255, 255, 255, 0.03)',
+                            border: isDebugged ? '1.5px solid #d9b86c' : '1px solid rgba(255, 255, 255, 0.08)',
                             borderRadius: '8px',
                             display: 'flex',
                             flexDirection: 'column',
                             justifyContent: 'center',
                             padding: '0 10px',
-                            boxShadow: isDebugged ? '0 0 12px rgba(168, 85, 247, 0.3)' : 'none',
+                            boxShadow: isDebugged ? '0 0 12px rgba(217, 184, 108, 0.3)' : 'none',
                             cursor: (activeMode === 'image' && selectedImage) ? 'pointer' : 'default',
                             transition: 'all 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
                             flexShrink: 0,
@@ -823,7 +823,7 @@ export default function ProcessorTab({
                             left: '-6px',
                             width: '16px',
                             height: '16px',
-                            backgroundColor: isDebugged ? '#a855f7' : 'rgba(255,255,255,0.1)',
+                            backgroundColor: isDebugged ? '#d9b86c' : 'rgba(255,255,255,0.1)',
                             border: '1px solid rgba(255,255,255,0.15)',
                             borderRadius: '50%',
                             color: '#fff',
@@ -839,7 +839,7 @@ export default function ProcessorTab({
                           <span style={{
                             fontSize: '11px',
                             fontWeight: 'bold',
-                            color: isDebugged ? '#c084fc' : '#f3f4f6',
+                            color: isDebugged ? '#d9b86c' : '#f3f4f6',
                             whiteSpace: 'nowrap',
                             overflow: 'hidden',
                             textOverflow: 'ellipsis'
@@ -883,11 +883,11 @@ export default function ProcessorTab({
                     <path
                       d="M 0 30 C 20 30, 40 30, 60 30"
                       fill="none"
-                      stroke="#22d3ee"
+                      stroke="#8db7e8"
                       strokeWidth="2"
                       strokeOpacity="0.4"
                     />
-                    <circle r="4" fill="#22d3ee">
+                    <circle r="4" fill="#8db7e8">
                       <animateMotion
                         path="M 0 30 C 20 30, 40 30, 60 30"
                         dur="2s"

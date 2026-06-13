@@ -183,8 +183,8 @@ export default function RunsCompareDashboard({ showToast }) {
 
   // 主题自适应样式定义
   const isDark = theme === 'dark';
-  const colorCyan = isDark ? '#00f6ff' : '#0891b2';
-  const colorRose = isDark ? '#d946ef' : '#db2777';
+  const colorCyan = isDark ? '#5eead4' : '#0891b2';
+  const colorRose = isDark ? '#d9b86c' : '#db2777';
   const colorText = isDark ? 'rgba(255, 255, 255, 0.4)' : 'rgba(0, 0, 0, 0.6)';
   const colorAxis = isDark ? 'rgba(255, 255, 255, 0.15)' : 'rgba(0, 0, 0, 0.15)';
   const colorGrid = isDark ? 'rgba(255, 255, 255, 0.02)' : 'rgba(0, 0, 0, 0.02)';
@@ -537,7 +537,7 @@ export default function RunsCompareDashboard({ showToast }) {
                     </div>
                     <div style={{ background: isDark ? 'rgba(255,255,255,0.02)' : '#fff', padding: '6px', borderRadius: '4px', border: `1px solid ${colorBorder}` }}>
                       <span style={{ color: colorText, fontSize: '9px' }}>收敛极小 Loss</span>
-                      <div style={{ fontSize: '13px', fontWeight: 'bold', color: '#06b6d4', marginTop: '2px' }}>
+                      <div style={{ fontSize: '13px', fontWeight: 'bold', color: '#8db7e8', marginTop: '2px' }}>
                         {runDetailA.metrics_history && runDetailA.metrics_history.length > 0
                           ? Math.min(...runDetailA.metrics_history.map(m => m.loss)).toFixed(4)
                           : '0.0000'}
@@ -580,7 +580,7 @@ export default function RunsCompareDashboard({ showToast }) {
                     </div>
                     <div style={{ background: isDark ? 'rgba(255,255,255,0.02)' : '#fff', padding: '6px', borderRadius: '4px', border: `1px solid ${colorBorder}` }}>
                       <span style={{ color: colorText, fontSize: '9px' }}>收敛极小 Loss</span>
-                      <div style={{ fontSize: '13px', fontWeight: 'bold', color: '#06b6d4', marginTop: '2px' }}>
+                      <div style={{ fontSize: '13px', fontWeight: 'bold', color: '#8db7e8', marginTop: '2px' }}>
                         {runDetailB.metrics_history && runDetailB.metrics_history.length > 0
                           ? Math.min(...runDetailB.metrics_history.map(m => m.loss)).toFixed(4)
                           : '0.0000'}

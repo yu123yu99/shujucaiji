@@ -198,7 +198,7 @@ export default function ConsensusDiagnosticsHUD({ imageId, showToast, onResolveC
                       }}
                     >
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                        <span style={{ fontWeight: 'bold', color: '#22d3ee' }}>Version v{hist.version} (检测框: {hist.annotations?.length || 0}个)</span>
+                        <span style={{ fontWeight: 'bold', color: '#8db7e8' }}>Version v{hist.version} (检测框: {hist.annotations?.length || 0}个)</span>
                         <span style={{ color: 'rgba(255,255,255,0.4)' }}>创建人: {hist.created_by || 'system'} | {new Date(hist.created_at || Date.now()).toLocaleString()}</span>
                       </div>
                       <button
@@ -269,14 +269,14 @@ export default function ConsensusDiagnosticsHUD({ imageId, showToast, onResolveC
                         <button
                           onClick={() => handleResolve('use_v1')}
                           disabled={actionLoading || selectedV1 === selectedV2}
-                          style={{ padding: '5px', borderRadius: '4px', border: '1px solid rgba(34, 211, 238, 0.4)', background: 'rgba(34, 211, 238, 0.1)', color: '#22d3ee', fontSize: '8px', cursor: 'pointer', fontWeight: 'bold' }}
+                          style={{ padding: '5px', borderRadius: '4px', border: '1px solid rgba(34, 211, 238, 0.4)', background: 'rgba(34, 211, 238, 0.1)', color: '#8db7e8', fontSize: '8px', cursor: 'pointer', fontWeight: 'bold' }}
                         >
                           以旧版本为主
                         </button>
                         <button
                           onClick={() => handleResolve('use_v2')}
                           disabled={actionLoading || selectedV1 === selectedV2}
-                          style={{ padding: '5px', borderRadius: '4px', border: '1px solid rgba(168, 85, 247, 0.4)', background: 'rgba(168, 85, 247, 0.1)', color: '#c084fc', fontSize: '8px', cursor: 'pointer', fontWeight: 'bold' }}
+                          style={{ padding: '5px', borderRadius: '4px', border: '1px solid rgba(217, 184, 108, 0.4)', background: 'rgba(217, 184, 108, 0.1)', color: '#d9b86c', fontSize: '8px', cursor: 'pointer', fontWeight: 'bold' }}
                         >
                           以新版本为主
                         </button>

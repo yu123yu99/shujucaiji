@@ -60,11 +60,11 @@ export default function LoRAHeadSwapHUD({ showToast }) {
       style={{
         marginTop: '15px',
         backgroundColor: 'rgba(6, 10, 18, 0.75)',
-        border: '1.5px solid rgba(168, 85, 247, 0.25)',
+        border: '1.5px solid rgba(217, 184, 108, 0.25)',
         borderRadius: '12px',
         padding: '12px 15px',
         color: '#fff',
-        boxShadow: '0 8px 32px 0 rgba(0, 0, 0, 0.4), 0 0 15px 0 rgba(168, 85, 247, 0.08)',
+        boxShadow: '0 8px 32px 0 rgba(0, 0, 0, 0.4), 0 0 15px 0 rgba(217, 184, 108, 0.08)',
         backdropFilter: 'blur(10px)',
         fontFamily: '"Outfit", "Inter", sans-serif'
       }}
@@ -87,19 +87,19 @@ export default function LoRAHeadSwapHUD({ showToast }) {
             width: '6px',
             height: '6px',
             borderRadius: '50%',
-            backgroundColor: '#a855f7',
-            boxShadow: '0 0 8px #a855f7'
+            backgroundColor: '#d9b86c',
+            boxShadow: '0 0 8px #d9b86c'
           }}></span>
-          <span style={{ fontSize: '11px', fontWeight: 'bold', color: '#c084fc', letterSpacing: '0.6px' }}>
+          <span style={{ fontSize: '11px', fontWeight: 'bold', color: '#d9b86c', letterSpacing: '0.6px' }}>
             🛸 实时 LoRA 适配器热插拔与分类器重映射大盘
           </span>
         </div>
         <button
           type="button"
           style={{
-            background: 'rgba(168, 85, 247, 0.08)',
-            border: '1px solid rgba(168, 85, 247, 0.3)',
-            color: '#c084fc',
+            background: 'rgba(217, 184, 108, 0.08)',
+            border: '1px solid rgba(217, 184, 108, 0.3)',
+            color: '#d9b86c',
             borderRadius: '4px',
             fontSize: '9px',
             cursor: 'pointer',
@@ -122,7 +122,7 @@ export default function LoRAHeadSwapHUD({ showToast }) {
 
             {/* 左侧：适配器配置与热插拔发起 */}
             <div style={{ flex: '1.1', display: 'flex', flexDirection: 'column', gap: '6px', borderRight: '1px solid rgba(255,255,255,0.08)', paddingRight: '15px' }}>
-              <div style={{ fontSize: '10px', color: '#c084fc', fontWeight: 'bold', fontFamily: 'Orbitron' }}>
+              <div style={{ fontSize: '10px', color: '#d9b86c', fontWeight: 'bold', fontFamily: 'Orbitron' }}>
                 🌀 适配器部署配置
               </div>
 
@@ -155,8 +155,8 @@ export default function LoRAHeadSwapHUD({ showToast }) {
                   marginTop: '10px',
                   padding: '6px',
                   borderRadius: '6px',
-                  border: '1px solid rgba(168, 85, 247, 0.4)',
-                  background: loading ? 'rgba(255,255,255,0.05)' : 'rgba(168, 85, 247, 0.12)',
+                  border: '1px solid rgba(217, 184, 108, 0.4)',
+                  background: loading ? 'rgba(255,255,255,0.05)' : 'rgba(217, 184, 108, 0.12)',
                   color: '#e9d5ff',
                   fontSize: '9px',
                   fontWeight: 'bold',
@@ -171,7 +171,7 @@ export default function LoRAHeadSwapHUD({ showToast }) {
             {/* 右侧：活跃类别映射诊断 */}
             <div style={{ flex: '1', display: 'flex', flexDirection: 'column', gap: '6px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '10px', color: '#c084fc', fontWeight: 'bold', fontFamily: 'Orbitron' }}>🏷️ 活跃分类器头部映射</span>
+                <span style={{ fontSize: '10px', color: '#d9b86c', fontWeight: 'bold', fontFamily: 'Orbitron' }}>🏷️ 活跃分类器头部映射</span>
                 {activeAdapter && (
                   <span style={{
                     fontSize: '8px',
@@ -208,9 +208,9 @@ export default function LoRAHeadSwapHUD({ showToast }) {
                       fontFamily: 'monospace'
                     }}
                   >
-                    <span style={{ color: '#00f6ff', fontWeight: 'bold' }}>{row.name}</span>
+                    <span style={{ color: '#5eead4', fontWeight: 'bold' }}>{row.name}</span>
                     <span style={{ color: 'rgba(255,255,255,0.3)' }}>→</span>
-                    <span style={{ color: '#a855f7' }}>Slot_{row.id}</span>
+                    <span style={{ color: '#d9b86c' }}>Slot_{row.id}</span>
                   </div>
                 ))}
               </div>

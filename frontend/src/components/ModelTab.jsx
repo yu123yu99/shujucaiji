@@ -1,11 +1,12 @@
-import React, { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { gsap } from 'gsap';
 import { useGSAP } from '@gsap/react';
 import { apiService } from '../services/api';
 import { createAuthenticatedWebSocket } from '../config/websocket';
 import '../App.css';
+import './ModelTab.css';
 
-export default function ModelTab({ showToast, showAlert, showConfirm }) {
+export default function ModelTab({ showToast }) {
   const containerRef = useRef(null);
   // 微调配置与任务类型
   const [taskType, setTaskType] = useState('classification'); // classification, detection, segmentation
@@ -16,12 +17,6 @@ export default function ModelTab({ showToast, showAlert, showConfirm }) {
     { name: 'dog', id: 1 }
   ]);
   const [loading, setLoading] = useState(false);
-  const [message, setMessage] = useState(null);
-  const [systemStatus, setSystemStatus] = useState({
-    redis_connected: true,
-    celery_active: true
-  });
-
   // 本地权重列表与上传状态
   const [modelsList, setModelsList] = useState([]);
   const [uploading, setUploading] = useState(false);
@@ -51,6 +46,7 @@ export default function ModelTab({ showToast, showAlert, showConfirm }) {
 
   const [logs, setLogs] = useState([]);
   const [smoothProgress, setSmoothProgress] = useState(0);
+  const smoothProgressRef = useRef(0);
   
   const [hoveredPoint, setHoveredPoint] = useState(null);
   const tooltipRef = useRef(null);
@@ -90,6 +86,10 @@ export default function ModelTab({ showToast, showAlert, showConfirm }) {
 
   // 1. 本地权重列表或任务类型切换时，对权重卡片做 stagger 交错翻转入场
   useGSAP(() => {
+    if (!containerRef.current?.querySelector('.model-asset-card')) {
+      return;
+    }
+
     gsap.fromTo(".model-asset-card",
       { scale: 0.95, opacity: 0, y: 10 },
       { scale: 1, opacity: 1, y: 0, stagger: 0.04, duration: 0.4, ease: "power2.out" }
@@ -195,36 +195,21 @@ export default function ModelTab({ showToast, showAlert, showConfirm }) {
     return 'failed';
   };
 
-  const loadSystemStatus = async () => {
-    try {
-      const data = await apiService.getSystemStatus();
-      setSystemStatus(data);
-    } catch (err) {
-      console.error("加载系统状态失败:", err);
-    }
-  };
-
   useEffect(() => {
     loadModelsList();
     loadWorkersList();
-    loadSystemStatus();
     const wInterval = setInterval(() => {
       loadWorkersList();
-      loadSystemStatus();
     }, 5000);
     return () => clearInterval(wInterval);
   }, []);
 
   useEffect(() => {
-    const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws';
-    const wsUrl = `${wsProto}//${window.location.host}/api/finetune/status/ws`;
-
     let ws = null;
     let reconnectTimeout = null;
 
     const connectWS = () => {
-      console.log("[WebSocket] Establishing fine-tuning telemetry stream:", wsUrl);
-      ws = createAuthenticatedWebSocket(wsUrl);
+      ws = createAuthenticatedWebSocket('/finetune/status/ws');
 
       ws.onmessage = (event) => {
         try {
@@ -265,7 +250,6 @@ export default function ModelTab({ showToast, showAlert, showConfirm }) {
       };
 
       ws.onclose = () => {
-        console.log("[WebSocket] Connection closed. Retry connecting in 3s...");
         reconnectTimeout = setTimeout(connectWS, 3000);
       };
 
@@ -285,7 +269,6 @@ export default function ModelTab({ showToast, showAlert, showConfirm }) {
   const handleStartFineTune = async (e) => {
     e.preventDefault();
     setLoading(true);
-    setMessage(null);
     setHistory([]); // 清空历史
     
     try {
@@ -397,14 +380,17 @@ export default function ModelTab({ showToast, showAlert, showConfirm }) {
   const progressPercent = trainingStatus.total_epochs > 0 ? (trainingStatus.current_epoch / trainingStatus.total_epochs) * 100 : 0;
 
   useEffect(() => {
-    gsap.to({ val: smoothProgress }, {
+    const tween = gsap.to({ val: smoothProgressRef.current }, {
       val: progressPercent,
       duration: 0.8,
       ease: "power2.out",
       onUpdate: function() {
-        setSmoothProgress(this.targets()[0].val);
+        const nextValue = this.targets()[0].val;
+        smoothProgressRef.current = nextValue;
+        setSmoothProgress(nextValue);
       }
     });
+    return () => tween.kill();
   }, [progressPercent]);
 
   return (
@@ -812,8 +798,8 @@ export default function ModelTab({ showToast, showAlert, showConfirm }) {
                           />
                         )}
 
-                        {/* Loss (青色 #06b6d4) with Neon Glow */}
-                        <path d={lossPath} fill="none" stroke="#06b6d4" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" filter="url(#neon-glow-cyan)" />
+                        {/* Loss (青色 #8db7e8) with Neon Glow */}
+                        <path d={lossPath} fill="none" stroke="#8db7e8" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" filter="url(#neon-glow-cyan)" />
                         
                         {/* Train Acc (翡翠绿 var(--accent-color)) with Neon Glow */}
                         <path d={accPath} fill="none" stroke="var(--accent-color)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" filter="url(#neon-glow-emerald)" />
@@ -823,7 +809,7 @@ export default function ModelTab({ showToast, showAlert, showConfirm }) {
 
                         {history.map((pt) => (
                           <g key={pt.epoch}>
-                            <circle cx={getX(pt.epoch)} cy={getLossY(pt.loss)} r="3.5" fill="#06b6d4" stroke="#020305" strokeWidth="1" />
+                            <circle cx={getX(pt.epoch)} cy={getLossY(pt.loss)} r="3.5" fill="#8db7e8" stroke="#020305" strokeWidth="1" />
                             <circle cx={getX(pt.epoch)} cy={getAccY(pt.accuracy)} r="3.5" fill="var(--accent-color)" stroke="#020305" strokeWidth="1" />
                           </g>
                         ))}
@@ -888,7 +874,7 @@ export default function ModelTab({ showToast, showAlert, showConfirm }) {
                     </div>
                     <div style={{ height: '1px', background: 'rgba(255, 255, 255, 0.08)', margin: '3px 0' }}></div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', fontSize: '9px', margin: '2px 0' }}>
-                      <span style={{ color: '#06b6d4' }}>● Loss</span>
+                      <span style={{ color: '#8db7e8' }}>● Loss</span>
                       <span style={{ color: '#fff', fontWeight: 'bold' }}>{hoveredPoint.loss.toFixed(4)}</span>
                     </div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', fontSize: '9px', margin: '2px 0' }}>
@@ -998,7 +984,7 @@ export default function ModelTab({ showToast, showAlert, showConfirm }) {
                         <text x="190" y="138" fill="rgba(255,255,255,0.4)" fontSize="7" textAnchor="middle">1.0</text>
                         
                         {/* PR 曲线：下凹的抛物线形状 */}
-                        <path d="M 30 15 C 80 15, 150 25, 170 80 C 178 102, 185 118, 190 130" fill="none" stroke="#a855f7" strokeWidth="2" filter="url(#neon-glow-emerald)" />
+                        <path d="M 30 15 C 80 15, 150 25, 170 80 C 178 102, 185 118, 190 130" fill="none" stroke="#d9b86c" strokeWidth="2" filter="url(#neon-glow-emerald)" />
                         
                         <text x="110" y="148" fill="rgba(255,255,255,0.6)" fontSize="8" textAnchor="middle" fontWeight="bold">Recall (召回率)</text>
                         <text x="8" y="70" fill="rgba(255,255,255,0.6)" fontSize="8" textAnchor="middle" transform="rotate(-90 8 70)" fontWeight="bold">Precision (准确率)</text>
@@ -1053,9 +1039,9 @@ export default function ModelTab({ showToast, showAlert, showConfirm }) {
             onDragOver={handleDrag}
             onDragLeave={handleDrag}
             onDrop={handleDrop}
-            className="drag-upload-zone"
+            className="drag-upload-zone model-assets-zone"
           >
-            <div className="flex-row justify-between align-center">
+            <div className="flex-row justify-between align-center model-section-header">
               <h4 className="model-assets-title">📦 本地模型库资产大盘</h4>
               <input 
                 ref={modelFileInputRef}
@@ -1132,12 +1118,12 @@ export default function ModelTab({ showToast, showAlert, showConfirm }) {
           </div>
 
           {/* 3. 算力集群分布式 Worker 节点监控大盘 */}
-          <div className="drag-upload-zone" style={{ marginTop: '20px' }}>
-            <div className="flex-row justify-between align-center">
+          <div className="drag-upload-zone model-workers-zone">
+            <div className="flex-row justify-between align-center model-section-header">
               <h4 className="model-assets-title">⚡ 算力集群分布式 Worker 节点监控大盘</h4>
               <button
                 type="button"
-                className="btn-premium-action"
+                className="btn-premium-action model-workers-cleanup-btn"
                 style={{ background: 'rgba(239, 68, 68, 0.15)', borderColor: 'rgba(239, 68, 68, 0.4)' }}
                 onClick={handleCleanupWorkers}
               >
@@ -1151,14 +1137,14 @@ export default function ModelTab({ showToast, showAlert, showConfirm }) {
               </button>
             </div>
 
-            <div className="model-assets-list-box" style={{ minHeight: '180px', maxHeight: '300px', overflowY: 'auto' }}>
+            <div className="model-assets-list-box model-workers-list-box">
               {workersList.length === 0 ? (
                 <div className="model-assets-empty">
                   <span>当前暂无活跃计算节点</span>
                   <span className="model-assets-empty-sub">启动 Celery Worker 后将在大盘上自动在线注册心跳</span>
                 </div>
               ) : (
-                <div style={{ padding: '5px' }}>
+                <div className="model-workers-table-shell">
                   <table className="premium-table" style={{ width: '100%', borderCollapse: 'collapse', color: 'rgba(255, 255, 255, 0.85)', fontSize: '11px', textAlign: 'left' }}>
                     <thead>
                       <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.08)', color: 'rgba(255,255,255,0.4)', height: '30px' }}>
@@ -1174,9 +1160,9 @@ export default function ModelTab({ showToast, showAlert, showConfirm }) {
                         <tr key={idx} style={{ borderBottom: '1px solid rgba(255,255,255,0.03)', height: '36px' }}>
                           <td style={{ padding: '6px', fontWeight: 'bold', color: '#fff' }}>{worker.name}</td>
                           <td style={{ padding: '6px', color: 'rgba(255, 255, 255, 0.6)' }}>{worker.ip}</td>
-                          <td style={{ padding: '6px', color: '#38bdf8' }}>{worker.concurrency} 个任务</td>
+                          <td style={{ padding: '6px', color: '#8db7e8' }}>{worker.concurrency} 个任务</td>
                           <td style={{ padding: '6px', color: 'rgba(255, 255, 255, 0.5)' }}>
-                            {worker.updated_at} <span style={{ fontSize: '9px', color: '#a855f7' }}>({worker.elapsed_seconds}秒前)</span>
+                            {worker.updated_at} <span style={{ fontSize: '9px', color: '#d9b86c' }}>({worker.elapsed_seconds}秒前)</span>
                           </td>
                           <td style={{ padding: '6px', textAlign: 'right' }}>
                             <span style={{

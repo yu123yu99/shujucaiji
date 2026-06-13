@@ -99,7 +99,7 @@ export default function ActiveLearningHUD({ showToast }) {
 
     // 清空透明画布，绘制赛博朋克深靛蓝底色
     ctx.clearRect(0, 0, W, H);
-    ctx.fillStyle = '#06080d';
+    ctx.fillStyle = '#0b1118';
     ctx.fillRect(0, 0, W, H);
 
     // 绘制灰色背景辅助网格线
@@ -113,7 +113,7 @@ export default function ActiveLearningHUD({ showToast }) {
     }
 
     // 绘制发光的青色坐标轴线
-    ctx.strokeStyle = 'rgba(0, 246, 255, 0.25)';
+    ctx.strokeStyle = 'rgba(94, 234, 212, 0.22)';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.moveTo(padding, padding);
@@ -145,15 +145,15 @@ export default function ActiveLearningHUD({ showToast }) {
       if (pt.status === 'labeled') {
         // 已标注：淡蓝色微小冷光点
         ctx.arc(cx, cy, 3, 0, 2 * Math.PI);
-        ctx.fillStyle = 'rgba(34, 211, 238, 0.4)';
+        ctx.fillStyle = 'rgba(141, 183, 232, 0.48)';
         ctx.fill();
       } else if (pt.is_top_recommend) {
         // 极力推荐的 Top 5 样本：玫瑰红大型发光粒子，带涟漪呼吸感
         const breathe = 4 + Math.sin(Date.now() / 200) * 2;
         ctx.arc(cx, cy, breathe, 0, 2 * Math.PI);
-        ctx.fillStyle = '#ff0055';
+        ctx.fillStyle = '#d9b86c';
         ctx.shadowBlur = 10;
-        ctx.shadowColor = '#ff0055';
+        ctx.shadowColor = 'rgba(217, 184, 108, 0.42)';
         ctx.fill();
         ctx.shadowBlur = 0;
         ctx.strokeStyle = '#ffffff';
@@ -162,9 +162,9 @@ export default function ActiveLearningHUD({ showToast }) {
       } else {
         // 普通未标注：暗紫色中型粒子
         ctx.arc(cx, cy, 4, 0, 2 * Math.PI);
-        ctx.fillStyle = 'rgba(168, 85, 247, 0.7)';
-        ctx.shadowBlur = 4;
-        ctx.shadowColor = 'rgba(168, 85, 247, 0.5)';
+        ctx.fillStyle = 'rgba(94, 234, 212, 0.64)';
+        ctx.shadowBlur = 3;
+        ctx.shadowColor = 'rgba(94, 234, 212, 0.28)';
         ctx.fill();
         ctx.shadowBlur = 0;
       }
@@ -175,7 +175,7 @@ export default function ActiveLearningHUD({ showToast }) {
       const hcx = padding + hoveredPoint.diversity_feature * graphW;
       const hcy = H - padding - hoveredPoint.uncertainty_score * graphH;
 
-      ctx.strokeStyle = 'rgba(0, 246, 255, 0.4)';
+      ctx.strokeStyle = 'rgba(94, 234, 212, 0.36)';
       ctx.lineWidth = 1;
       ctx.setLineDash([3, 3]);
 
@@ -188,10 +188,10 @@ export default function ActiveLearningHUD({ showToast }) {
       // 十字中心环
       ctx.beginPath();
       ctx.arc(hcx, hcy, 9, 0, 2 * Math.PI);
-      ctx.strokeStyle = '#00f6ff';
+      ctx.strokeStyle = '#5eead4';
       ctx.lineWidth = 1.5;
       ctx.shadowBlur = 6;
-      ctx.shadowColor = '#00f6ff';
+      ctx.shadowColor = 'rgba(94, 234, 212, 0.42)';
       ctx.stroke();
       ctx.shadowBlur = 0;
     }
@@ -267,12 +267,12 @@ export default function ActiveLearningHUD({ showToast }) {
       ref={containerRef}
       style={{
         marginTop: '15px',
-        backgroundColor: 'rgba(6, 10, 18, 0.75)',
-        border: '1.5px solid rgba(168, 85, 247, 0.25)',
-        borderRadius: '12px',
+        backgroundColor: 'rgba(15, 22, 31, 0.82)',
+        border: '1px solid rgba(148, 163, 184, 0.16)',
+        borderRadius: '8px',
         padding: '12px 15px',
         color: '#fff',
-        boxShadow: '0 8px 32px 0 rgba(0, 0, 0, 0.4), 0 0 15px 0 rgba(168, 85, 247, 0.08)',
+        boxShadow: '0 14px 34px rgba(0, 0, 0, 0.30)',
         backdropFilter: 'blur(10px)',
         fontFamily: '"Outfit", "Inter", sans-serif'
       }}
@@ -295,20 +295,20 @@ export default function ActiveLearningHUD({ showToast }) {
             width: '6px',
             height: '6px',
             borderRadius: '50%',
-            backgroundColor: '#a855f7',
-            boxShadow: '0 0 8px #a855f7'
+            backgroundColor: '#5eead4',
+            boxShadow: '0 0 8px rgba(94, 234, 212, 0.24)'
           }}></span>
-          <span style={{ fontSize: '11px', fontWeight: 'bold', color: '#c084fc', letterSpacing: '0.6px' }}>
+          <span style={{ fontSize: '11px', fontWeight: '700', color: '#dce7ef', letterSpacing: '0.2px' }}>
             🛰️ 主动学习置信度与多样性聚类诊断大盘
           </span>
         </div>
         <button
           type="button"
           style={{
-            background: 'rgba(168, 85, 247, 0.08)',
-            border: '1px solid rgba(168, 85, 247, 0.3)',
-            color: '#c084fc',
-            borderRadius: '4px',
+            background: 'rgba(94, 234, 212, 0.08)',
+            border: '1px solid rgba(94, 234, 212, 0.22)',
+            color: '#9ee8dc',
+            borderRadius: '5px',
             fontSize: '9px',
             cursor: 'pointer',
             padding: '2px 6px',
@@ -324,7 +324,7 @@ export default function ActiveLearningHUD({ showToast }) {
         <div style={{ marginTop: '12px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
 
           <div style={{ fontSize: '9px', color: 'rgba(255,255,255,0.45)', lineHeight: '1.3', background: 'rgba(255,255,255,0.01)', padding: '5px 8px', borderRadius: '4px', border: '1px solid rgba(255,255,255,0.03)' }}>
-            💡 <b>数据挖掘学术看板</b>：{'$S = \\alpha \\cdot \\text{Entropy} + \\beta \\cdot \\text{Diversity}$'}。拖拽下方权重滑块可秒级重新映射高价值优先推荐图片集。<b>已标注</b>为蓝色；<b>普通未标注</b>为紫色；得分最高的前 5 张<b>极力推荐标注图</b>呈霓虹粉红发光涟漪点展示！
+            <b>数据挖掘看板</b>：{'$S = \\alpha \\cdot \\text{Entropy} + \\beta \\cdot \\text{Diversity}$'}。拖拽下方权重滑块可重新映射高价值优先推荐图片集。<b>已标注</b>为冷蓝色；<b>普通未标注</b>为青绿色；得分最高的前 5 张<b>重点推荐样本</b>使用琥珀色突出显示。
           </div>
 
           <div style={{ display: 'flex', gap: '15px', width: '100%', minHeight: '190px' }}>
@@ -340,7 +340,7 @@ export default function ActiveLearningHUD({ showToast }) {
                 style={{
                   border: '1px solid rgba(255,255,255,0.06)',
                   borderRadius: '6px',
-                  backgroundColor: '#06080d',
+                  backgroundColor: '#0b1118',
                   display: 'block',
                   width: '100%',
                   height: '100%',
@@ -355,9 +355,9 @@ export default function ActiveLearningHUD({ showToast }) {
                   left: `${mousePos.x + 15}px`,
                   top: `${mousePos.y + 15}px`,
                   zIndex: 200,
-                  backgroundColor: 'rgba(5, 8, 15, 0.9)',
+                  backgroundColor: 'rgba(11, 17, 24, 0.94)',
                   backdropFilter: 'blur(8px)',
-                  border: '1px solid rgba(0, 246, 255, 0.45)',
+                  border: '1px solid rgba(94, 234, 212, 0.32)',
                   borderRadius: '6px',
                   padding: '6px 10px',
                   fontSize: '9px',
@@ -366,11 +366,11 @@ export default function ActiveLearningHUD({ showToast }) {
                   pointerEvents: 'none',
                   lineHeight: '1.4'
                 }}>
-                  <div style={{ color: '#00f6ff', fontWeight: 'bold', borderBottom: '1px solid rgba(255,255,255,0.08)', paddingBottom: '3px', marginBottom: '4px' }}>
+                  <div style={{ color: '#9ee8dc', fontWeight: 'bold', borderBottom: '1px solid rgba(255,255,255,0.08)', paddingBottom: '3px', marginBottom: '4px' }}>
                     🛰️ 样本数据诊断
                   </div>
                   <b>图片名称:</b> {hoveredPoint.filename.substring(0, 15)}...<br />
-                  <b>标注状态:</b> <span style={{ color: hoveredPoint.status === 'labeled' ? '#10b981' : '#ff0055' }}>{hoveredPoint.status === 'labeled' ? '已标注' : '未标注'}</span><br />
+                  <b>标注状态:</b> <span style={{ color: hoveredPoint.status === 'labeled' ? '#8bd9a8' : '#d9b86c' }}>{hoveredPoint.status === 'labeled' ? '已标注' : '未标注'}</span><br />
                   <b>信息熵得分 (y):</b> {hoveredPoint.uncertainty_score.toFixed(3)}<br />
                   <b>哈希特征指纹 (x):</b> {hoveredPoint.diversity_feature.toFixed(3)}<br />
                   <b>BK-Tree Hash:</b> <span style={{ fontFamily: 'monospace', color: 'rgba(255,255,255,0.5)' }}>{hoveredPoint.image_hash.substring(0, 8)}</span>
@@ -385,7 +385,7 @@ export default function ActiveLearningHUD({ showToast }) {
               <div className="flex-column gap-3">
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '9px', color: 'rgba(255,255,255,0.6)' }}>
                   <span>信息熵权值 (Entropy Weight α):</span>
-                  <span style={{ color: '#ff0055', fontWeight: 'bold' }}>{weights.entropy_weight.toFixed(2)}</span>
+                  <span style={{ color: '#d9b86c', fontWeight: 'bold' }}>{weights.entropy_weight.toFixed(2)}</span>
                 </div>
                 <input
                   type="range"
@@ -394,7 +394,7 @@ export default function ActiveLearningHUD({ showToast }) {
                   step="0.05"
                   value={weights.entropy_weight}
                   onChange={(e) => handleSliderChange('entropy_weight', parseFloat(e.target.value))}
-                  style={{ width: '100%', height: '3px', cursor: 'pointer', accentColor: '#ff0055' }}
+                  style={{ width: '100%', height: '3px', cursor: 'pointer', accentColor: '#d9b86c' }}
                 />
               </div>
 
@@ -402,7 +402,7 @@ export default function ActiveLearningHUD({ showToast }) {
               <div className="flex-column gap-3">
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '9px', color: 'rgba(255,255,255,0.6)' }}>
                   <span>多样性去重权值 (Diversity Weight β):</span>
-                  <span style={{ color: '#c084fc', fontWeight: 'bold' }}>{weights.diversity_weight.toFixed(2)}</span>
+                  <span style={{ color: '#5eead4', fontWeight: 'bold' }}>{weights.diversity_weight.toFixed(2)}</span>
                 </div>
                 <input
                   type="range"
@@ -411,7 +411,7 @@ export default function ActiveLearningHUD({ showToast }) {
                   step="0.05"
                   value={weights.diversity_weight}
                   onChange={(e) => handleSliderChange('diversity_weight', parseFloat(e.target.value))}
-                  style={{ width: '100%', height: '3px', cursor: 'pointer', accentColor: '#c084fc' }}
+                  style={{ width: '100%', height: '3px', cursor: 'pointer', accentColor: '#5eead4' }}
                 />
               </div>
 
@@ -419,7 +419,7 @@ export default function ActiveLearningHUD({ showToast }) {
               <div className="flex-column gap-3">
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '9px', color: 'rgba(255,255,255,0.6)' }}>
                   <span>BK-Tree 相似去重门限:</span>
-                  <span style={{ color: '#00f6ff', fontWeight: 'bold' }}>{(weights.similarity_filter_threshold * 100).toFixed(0)}%</span>
+                  <span style={{ color: '#8db7e8', fontWeight: 'bold' }}>{(weights.similarity_filter_threshold * 100).toFixed(0)}%</span>
                 </div>
                 <input
                   type="range"
@@ -428,7 +428,7 @@ export default function ActiveLearningHUD({ showToast }) {
                   step="0.01"
                   value={weights.similarity_filter_threshold}
                   onChange={(e) => handleSliderChange('similarity_filter_threshold', parseFloat(e.target.value))}
-                  style={{ width: '100%', height: '3px', cursor: 'pointer', accentColor: '#00f6ff' }}
+                  style={{ width: '100%', height: '3px', cursor: 'pointer', accentColor: '#8db7e8' }}
                 />
               </div>
 
@@ -441,13 +441,13 @@ export default function ActiveLearningHUD({ showToast }) {
                   marginTop: 'auto',
                   padding: '6px',
                   borderRadius: '6px',
-                  border: '1.5px solid rgba(168, 85, 247, 0.4)',
-                  background: saveLoading ? 'rgba(255,255,255,0.05)' : 'rgba(168, 85, 247, 0.12)',
-                  color: '#e9d5ff',
+                  border: '1px solid rgba(94, 234, 212, 0.28)',
+                  background: saveLoading ? 'rgba(255,255,255,0.05)' : 'rgba(94, 234, 212, 0.10)',
+                  color: '#d8fff8',
                   fontSize: '10px',
                   fontWeight: 'bold',
                   cursor: (saveLoading || loading) ? 'not-allowed' : 'pointer',
-                  boxShadow: '0 0 10px rgba(168, 85, 247, 0.15)',
+                  boxShadow: 'none',
                   transition: 'all 0.2s ease',
                   fontFamily: 'Orbitron, monospace',
                   display: 'flex',

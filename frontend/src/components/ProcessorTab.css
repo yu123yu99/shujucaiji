@@ -313,3 +313,43 @@
   margin: auto;
   outline: none;
 }
+
+/* Professional preprocessing workspace polish */
+.processor-title,
+.processor-viewport-title,
+.processor-param-title {
+  color: var(--text-primary);
+  font-weight: 700;
+}
+
+.processor-video-panel,
+.processor-param-panel,
+.processor-pipeline-box {
+  background: rgba(8, 12, 17, 0.38);
+  border-color: rgba(148, 163, 184, 0.14);
+  box-shadow: none;
+}
+
+.processor-label-text,
+.processor-operator-label,
+.processor-pipeline-label,
+.processor-video-preview-toggle-label {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.processor-pipeline-box {
+  border-style: solid;
+  min-height: 160px;
+}
+
+.processor-error-message {
+  background: rgba(239, 68, 68, 0.10);
+  border: 1px solid rgba(239, 68, 68, 0.22);
+  border-radius: var(--radius-sm);
+}
+
+.processor-viewport-title-row {
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.10);
+}

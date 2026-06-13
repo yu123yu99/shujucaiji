@@ -117,12 +117,12 @@ const LazyImageCard = ({ img, alMode, isLockedActive, onImageSelected }) => {
           gap: '8px'
         }}
       >
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="rgba(168, 85, 247, 0.4)" strokeWidth="1.5">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="rgba(217, 184, 108, 0.4)" strokeWidth="1.5">
           <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/>
           <polyline points="3.27 6.96 12 12.01 20.73 6.96"/>
           <line x1="12" y1="22.08" x2="12" y2="12"/>
         </svg>
-        <span style={{ fontSize: '9px', color: 'rgba(168, 85, 247, 0.4)', fontFamily: 'monospace' }}>LOADING CELL...</span>
+        <span style={{ fontSize: '9px', color: 'rgba(217, 184, 108, 0.4)', fontFamily: 'monospace' }}>LOADING CELL...</span>
       </div>
     );
   }
@@ -150,7 +150,7 @@ const LazyImageCard = ({ img, alMode, isLockedActive, onImageSelected }) => {
         const rotateX = -yc * 12;
         const rotateY = xc * 12;
         card.style.transform = `perspective(1000px) rotateX(${rotateX}deg) rotateY(${rotateY}deg) scale3d(1.03, 1.03, 1.03)`;
-        card.style.boxShadow = `0 15px 35px rgba(0, 0, 0, 0.45), 0 0 15px rgba(168, 85, 247, 0.25)`;
+        card.style.boxShadow = `0 15px 35px rgba(0, 0, 0, 0.45), 0 0 15px rgba(217, 184, 108, 0.25)`;
         card.style.zIndex = '10';
       }}
       onMouseLeave={(e) => {

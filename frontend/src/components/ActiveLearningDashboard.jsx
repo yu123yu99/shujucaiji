@@ -88,7 +88,7 @@ export default function ActiveLearningDashboard({ onImageSelected, showToast }) 
       ctx.clearRect(0, 0, W, H);
 
       // A. 绘制赛博雷达同心圆刻度底图
-      ctx.strokeStyle = 'rgba(0, 246, 255, 0.05)';
+      ctx.strokeStyle = 'rgba(94, 234, 212, 0.05)';
       ctx.lineWidth = 1;
       for (let r = 40; r <= 180; r += 40) {
         ctx.beginPath();
@@ -97,14 +97,14 @@ export default function ActiveLearningDashboard({ onImageSelected, showToast }) 
       }
 
       // B. 绘制旋转扫过的荧光霓虹雷达扫描线
-      ctx.strokeStyle = 'rgba(0, 246, 255, 0.15)';
+      ctx.strokeStyle = 'rgba(94, 234, 212, 0.15)';
       ctx.beginPath();
       ctx.moveTo(200, 200);
       ctx.lineTo(200 + 180 * Math.cos(time), 200 + 180 * Math.sin(time));
       ctx.stroke();
 
       // 绘制决策边界圈 (不确定度 = 0.5 附近)
-      ctx.strokeStyle = 'rgba(217, 70, 239, 0.18)';
+      ctx.strokeStyle = 'rgba(217, 184, 108, 0.18)';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.arc(200, 200, 70, 0, Math.PI * 2);
@@ -123,8 +123,8 @@ export default function ActiveLearningDashboard({ onImageSelected, showToast }) 
           ctx.fillStyle = 'rgba(244, 63, 94, 0.85)'; // 玫瑰红
           ctx.shadowColor = '#f43f5e';
         } else {
-          ctx.fillStyle = 'rgba(0, 246, 255, 0.85)'; // 霓虹青
-          ctx.shadowColor = '#00f6ff';
+          ctx.fillStyle = 'rgba(94, 234, 212, 0.85)'; // 霓虹青
+          ctx.shadowColor = '#5eead4';
         }
 
         ctx.beginPath();
@@ -211,7 +211,7 @@ export default function ActiveLearningDashboard({ onImageSelected, showToast }) 
       <div className="flex-row gap-20 align-start" style={{ flexWrap: 'wrap', width: '100%' }}>
         {/* 左侧：不确定度 2D 极坐标雷域大盘 */}
         <div className="glass-panel active-learning-card flex-column align-center" style={{ flex: '1 1 420px', padding: '20px', position: 'relative' }}>
-          <span style={{ fontSize: '13px', fontWeight: 'bold', color: '#00f6ff', borderBottom: '1px solid rgba(255,255,255,0.06)', width: '100%', paddingBottom: '10px', marginBottom: '15px' }}>
+          <span style={{ fontSize: '13px', fontWeight: 'bold', color: '#5eead4', borderBottom: '1px solid rgba(255,255,255,0.06)', width: '100%', paddingBottom: '10px', marginBottom: '15px' }}>
             🛰️ 不确定度排名极坐标视图
           </span>
 
@@ -235,7 +235,7 @@ export default function ActiveLearningDashboard({ onImageSelected, showToast }) 
                 right: '15px',
                 backgroundColor: 'rgba(10, 15, 26, 0.85)',
                 backdropFilter: 'blur(4px)',
-                border: '1px solid #00f6ff',
+                border: '1px solid #5eead4',
                 borderRadius: '8px',
                 padding: '10px',
                 display: 'flex',
@@ -251,9 +251,9 @@ export default function ActiveLearningDashboard({ onImageSelected, showToast }) 
                 <div className="flex-column justify-center" style={{ flex: 1 }}>
                   <span style={{ fontSize: '11px', fontWeight: 'bold', color: '#f3f4f6' }}>{hoveredPoint.filename}</span>
                   <span style={{ fontSize: '10px', color: 'rgba(255,255,255,0.5)', marginTop: '3px' }}>
-                    信息熵: <b style={{ color: hoveredPoint.score > 0.75 ? '#f43f5e' : '#00f6ff' }}>{hoveredPoint.score.toFixed(3)}</b>
+                    信息熵: <b style={{ color: hoveredPoint.score > 0.75 ? '#f43f5e' : '#5eead4' }}>{hoveredPoint.score.toFixed(3)}</b>
                   </span>
-                  <span style={{ fontSize: '9px', color: '#a855f7', marginTop: '2px', fontWeight: 'bold' }}>
+                  <span style={{ fontSize: '9px', color: '#d9b86c', marginTop: '2px', fontWeight: 'bold' }}>
                     🚨 点击此点立刻一键派发标注
                   </span>
                 </div>
@@ -264,13 +264,13 @@ export default function ActiveLearningDashboard({ onImageSelected, showToast }) 
  
         {/* 右侧：香农熵最高亟待标注的“硬骨头”数据排队表 */}
         <div className="glass-panel active-learning-card flex-column" style={{ flex: '2 1 500px', padding: '20px', minHeight: '442px' }}>
-          <span style={{ fontSize: '13px', fontWeight: 'bold', color: '#d946ef', borderBottom: '1px solid rgba(255,255,255,0.06)', paddingBottom: '10px', marginBottom: '15px' }}>
+          <span style={{ fontSize: '13px', fontWeight: 'bold', color: '#d9b86c', borderBottom: '1px solid rgba(255,255,255,0.06)', paddingBottom: '10px', marginBottom: '15px' }}>
             🛸 高价值高熵“硬骨头”样本智能推送通道 (高不确定度排队队列)
           </span>
  
           {loading ? (
             <div className="flex-column align-center justify-center" style={{ flex: 1, gap: '10px' }}>
-              <div style={{ width: '20px', height: '20px', border: '2px solid rgba(56, 189, 248, 0.2)', borderTopColor: '#38bdf8', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />
+              <div style={{ width: '20px', height: '20px', border: '2px solid rgba(56, 189, 248, 0.2)', borderTopColor: '#8db7e8', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />
               <span style={{ fontSize: '11px', color: 'rgba(255,255,255,0.4)', fontFamily: 'monospace' }}>正在扫描主动学习池...</span>
             </div>
           ) : candidates.length === 0 ? (
@@ -303,7 +303,7 @@ export default function ActiveLearningDashboard({ onImageSelected, showToast }) 
                     <div className="flex-column">
                       <span style={{ fontSize: '11px', fontWeight: 'bold', color: '#f3f4f6' }}>{item.filename}</span>
                       <span style={{ fontSize: '9px', color: 'rgba(255,255,255,0.4)', marginTop: '2px' }}>
-                        不确定度评分 (得分): <b style={{ color: item.score > 0.75 ? '#f43f5e' : '#a855f7' }}>{item.score.toFixed(4)}</b>
+                        不确定度评分 (得分): <b style={{ color: item.score > 0.75 ? '#f43f5e' : '#d9b86c' }}>{item.score.toFixed(4)}</b>
                       </span>
                     </div>
                   </div>
@@ -315,9 +315,9 @@ export default function ActiveLearningDashboard({ onImageSelected, showToast }) 
                       padding: '4px 10px',
                       fontSize: '10px',
                       height: '24px',
-                      backgroundColor: item.score > 0.75 ? 'rgba(244, 63, 94, 0.25)' : 'rgba(0, 246, 255, 0.25)',
-                      borderColor: item.score > 0.75 ? '#f43f5e' : '#00f6ff',
-                      color: item.score > 0.75 ? '#ff4b72' : '#00f6ff'
+                      backgroundColor: item.score > 0.75 ? 'rgba(244, 63, 94, 0.25)' : 'rgba(94, 234, 212, 0.25)',
+                      borderColor: item.score > 0.75 ? '#f43f5e' : '#5eead4',
+                      color: item.score > 0.75 ? '#ef8f8f' : '#5eead4'
                     }}
                   >
                     🛸 挖掘推送

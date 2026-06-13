@@ -2,25 +2,31 @@
 
 :root {
   /* 颜色系统 - restrained operations console */
-  --bg-primary: #0b0d10;
-  --bg-secondary: #11151b;
-  --bg-card: rgba(18, 22, 29, 0.84);
+  --bg-primary: #0b0f14;
+  --bg-secondary: #111821;
+  --bg-card: rgba(18, 25, 34, 0.92);
+  --surface-raised: rgba(24, 33, 44, 0.96);
+  --surface-sunken: rgba(8, 12, 17, 0.72);
 
-  --border-color: rgba(255, 255, 255, 0.08);
-  --border-hover: rgba(45, 212, 191, 0.34);
+  --border-color: rgba(148, 163, 184, 0.15);
+  --border-hover: rgba(94, 234, 212, 0.30);
 
-  --accent-color: #2dd4bf;
-  --accent-glow: rgba(45, 212, 191, 0.16);
-  --accent-hover: #14b8a6;
+  --accent-color: #5eead4;
+  --accent-glow: rgba(94, 234, 212, 0.12);
+  --accent-hover: #2dd4bf;
 
-  --cyber-green: #86efac;
-  --cyber-blue: #7dd3fc;
-  --cyber-gold: #f5c451;
+  --cyber-green: #8bd9a8;
+  --cyber-blue: #8db7e8;
+  --cyber-gold: #d9b86c;
 
   /* 文本系统 */
   --text-primary: #f8fafc;    /* 钛合金冷白 */
   --text-secondary: #cbd5e1;  /* 稍微加亮冷白灰 */
   --text-muted: #64748b;      /* 深冷灰 */
+
+  --text-primary: #f3f7fb;
+  --text-secondary: #aebdcc;
+  --text-muted: #6f7f91;
 
   --success: #22c55e;
   --warning: #f59e0b;
@@ -37,6 +43,12 @@
   --radius-sm: 6px;
 
   /* 物理阻尼与动画 */
+  --shadow-sm: 0 8px 20px rgba(0, 0, 0, 0.18);
+  --shadow-md: 0 18px 44px rgba(0, 0, 0, 0.28);
+  --shadow-glow: 0 0 0 rgba(0, 0, 0, 0);
+  --radius-lg: 8px;
+  --radius-sm: 5px;
+
   --transition-spring: 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.1);
   --transition-fast: 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 
@@ -814,4 +826,44 @@ body[data-performance="true"] .glow-border-active::after {
 body[data-performance="true"] .shimmer-placeholder::after {
   animation: none !important;
   display: none !important;
+}
+
+/* Professional console visual reset */
+body {
+  background-image:
+    radial-gradient(circle at 18% 0%, rgba(94, 234, 212, 0.055), transparent 30%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.025), transparent 34%),
+    linear-gradient(rgba(148, 163, 184, 0.012) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(148, 163, 184, 0.012) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 56px 56px, 56px 56px;
+}
+
+.glass-panel {
+  background: var(--bg-card);
+  border-color: var(--border-color);
+  box-shadow: var(--shadow-sm);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.glass-panel:hover {
+  border-color: rgba(148, 163, 184, 0.24);
+  box-shadow: var(--shadow-sm);
+}
+
+.btn-primary {
+  background: rgba(94, 234, 212, 0.16);
+  border: 1px solid rgba(94, 234, 212, 0.30);
+  color: var(--accent-color);
+  box-shadow: none;
+}
+
+.btn-primary:hover {
+  background: rgba(94, 234, 212, 0.22);
+  box-shadow: none;
+}
+
+.btn-secondary {
+  background: rgba(148, 163, 184, 0.055);
+  color: var(--text-secondary);
 }

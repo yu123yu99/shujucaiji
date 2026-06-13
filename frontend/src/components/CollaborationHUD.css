@@ -1,23 +1,42 @@
 /* ========================================================
    Figma 风格多人在线协作头像气泡与动态 HUD 悬浮卡片样式
    ======================================================== */
+
+
 .collaboration-hud {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 9px 14px;
-  margin: 4px 0;
-  border-radius: var(--radius-md);
-  background: rgba(17, 21, 27, 0.72);
-  border: 1px solid var(--border-color);
-  box-shadow: var(--shadow-sm);
-  font-family: inherit;
+  padding: 8px 24px;
+  margin: 10px auto 16px auto;
+  max-width: 1400px;
+  width: calc(100% - 48px);
+  border-radius: 30px;
+  background: rgba(15, 23, 42, 0.45);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  box-shadow:
+    0 10px 40px rgba(0, 0, 0, 0.4),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  position: relative;
+  z-index: 100;
+}
+
+.collaboration-hud:hover {
+  background: rgba(15, 23, 42, 0.55);
+  border-color: rgba(45, 212, 191, 0.25);
+  box-shadow:
+    0 12px 48px rgba(0, 0, 0, 0.45),
+    0 0 20px rgba(45, 212, 191, 0.04),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
 .collaboration-hud-left {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
 }
 
 .collaboration-hud-dot {

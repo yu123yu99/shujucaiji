@@ -95,8 +95,8 @@ export default function QuantizationDiagnosticsHUD({ showToast }) {
 
     // FP32 体积
     const sizeFPGrad = ctx.createLinearGradient(0, H - padding - hSizeFP, 0, H - padding);
-    sizeFPGrad.addColorStop(0, '#ff0055');
-    sizeFPGrad.addColorStop(1, 'rgba(255, 0, 85, 0.2)');
+    sizeFPGrad.addColorStop(0, '#d9b86c');
+    sizeFPGrad.addColorStop(1, 'rgba(217, 184, 108, 0.2)');
     ctx.fillStyle = sizeFPGrad;
     ctx.fillRect(padding + 20, H - padding - hSizeFP, barW, hSizeFP);
 
@@ -113,14 +113,14 @@ export default function QuantizationDiagnosticsHUD({ showToast }) {
 
     // FP32 时延
     const latFPGrad = ctx.createLinearGradient(0, H - padding - hLatFP, 0, H - padding);
-    latFPGrad.addColorStop(0, '#00f6ff');
-    latFPGrad.addColorStop(1, 'rgba(0, 246, 255, 0.2)');
+    latFPGrad.addColorStop(0, '#5eead4');
+    latFPGrad.addColorStop(1, 'rgba(94, 234, 212, 0.2)');
     ctx.fillStyle = latFPGrad;
     ctx.fillRect(padding + 160, H - padding - hLatFP, barW, hLatFP);
 
     // INT8 时延
     const latINTGrad = ctx.createLinearGradient(0, H - padding - hLatINT, 0, H - padding);
-    latINTGrad.addColorStop(0, '#22d3ee');
+    latINTGrad.addColorStop(0, '#8db7e8');
     latINTGrad.addColorStop(1, 'rgba(34, 211, 238, 0.2)');
     ctx.fillStyle = latINTGrad;
     ctx.fillRect(padding + 205, H - padding - hLatINT, barW, hLatINT);
@@ -154,11 +154,11 @@ export default function QuantizationDiagnosticsHUD({ showToast }) {
       style={{
         marginTop: '15px',
         backgroundColor: 'rgba(6, 10, 18, 0.75)',
-        border: '1.5px solid rgba(255, 0, 85, 0.25)',
+        border: '1.5px solid rgba(217, 184, 108, 0.25)',
         borderRadius: '12px',
         padding: '12px 15px',
         color: '#fff',
-        boxShadow: '0 8px 32px 0 rgba(0, 0, 0, 0.4), 0 0 15px 0 rgba(255, 0, 85, 0.08)',
+        boxShadow: '0 8px 32px 0 rgba(0, 0, 0, 0.4), 0 0 15px 0 rgba(217, 184, 108, 0.08)',
         backdropFilter: 'blur(10px)',
         fontFamily: '"Outfit", "Inter", sans-serif'
       }}
@@ -181,8 +181,8 @@ export default function QuantizationDiagnosticsHUD({ showToast }) {
             width: '6px',
             height: '6px',
             borderRadius: '50%',
-            backgroundColor: '#ff0055',
-            boxShadow: '0 0 8px #ff0055'
+            backgroundColor: '#d9b86c',
+            boxShadow: '0 0 8px #d9b86c'
           }}></span>
           <span style={{ fontSize: '11px', fontWeight: 'bold', color: '#ff4b82', letterSpacing: '0.6px' }}>
             ⚡ INT8 动态量化与加速评估大盘
@@ -191,8 +191,8 @@ export default function QuantizationDiagnosticsHUD({ showToast }) {
         <button
           type="button"
           style={{
-            background: 'rgba(255, 0, 85, 0.08)',
-            border: '1px solid rgba(255, 0, 85, 0.3)',
+            background: 'rgba(217, 184, 108, 0.08)',
+            border: '1px solid rgba(217, 184, 108, 0.3)',
             color: '#ff4b82',
             borderRadius: '4px',
             fontSize: '9px',
@@ -216,7 +216,7 @@ export default function QuantizationDiagnosticsHUD({ showToast }) {
 
             {/* 左侧：量化发起与配置参数 */}
             <div style={{ flex: '1.1', borderRight: '1px solid rgba(255,255,255,0.08)', paddingRight: '15px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-              <div style={{ fontSize: '10px', color: '#ff0055', fontWeight: 'bold', fontFamily: 'Orbitron' }}>
+              <div style={{ fontSize: '10px', color: '#d9b86c', fontWeight: 'bold', fontFamily: 'Orbitron' }}>
                 🔧 模型量化控制
               </div>
 
@@ -238,8 +238,8 @@ export default function QuantizationDiagnosticsHUD({ showToast }) {
                   marginTop: '10px',
                   padding: '6px',
                   borderRadius: '6px',
-                  border: '1px solid rgba(255, 0, 85, 0.4)',
-                  background: loading ? 'rgba(255,255,255,0.05)' : 'rgba(255, 0, 85, 0.12)',
+                  border: '1px solid rgba(217, 184, 108, 0.4)',
+                  background: loading ? 'rgba(255,255,255,0.05)' : 'rgba(217, 184, 108, 0.12)',
                   color: '#ffd1e0',
                   fontSize: '9px',
                   fontWeight: 'bold',
@@ -275,9 +275,9 @@ export default function QuantizationDiagnosticsHUD({ showToast }) {
             {/* 右侧：Canvas 柱状图 */}
             <div style={{ flex: '1.3', display: 'flex', flexDirection: 'column', gap: '6px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '10px', color: '#ff0055', fontWeight: 'bold', fontFamily: 'Orbitron' }}>📈 性能增益对比审计报告</span>
+                <span style={{ fontSize: '10px', color: '#d9b86c', fontWeight: 'bold', fontFamily: 'Orbitron' }}>📈 性能增益对比审计报告</span>
                 {quantReport && (
-                  <span style={{ fontSize: '9px', color: '#00f6ff', fontWeight: 'bold' }}>
+                  <span style={{ fontSize: '9px', color: '#5eead4', fontWeight: 'bold' }}>
                     体积缩减约 {quantReport.compression_ratio.toFixed(2)} 倍！
                   </span>
                 )}
@@ -300,11 +300,11 @@ export default function QuantizationDiagnosticsHUD({ showToast }) {
 
                 {quantReport && (
                   <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: '5px', fontSize: '9px', fontFamily: 'monospace' }}>
-                    <div style={{ borderBottom: '1px solid rgba(255,255,255,0.08)', paddingBottom: '3px', color: '#ff0055', fontWeight: 'bold' }}>
+                    <div style={{ borderBottom: '1px solid rgba(255,255,255,0.08)', paddingBottom: '3px', color: '#d9b86c', fontWeight: 'bold' }}>
                       精度偏差审计
                     </div>
                     <div>FP32 mAP: <span style={{ color: '#fff' }}>{(quantReport.map_fp32 * 100).toFixed(1)}%</span></div>
-                    <div>INT8 mAP: <span style={{ color: '#00f6ff' }}>{(quantReport.map_int8 * 100).toFixed(1)}%</span></div>
+                    <div>INT8 mAP: <span style={{ color: '#5eead4' }}>{(quantReport.map_int8 * 100).toFixed(1)}%</span></div>
                     <div style={{ color: '#10b981' }}>精度降幅仅: <span style={{ fontWeight: 'bold' }}>{-((quantReport.map_int8 - quantReport.map_fp32) * 100).toFixed(1)}%</span></div>
                   </div>
                 )}

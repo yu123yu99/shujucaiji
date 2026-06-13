@@ -22,9 +22,7 @@ export function useLidarCollaboration({
   useEffect(() => {
     if (!imageId) return;
 
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${protocol}//${window.location.host}/ws`;
-    const ws = createAuthenticatedWebSocket(wsUrl);
+    const ws = createAuthenticatedWebSocket('/ws');
     wsRef.current = ws;
 
     ws.onopen = () => {

@@ -22,6 +22,8 @@ import { getAsyncServiceNotice } from './utils/systemStatus';
 import { gsap } from 'gsap';
 import { useGSAP } from '@gsap/react';
 import './App.css';
+import './theme/LightThemeOverrides.css';
+import './theme/PerformanceMode.css';
 
 const CrawlerTab = lazy(() => import('./components/CrawlerTab'));
 const ProcessorTab = lazy(() => import('./components/ProcessorTab'));

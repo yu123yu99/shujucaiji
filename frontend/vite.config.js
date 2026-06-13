@@ -3,7 +3,18 @@ import react from '@vitejs/plugin-react';
 import { cwd } from 'node:process';
 
 function sendProxyUnavailable(res) {
-  if (!res || res.headersSent || res.writableEnded || res.destroyed) {
+  if (!res) {
+    return;
+  }
+
+  if (typeof res.writeHead !== 'function' || typeof res.end !== 'function') {
+    if (!res.destroyed && typeof res.destroy === 'function') {
+      res.destroy();
+    }
+    return;
+  }
+
+  if (res.headersSent || res.writableEnded || res.destroyed) {
     return;
   }
 
@@ -63,7 +74,8 @@ export default defineConfig(({ mode }) => {
     },
     server: {
       proxy: {
-        '/api': createApiProxy(apiProxyTarget)
+        '/api': createApiProxy(apiProxyTarget),
+        '/ws': createApiProxy(apiProxyTarget)
       }
     }
   };

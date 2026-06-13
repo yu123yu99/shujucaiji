@@ -11,13 +11,9 @@ export function useWebSocket(onLockChange) {
   const pingIntervalRef = useRef(null);
 
   useEffect(() => {
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    // 本地开发或生产环境自适应
-    const wsUrl = `${protocol}//${window.location.host}/ws`;
-
     function connectWs() {
       try {
-        const socket = createAuthenticatedWebSocket(wsUrl);
+        const socket = createAuthenticatedWebSocket('/ws');
         socketRef.current = socket;
 
         socket.onopen = () => {

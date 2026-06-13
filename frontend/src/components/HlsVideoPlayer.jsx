@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import Hls from 'hls.js';
 import { AlertCircle, RefreshCw } from 'lucide-react';
 
@@ -13,7 +13,7 @@ export default function HlsVideoPlayer({ src, hlsSrc, className = '', ...props }
   const [errorMsg, setErrorMsg] = useState('');
   const [retryCount, setRetryCount] = useState(0);
 
-  const initPlayer = () => {
+  const initPlayer = useCallback(() => {
     const video = videoRef.current;
     if (!video) return;
 
@@ -69,11 +69,11 @@ export default function HlsVideoPlayer({ src, hlsSrc, className = '', ...props }
       }
       video.removeEventListener('error', handleVideoError);
     };
-  };
+  }, [hlsSrc, src]);
 
   useEffect(() => {
     return initPlayer();
-  }, [src, hlsSrc, retryCount]);
+  }, [initPlayer, retryCount]);
 
   const handleRetry = () => {
     setRetryCount(prev => prev + 1);

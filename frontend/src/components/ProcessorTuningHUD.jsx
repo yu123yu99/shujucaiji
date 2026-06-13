@@ -107,7 +107,6 @@ export default function ProcessorTuningHUD({
   const colorAccent = isDark ? 'var(--accent-color)' : '#0891b2';
   const colorText = isDark ? 'rgba(255, 255, 255, 0.7)' : 'rgba(15, 23, 42, 0.8)';
   const colorTitle = isDark ? '#fff' : '#0f172a';
-  const colorPanelBg = isDark ? 'rgba(11, 15, 23, 0.95)' : 'rgba(255, 255, 255, 0.96)';
   const colorBorder = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.08)';
 
   return (

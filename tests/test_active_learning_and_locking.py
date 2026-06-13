@@ -44,10 +44,19 @@ def test_active_learning_recommendation_filtering(clean_db):
     hash2 = "ffff0000ffff000f"
     # hash3 与 hash1 的汉明距离为 32 (完全不相似)
     hash3 = "0000ffff0000ffff"
+    raw_dir = os.path.dirname(clean_db.config.get("database.sqlite_path"))
+    paths = [
+        os.path.join(raw_dir, "img1.jpg"),
+        os.path.join(raw_dir, "img2.jpg"),
+        os.path.join(raw_dir, "img3.jpg"),
+    ]
+    for path in paths:
+        with open(path, "wb") as fh:
+            fh.write(b"test-image")
 
-    id1 = db.add_image("img1.jpg", "path1")
-    id2 = db.add_image("img2.jpg", "path2")
-    id3 = db.add_image("img3.jpg", "path3")
+    id1 = db.add_image("img1.jpg", paths[0])
+    id2 = db.add_image("img2.jpg", paths[1])
+    id3 = db.add_image("img3.jpg", paths[2])
 
     # 更新不确定度分数与哈希值
     db.update_image_hash(id1, hash1)
@@ -68,6 +77,26 @@ def test_active_learning_recommendation_filtering(clean_db):
     assert id1 in rec_ids_limit2
     assert id3 in rec_ids_limit2
     assert id2 not in rec_ids_limit2
+
+
+def test_active_learning_skips_missing_physical_files(clean_db):
+    """主动学习推荐不应推送已经缺失物理文件的历史记录。"""
+    db = clean_db
+    raw_dir = os.path.dirname(clean_db.config.get("database.sqlite_path"))
+    existing_path = os.path.join(raw_dir, "existing_candidate.jpg")
+    missing_path = os.path.join(raw_dir, "missing_candidate.jpg")
+    with open(existing_path, "wb") as fh:
+        fh.write(b"test-image")
+
+    existing_id = db.add_image("existing_candidate.jpg", existing_path)
+    missing_id = db.add_image("missing_candidate.jpg", missing_path)
+    db.update_image_uncertainty(existing_id, 0.5)
+    db.update_image_uncertainty(missing_id, 0.99)
+
+    rec_ids = [item["id"] for item in db.get_active_recommend_images(limit=5)]
+
+    assert existing_id in rec_ids
+    assert missing_id not in rec_ids
 
 def test_db_manager_row_locking_logic(clean_db):
     """

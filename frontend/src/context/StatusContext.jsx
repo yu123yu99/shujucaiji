@@ -1,4 +1,4 @@
-import { createContext, useContext, useState } from 'react';
+import { createContext, useCallback, useContext, useMemo, useState } from 'react';
 import { CustomToast, CustomDialog } from '../components/CustomModal';
 
 // 创建全局 UI 状态上下文
@@ -9,12 +9,12 @@ export function StatusProvider({ children }) {
   const [dialog, setDialog] = useState(null);
 
   // 1. 全局轻量 Toast 唤起
-  const showToast = (message, type = 'info') => {
+  const showToast = useCallback((message, type = 'info') => {
     setToast({ message, type });
-  };
+  }, []);
 
   // 2. 全局确认框/提示框机制
-  const showAlert = (title, message, onConfirm) => {
+  const showAlert = useCallback((title, message, onConfirm) => {
     setDialog({
       type: 'alert',
       title,
@@ -24,9 +24,9 @@ export function StatusProvider({ children }) {
         if (onConfirm) onConfirm();
       }
     });
-  };
+  }, []);
 
-  const showConfirm = (title, message, onConfirm, onCancel) => {
+  const showConfirm = useCallback((title, message, onConfirm, onCancel) => {
     setDialog({
       type: 'confirm',
       title,
@@ -40,9 +40,9 @@ export function StatusProvider({ children }) {
         if (onCancel) onCancel();
       }
     });
-  };
+  }, []);
 
-  const showPrompt = (title, message, defaultValue, onConfirm, onCancel) => {
+  const showPrompt = useCallback((title, message, defaultValue, onConfirm, onCancel) => {
     setDialog({
       type: 'prompt',
       title,
@@ -57,15 +57,15 @@ export function StatusProvider({ children }) {
         if (onCancel) onCancel();
       }
     });
-  };
+  }, []);
 
   // 打包导出 UI 接口
-  const contextValue = {
+  const contextValue = useMemo(() => ({
     showToast,
     showAlert,
     showConfirm,
     showPrompt
-  };
+  }), [showToast, showAlert, showConfirm, showPrompt]);
 
   return (
     <StatusContext.Provider value={contextValue}>

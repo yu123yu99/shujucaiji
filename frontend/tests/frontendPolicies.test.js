@@ -59,3 +59,76 @@ test('health panel uses the authenticated API client instead of EventSource', as
   assert.doesNotMatch(source, /new EventSource/);
   assert.match(source, /apiService\.getCeleryWorkers/);
 });
+
+test('labeler keeps the loaded image alive when only switching annotation mode', async () => {
+  const source = await readSource('src/components/LabelerTab.jsx');
+  const imageChangeBlock = source.match(/if \(isImageChanged\) \{([\s\S]*?)\} else if \(imageRef\.current\?\.complete\) \{/);
+
+  assert.ok(imageChangeBlock);
+  assert.match(imageChangeBlock[1], /setImgLoaded\(false\)/);
+  assert.match(source, /else if \(imageRef\.current\?\.complete\) \{\s*setImgLoaded\(true\);/);
+});
+
+test('status context exposes stable callbacks used by labeler lock effects', async () => {
+  const source = await readSource('src/context/StatusContext.jsx');
+
+  assert.match(source, /useCallback/);
+  assert.match(source, /useMemo/);
+  assert.match(source, /const showToast = useCallback\(/);
+  assert.match(source, /const showAlert = useCallback\(/);
+  assert.match(source, /const showConfirm = useCallback\(/);
+  assert.match(source, /const showPrompt = useCallback\(/);
+  assert.match(source, /const contextValue = useMemo\(\(\) => \(\{/);
+});
+
+test('labeler lock effect is keyed by stable image id and owned locks only', async () => {
+  const source = await readSource('src/components/LabelerTab.jsx');
+
+  assert.match(source, /const selectedImageId = selectedImage\?\.id;/);
+  assert.match(source, /const lockRequestRef = useRef\(\{ key: null, promise: null \}\);/);
+  assert.match(source, /await getLockPromise\(\);/);
+  assert.match(source, /lockAcquiredByThisEffect && activeLockKeyRef\.current === lockKey/);
+  assert.match(source, /\}, \[selectedImageId, username, showToast, taskType\]\);/);
+  assert.doesNotMatch(source, /\}, \[selectedImage, username, showToast, taskType\]\);/);
+});
+
+test('websocket clients share the authenticated URL builder', async () => {
+  const [helper, modelTab, collaborationHook, lidarHook] = await Promise.all([
+    readSource('src/config/websocket.js'),
+    readSource('src/components/ModelTab.jsx'),
+    readSource('src/hooks/useWebSocket.js'),
+    readSource('src/hooks/useLidarCollaboration.js')
+  ]);
+
+  assert.match(helper, /function toWebSocketUrl/);
+  assert.match(helper, /runtimeConfig\.apiBaseUrl/);
+  assert.match(helper, /normalizedPath === '\/ws'/);
+  assert.doesNotMatch(modelTab, /window\.location\.host/);
+  assert.match(modelTab, /createAuthenticatedWebSocket\('\/finetune\/status\/ws'\)/);
+  assert.match(collaborationHook, /createAuthenticatedWebSocket\('\/ws'\)/);
+  assert.match(lidarHook, /createAuthenticatedWebSocket\('\/ws'\)/);
+});
+
+test('vite proxies API and websocket routes to the backend', async () => {
+  const source = await readSource('vite.config.js');
+
+  assert.match(source, /'\/api':\s*createApiProxy\(apiProxyTarget\)/);
+  assert.match(source, /'\/ws':\s*createApiProxy\(apiProxyTarget\)/);
+  assert.match(source, /ws:\s*true/);
+  assert.match(source, /typeof res\.writeHead !== 'function'/);
+});
+
+test('global stylesheet does not carry late broad UI override blocks', async () => {
+  const [globalSource, appSource] = await Promise.all([
+    readSource('src/index.css'),
+    readSource('src/App.css')
+  ]);
+
+  assert.doesNotMatch(globalSource, /高级 UI 视觉修饰与美化规范/);
+  assert.doesNotMatch(globalSource, /input\[type="range"\]/);
+  assert.doesNotMatch(globalSource, /(^|\n)\.input-field\.input-mini\b/);
+  assert.doesNotMatch(globalSource, /(^|\n)\.double-bezel-(outer|inner)\s*\{/);
+  assert.doesNotMatch(globalSource, /(^|\n)\.tab-select-btn\.active\s*\{/);
+  assert.doesNotMatch(appSource, /Light Mode Eye-Care/);
+  assert.doesNotMatch(appSource, /PerformanceMode Trade-off/);
+});

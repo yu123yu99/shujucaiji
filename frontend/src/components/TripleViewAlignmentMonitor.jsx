@@ -1,5 +1,3 @@
-import React from 'react';
-
 export default function TripleViewAlignmentMonitor({
   showMonitorPanel,
   setShowMonitorPanel,
@@ -40,15 +38,15 @@ export default function TripleViewAlignmentMonitor({
       onClick={() => setShowMonitorPanel(p => !p)}
       title={showMonitorPanel ? "点击折叠三视图视口，释放 WebGL 三维空间" : "点击展开三视图视口，进行精密标定对齐"}
       >
-        <span style={{ fontSize: '9px', color: '#00f6ff', letterSpacing: '0.5px', fontWeight: 'bold' }}>
+        <span style={{ fontSize: '9px', color: '#5eead4', letterSpacing: '0.5px', fontWeight: 'bold' }}>
           🛰️ TRIPLE-VIEW ALIGNMENT MONITOR
         </span>
         <button
           type="button"
           style={{
-            background: 'rgba(0, 246, 255, 0.08)',
-            border: '1px solid rgba(0, 246, 255, 0.3)',
-            color: '#00f6ff',
+            background: 'rgba(94, 234, 212, 0.08)',
+            border: '1px solid rgba(94, 234, 212, 0.3)',
+            color: '#5eead4',
             borderRadius: '4px',
             fontSize: '9px',
             cursor: 'pointer',

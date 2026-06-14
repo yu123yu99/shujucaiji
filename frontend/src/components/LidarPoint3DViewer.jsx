@@ -28,6 +28,7 @@ export default function LidarPoint3DViewer({
   boxYaw: extBoxYaw,
   setBoxYaw: extSetBoxYaw,
   imageId,
+  annotationLabel = 'object',
   calibration: extCalibration,
   setCalibration: extSetCalibration,
   performanceMode
@@ -63,6 +64,7 @@ export default function LidarPoint3DViewer({
     activeViewType: null
   });
   const containerRef = useRef(null);
+  const pointCloudStageRef = useRef(null);
   const calibPanelRef = useRef(null);
   const bevCanvasRef = useRef(null);
   const frontCanvasRef = useRef(null);
@@ -119,6 +121,7 @@ export default function LidarPoint3DViewer({
   const setBoxSize = extSetBoxSize !== undefined ? extSetBoxSize : setLocalBoxSize;
   const boxYaw = extBoxYaw !== undefined ? extBoxYaw : localBoxYaw;
   const setBoxYaw = extSetBoxYaw !== undefined ? extSetBoxYaw : setLocalBoxYaw;
+  const resolvedAnnotationLabel = String(annotationLabel || 'object').trim() || 'object';
   const boxPosRef = useRef(boxPos);
   const boxSizeRef = useRef(boxSize);
   const boxYawRef = useRef(boxYaw);
@@ -320,7 +323,7 @@ export default function LidarPoint3DViewer({
   const [groundIndices, setGroundIndices] = useState(new Set());
   const [groundPlane, setGroundPlane] = useState([0, 0, 1, 1.5]); // A, B, C, D 默认 Z = -1.5
   const [groundSnapEnabled, setGroundSnapEnabled] = useState(true); // 默认开启磁吸贴地
-  const [showMonitorPanel, setShowMonitorPanel] = useState(true); // 3D三视图联动监视器折叠控制状态
+  const [showMonitorPanel, setShowMonitorPanel] = useState(false); // 3D三视图联动监视器折叠控制状态
 
   // WebGL 状态管理引用（引入双缓冲与常驻显存优化）
   // 三视图已完全重构为 Three.js WebGL 3D 正交投影视角，共享核心 Scene，无缝联动
@@ -1396,7 +1399,7 @@ export default function LidarPoint3DViewer({
     if (bbox) {
       const intersects = raycaster.intersectObject(bbox, true);
       if (intersects.length > 0) {
-        showToast("🎯 选中 3D 边界框，可使用 X/Y/Z 及 Yaw 环形控制轴进行三维校准", "info");
+        showToast("已选中 3D 边界框，可使用 X/Y/Z 及 Yaw 控制轴进行三维校准", "info");
         e.stopPropagation();
         return;
       }
@@ -1585,7 +1588,7 @@ export default function LidarPoint3DViewer({
           setVelocityLat(vLat);
           setAccelerationLong(aLong);
 
-          showToast("🎯 卡尔曼时序外推轨迹已与当前几何校准闭环对齐！", "success");
+          showToast("卡尔曼时序外推轨迹已与当前几何校准闭环对齐", "success");
         }
       } catch (err) {
         console.error("卡尔曼反馈校准调用失败:", err);
@@ -1600,10 +1603,29 @@ export default function LidarPoint3DViewer({
     threeRef.current.initialMouseAngle = null;
   };
 
-  const handleWheel = (e) => {
-    e.preventDefault();
-    setDistance(prev => Math.max(1.5, Math.min(25.0, prev + e.deltaY * 0.01)));
-  };
+  useEffect(() => {
+    const pointCloudStage = pointCloudStageRef.current;
+    const glCanvas = glCanvasRef.current;
+    if (!pointCloudStage) return undefined;
+
+    const handlePointCloudWheel = (event) => {
+      if (!pointCloudStage.contains(event.target)) return;
+      if (event.cancelable) {
+        event.preventDefault();
+      }
+      event.stopPropagation();
+      event.stopImmediatePropagation?.();
+      setDistance(prev => Math.max(1.5, Math.min(25.0, prev + event.deltaY * 0.01)));
+    };
+    const wheelListenerOptions = { passive: false, capture: true };
+
+    pointCloudStage.addEventListener('wheel', handlePointCloudWheel, wheelListenerOptions);
+    glCanvas?.addEventListener('wheel', handlePointCloudWheel, wheelListenerOptions);
+    return () => {
+      pointCloudStage.removeEventListener('wheel', handlePointCloudWheel, wheelListenerOptions);
+      glCanvas?.removeEventListener('wheel', handlePointCloudWheel, wheelListenerOptions);
+    };
+  }, []);
 
   // 选项 B：跨模态 3D 立体标注数据真实物理落盘保存
   const handleSave3DBox = async () => {
@@ -1612,8 +1634,8 @@ export default function LidarPoint3DViewer({
       return;
     }
     try {
-      await apiService.saveLidarAnnotation(imageId, "car", boxPos, boxSize, boxYaw);
-      showToast("🛸 跨模态 3D 立体边界框数据已成功持久化存盘！", "success");
+      await apiService.saveLidarAnnotation(imageId, resolvedAnnotationLabel, boxPos, boxSize, boxYaw);
+      showToast("跨模态 3D 立体边界框数据已成功保存", "success");
     } catch (err) {
       showToast(`3D 标注物理存盘失败: ${err.message}`, "error");
     }
@@ -1624,7 +1646,7 @@ export default function LidarPoint3DViewer({
     try {
       setIsSavingCalibration(true);
       await apiService.saveCalibrationSettings(calibration);
-      showToast("🎯 相机-雷达联合对齐标定参数已成功写入云端 config.yaml！", "success");
+      showToast("相机-雷达联合对齐标定参数已写入配置", "success");
     } catch (err) {
       showToast(`标定参数同步失败: ${err.message}`, "error");
     } finally {
@@ -1687,29 +1709,28 @@ export default function LidarPoint3DViewer({
   }, [boxPos.x, boxPos.y, boxPos.z, boxSize.d, groundPlane, groundSnapEnabled, setBoxPos]);
 
   return (
-    <div ref={containerRef} className="flex-column gap-15" style={{ width: '100%' }}>
-      <div className="flex-row justify-between align-center" style={{ padding: '0 5px' }}>
-        <div className="flex-column">
-          <span className="processor-canvas-title" style={{ fontSize: '15px', color: '#f3f4f6' }}>
-            🛰️ WebGL GPU 硬件加速点云视口 (Shader Accelerated Context)
+    <div ref={containerRef} className="lidar-workbench">
+      <div className="lidar-workbench-header">
+        <div className="lidar-workbench-heading">
+          <span className="lidar-workbench-title">
+            点云标注视图
           </span>
-          <span style={{ fontSize: '11px', color: 'rgba(255, 255, 255, 0.4)', marginTop: '2px' }}>
-            鼠标左键拖拽旋转视角 | 滚轮缩放 | 键盘 <b>W/S/A/D</b> 平移 BBox，<b>Q/E</b> 旋转偏航角，<b>↑/↓</b> 调整高度
+          <span className="lidar-workbench-subtitle">
+            拖拽旋转，滚轮缩放；W/S/A/D 平移，Q/E 调整偏航，↑/↓ 调整高度
           </span>
         </div>
-        <div className="flex-row gap-10 align-center">
-          <label className="switch-container" style={{ display: 'flex', alignItems: 'center', gap: '5px', cursor: 'pointer' }}>
+        <div className="lidar-workbench-actions">
+          <label className="switch-container lidar-ground-snap-toggle">
             <input
               type="checkbox"
               checked={groundSnapEnabled}
               onChange={(e) => {
                 setGroundSnapEnabled(e.target.checked);
-                showToast(e.target.checked ? "🧲 地平面自动磁吸贴合已开启" : "🔓 地平面自动磁吸贴合已关闭", "success");
+                showToast(e.target.checked ? "地平面自动吸附已开启" : "地平面自动吸附已关闭", "success");
               }}
-              style={{ cursor: 'pointer' }}
             />
-            <span style={{ fontSize: '11px', color: groundSnapEnabled ? '#d946ef' : 'rgba(255, 255, 255, 0.6)', fontWeight: 'bold' }}>
-              🧲 Ground Snap
+            <span className={groundSnapEnabled ? 'is-active' : ''}>
+              地面吸附
             </span>
           </label>
           <button
@@ -1721,23 +1742,19 @@ export default function LidarPoint3DViewer({
               setBoxYaw(0.3);
               showToast("已重置 3D 点云视角与边界框参数", "success");
             }}
-            className="btn-secondary"
-            style={{ padding: '4px 10px', fontSize: '11px', height: '24px' }}
+            className="btn-secondary lidar-reset-view-btn"
           >
-            🔄 重置视角
+            重置视角
           </button>
         </div>
       </div>
 
-      <div className="flex-row gap-15" style={{ width: '100%', minHeight: '380px' }}>
+      <div className="lidar-workbench-body">
         {/* WebGL 混合加速画布容器 */}
         <div
+          ref={pointCloudStageRef}
+          className="lidar-point-cloud-stage"
           style={{
-            flex: 1,
-            position: 'relative',
-            border: '1px solid rgba(255,255,255,0.08)',
-            borderRadius: '12px',
-            overflow: 'hidden',
             cursor: isDragging ? 'grabbing' : 'grab',
             backgroundColor: currentTheme === 'light' ? '#f8fafc' : '#0b0f17'
           }}
@@ -1745,7 +1762,6 @@ export default function LidarPoint3DViewer({
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerLeave={handlePointerUp}
-          onWheel={handleWheel}
         >
           {/* 下层：WebGL 显卡直接渲染百万级粒子 */}
           <canvas
@@ -1755,32 +1771,14 @@ export default function LidarPoint3DViewer({
             style={{ width: '100%', height: '100%', display: 'block', position: 'absolute', top: 0, left: 0 }}
           />
 
-          {/* FPS自适应流畅模式霓虹徽章 */}
+          {/* FPS 自适应流畅模式徽章 */}
           {isSmoothMode && (
-            <div style={{
-              position: 'absolute',
-              top: '15px',
-              right: '15px',
-              zIndex: 9,
-              backgroundColor: 'rgba(234, 179, 8, 0.95)',
-              color: '#000000',
-              fontFamily: 'Orbitron, monospace',
-              fontWeight: 'bold',
-              fontSize: '10px',
-              padding: '4px 8px',
-              borderRadius: '4px',
-              boxShadow: '0 0 10px rgba(234, 179, 8, 0.6)',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '4px',
-              pointerEvents: 'none',
-              animation: 'pulse 1.5s infinite alternate'
-            }}>
-              <span>⚠️ 流畅模式 (Density Auto-Scaled)</span>
+            <div className="lidar-smooth-mode-badge">
+              <span>流畅模式</span>
             </div>
           )}
 
-          {/* 三视图联动 HUD Panel (折叠抽屉式，已解耦重构) */}
+          {/* 三视图联动监视面板 */}
           <TripleViewAlignmentMonitor
             showMonitorPanel={showMonitorPanel}
             setShowMonitorPanel={setShowMonitorPanel}
@@ -1795,25 +1793,7 @@ export default function LidarPoint3DViewer({
 
           {/* Loading 动画遮罩层 */}
           {isProcessing && (
-            <div style={{
-              position: 'absolute',
-              top: 0,
-              left: 0,
-              right: 0,
-              bottom: 0,
-              backgroundColor: 'rgba(11, 15, 23, 0.75)',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '12px',
-              color: '#38bdf8',
-              fontSize: '11px',
-              fontFamily: 'monospace',
-              zIndex: 10,
-              backdropFilter: 'blur(3px)',
-              pointerEvents: 'none'
-            }}>
+            <div className="lidar-processing-overlay">
               <div style={{
                 width: '24px',
                 height: '24px',
@@ -1822,33 +1802,16 @@ export default function LidarPoint3DViewer({
                 borderRadius: '50%',
                 animation: 'spin 0.8s linear infinite'
               }}></div>
-              <span>🛸 NumPy Voxel Downsampling...</span>
+              <span>点云体素降采样中...</span>
               <style>{`
                 @keyframes spin {
                   to { transform: rotate(360deg); }
-                }
-                @keyframes pulse {
-                  from { opacity: 0.85; box-shadow: 0 0 8px rgba(234, 179, 8, 0.4); }
-                  to { opacity: 1.0; box-shadow: 0 0 16px rgba(234, 179, 8, 0.8); }
                 }
               `}</style>
             </div>
           )}
           {/* 雷达指南针 */}
-          <div style={{
-            position: 'absolute',
-            bottom: '15px',
-            right: '15px',
-            pointerEvents: 'none',
-            color: 'rgba(255,255,255,0.4)',
-            fontSize: '10px',
-            fontFamily: 'monospace',
-            backgroundColor: 'rgba(0,0,0,0.4)',
-            padding: '6px 10px',
-            borderRadius: '6px',
-            border: '1px solid rgba(255,255,255,0.05)',
-            zIndex: 5
-          }}>
+          <div className="lidar-orientation-readout">
             X-Rot: {rotX.toFixed(2)} rad<br />
             Y-Rot: {rotY.toFixed(2)} rad<br />
             Yaw: {(boxYaw * (180 / Math.PI)).toFixed(1)}°
@@ -1925,7 +1888,7 @@ export default function LidarPoint3DViewer({
         setXMax={setXMax}
       />
 
-      {/* 多人共识版本冲突仲裁 HUD */}
+      {/* 多人共识版本冲突仲裁 */}
       <ConsensusDiagnosticsHUD
         imageId={imageId}
         showToast={showToast}

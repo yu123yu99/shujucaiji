@@ -1,4 +1,5 @@
 import os
+import uuid
 import cv2
 from fastapi import APIRouter, HTTPException, Request, Depends
 import numpy as np
@@ -28,6 +29,17 @@ class SaveAnnotationsRequest(BaseModel):
 class LockImageRequest(BaseModel):
     username: str
     annotation_type: Optional[str] = None
+
+
+def _processed_asset_filename(source_image: Dict[str, Any]) -> str:
+    source_name = os.path.basename(source_image["filename"])
+    name, ext = os.path.splitext(source_name)
+    suffix = uuid.uuid4().hex[:8]
+    return f"proc_{source_image['id']}_{name}_{suffix}{ext or '.png'}"
+
+
+def _register_processed_image_asset(db, processed_filename: str, processed_path: str) -> int:
+    return db.add_image(processed_filename, processed_path)
 
 # --- 接口实现 ---
 
@@ -170,8 +182,10 @@ async def process_image(req: ProcessRequest, request: Request):
         processed_dir = config.get("storage.processed_data_dir", "data/processed")
         os.makedirs(processed_dir, exist_ok=True)
 
-        processed_path = os.path.join(processed_dir, f"proc_{image_info['filename']}")
+        processed_filename = _processed_asset_filename(image_info)
+        processed_path = os.path.join(processed_dir, processed_filename)
         cv2.imwrite(processed_path, processed_img)
+        processed_image_id = _register_processed_image_asset(db, processed_filename, processed_path)
 
         # 4. 自动计算特征指纹并更新至数据库，完成去重资产沉淀
         try:
@@ -179,10 +193,16 @@ async def process_image(req: ProcessRequest, request: Request):
             cleaner = DuplicateDetectionProcessor(config)
             h_val = cleaner.compute_ahash(processed_img)
             db.update_image_hash(req.image_id, h_val)
+            db.update_image_hash(processed_image_id, h_val)
         except Exception as ex:
             print(f"Error updating image hash fingerprint: {ex}")
 
-        return {"status": "success", "processed_image_path": processed_path}
+        return {
+            "status": "success",
+            "processed_image_path": processed_path,
+            "processed_image_id": processed_image_id,
+            "processed_filename": processed_filename,
+        }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Image processing failed: {str(e)}")
 

@@ -12,6 +12,12 @@ from src.inference.api_adapter import APIModelAdapter
 from src.inference.onnx_adapter import ONNXModelAdapter
 from src.inference.pytorch_adapter import PyTorchModelAdapter
 from src.runtime.dependencies import get_runtime_config
+from src.config.annotation_tasks import (
+    PREDICTION_CLASSIFICATION,
+    PREDICTION_DETECTION,
+    get_prelabel_prediction_mode,
+    get_prelabel_task_keys,
+)
 
 # Pydantic 校验模型，移至此解耦，方便 API 层直接导入
 class AutoPrelabelRequest(BaseModel):
@@ -23,15 +29,16 @@ class AutoPrelabelRequest(BaseModel):
     confidence_threshold: Optional[float] = 0.25  # 伪标签筛选置信度阈值
 
 _ALLOWED_PRELABEL_MODEL_SOURCES = {"api", "onnx", "pytorch"}
-_ALLOWED_PRELABEL_TASK_TYPES = {"classification", "detection"}
+_ALLOWED_PRELABEL_TASK_TYPES = get_prelabel_task_keys()
 _LOCAL_PRELABEL_MODEL_SOURCES = {"onnx", "pytorch"}
 
 
 def validate_auto_prelabel_request(req: AutoPrelabelRequest) -> Optional[str]:
     if req.model_source not in _ALLOWED_PRELABEL_MODEL_SOURCES:
         return f"Unknown model source: {req.model_source}"
-    if req.task_type not in _ALLOWED_PRELABEL_TASK_TYPES:
-        return f"Unknown task type: {req.task_type}"
+    if get_prelabel_prediction_mode(req.task_type) is None:
+        supported = ", ".join(sorted(_ALLOWED_PRELABEL_TASK_TYPES))
+        return f"Unknown or unsupported pre-label task type: {req.task_type}. Supported: {supported}"
     if req.model_source in _LOCAL_PRELABEL_MODEL_SOURCES and not req.model_path:
         return f"model_path is required for {req.model_source} pre-labeling."
     return None
@@ -138,7 +145,8 @@ def run_auto_prelabel_task(config: ConfigManager, db: DBManager, req: AutoPrelab
                 uncertainty = 0.0
                 from src.trainer.active_evaluator import evaluate_image_active_learning_score
 
-                if req.task_type == 'classification':
+                prediction_mode = get_prelabel_prediction_mode(req.task_type)
+                if prediction_mode == PREDICTION_CLASSIFICATION:
                     pred = adapter.predict_classification(img_path)
                     conf = pred.get("confidence", 0.0)
 
@@ -150,7 +158,7 @@ def run_auto_prelabel_task(config: ConfigManager, db: DBManager, req: AutoPrelab
                         "annotation_type": 'classification',
                         "annotations": [{"label": pred["label"], "is_ai": True, "confidence": conf}]
                     })
-                elif req.task_type == 'detection':
+                elif prediction_mode == PREDICTION_DETECTION:
                     pred_list = adapter.predict_detection(img_path)
 
                     # 委托给 active_evaluator 进行边界框决策边界的高斯不确定度评分
@@ -170,6 +178,8 @@ def run_auto_prelabel_task(config: ConfigManager, db: DBManager, req: AutoPrelab
                         "annotation_type": 'detection',
                         "annotations": filtered
                     })
+                else:
+                    raise ValueError(f"Unsupported pre-label prediction mode for task type: {req.task_type}")
 
                 # 将主动学习评估得分即时入库
                 db.update_image_uncertainty(img_id, uncertainty)

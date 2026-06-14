@@ -73,7 +73,7 @@ export default function ConsensusDiagnosticsHUD({ imageId, showToast, onResolveC
       });
       const data = await res.json();
       if (res.ok) {
-        showToast(`🎯 已成功物理回滚至历史版本 v${version}！`, "success");
+        showToast(`已回滚至历史版本 v${version}`, "success");
         loadConsensusData();
         if (onResolveConsensus) onResolveConsensus();
       } else {
@@ -95,7 +95,7 @@ export default function ConsensusDiagnosticsHUD({ imageId, showToast, onResolveC
       const username = localStorage.getItem('labeler_username') || 'admin';
       const res = await apiService.resolveImageConsensus(imageId, type, selectedV1, selectedV2, strategy, username);
       if (res && res.status === 'success') {
-        showToast(`⚖️ 管理员共识仲裁成功！策略 '${strategy}' 已物理写入新版本 v${res.resolved_count}！`, "success");
+        showToast(`管理员共识仲裁成功，策略 '${strategy}' 已写入新版本 v${res.resolved_count}`, "success");
         loadConsensusData();
         if (onResolveConsensus) onResolveConsensus();
       }
@@ -117,7 +117,7 @@ export default function ConsensusDiagnosticsHUD({ imageId, showToast, onResolveC
         borderRadius: '12px',
         padding: '12px 15px',
         color: '#fff',
-        boxShadow: '0 8px 32px 0 rgba(0, 0, 0, 0.4), 0 0 15px 0 rgba(16, 185, 129, 0.08)',
+        boxShadow: 'var(--shadow-sm)',
         backdropFilter: 'blur(10px)',
         fontFamily: '"Outfit", "Inter", sans-serif'
       }}
@@ -131,7 +131,7 @@ export default function ConsensusDiagnosticsHUD({ imageId, showToast, onResolveC
           alignItems: 'center',
           cursor: 'pointer',
           userSelect: 'none',
-          fontFamily: 'Orbitron, monospace'
+          fontFamily: '"Outfit", "Inter", sans-serif'
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -141,10 +141,10 @@ export default function ConsensusDiagnosticsHUD({ imageId, showToast, onResolveC
             height: '6px',
             borderRadius: '50%',
             backgroundColor: '#10b981',
-            boxShadow: '0 0 8px #10b981'
+            boxShadow: 'none'
           }}></span>
           <span style={{ fontSize: '11px', fontWeight: 'bold', color: '#34d399', letterSpacing: '0.6px' }}>
-            ⚖️ 多人协同标注版本控制与共识仲裁大盘
+            多人协同标注版本控制与共识仲裁
           </span>
         </div>
         <button
@@ -161,20 +161,20 @@ export default function ConsensusDiagnosticsHUD({ imageId, showToast, onResolveC
             fontFamily: 'monospace'
           }}
         >
-          {isExpanded ? '[-] 折叠' : '[+] 展开'}
+          {isExpanded ? '折叠' : '展开'}
         </button>
       </div>
 
       {isExpanded && (
         <div style={{ marginTop: '12px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
           <div style={{ fontSize: '9px', color: 'rgba(255,255,255,0.45)', lineHeight: '1.3', background: 'rgba(255,255,255,0.01)', padding: '5px 8px', borderRadius: '4px', border: '1px solid rgba(255,255,255,0.03)' }}>
-            💡 <b>多人协同共识大盘</b>：展示不同标定人员或 AI 生成的标注版本树。当存在冲突时（如 IoU 偏差过低），可一键发起“管理员物理仲裁”进行框融合或覆盖。
+            <b>多人协同共识大盘</b>：展示不同标定人员或 AI 生成的标注版本树。当存在冲突时（如 IoU 偏差过低），可一键发起“管理员物理仲裁”进行框融合或覆盖。
           </div>
 
           <div style={{ display: 'flex', gap: '15px', width: '100%', minHeight: '160px' }}>
             {/* 左侧：版本树与回滚链 */}
             <div style={{ flex: '1.2', borderRight: '1px solid rgba(255,255,255,0.08)', paddingRight: '15px' }}>
-              <div style={{ fontSize: '10px', color: '#10b981', fontWeight: 'bold', marginBottom: '8px', fontFamily: 'Orbitron' }}>
+              <div style={{ fontSize: '10px', color: '#10b981', fontWeight: 'bold', marginBottom: '8px', fontFamily: '"Outfit", "Inter", sans-serif' }}>
                 📜 历史标注版本链树
               </div>
               {loading ? (
@@ -225,8 +225,8 @@ export default function ConsensusDiagnosticsHUD({ imageId, showToast, onResolveC
 
             {/* 右侧：多人共识 IoU 冲突评估与管理员决策 */}
             <div style={{ flex: '1', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-              <div style={{ fontSize: '10px', color: '#10b981', fontWeight: 'bold', fontFamily: 'Orbitron' }}>
-                ⚖️ 管理员共识裁决仲裁
+              <div style={{ fontSize: '10px', color: '#10b981', fontWeight: 'bold', fontFamily: '"Outfit", "Inter", sans-serif' }}>
+                管理员共识裁决仲裁
               </div>
 
               {consensus ? (

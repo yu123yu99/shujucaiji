@@ -123,7 +123,7 @@ export default function ActiveLearningHUD({ showToast }) {
 
     // 坐标轴标签文本
     ctx.fillStyle = 'rgba(255, 255, 255, 0.4)';
-    ctx.font = '8px Orbitron, sans-serif';
+    ctx.font = '8px Inter, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText("多样性特征 (BK-Tree X 轴)", W / 2, H - 8);
     ctx.save();
@@ -254,7 +254,7 @@ export default function ActiveLearningHUD({ showToast }) {
         max_candidates: weights.max_candidates
       };
       await apiService.saveActiveLearningSettings(payload);
-      showToast("🎯 主动学习调权参数已成功物理写入全局 config.yaml！", "success");
+      showToast("主动学习调权参数已写入全局配置", "success");
     } catch (err) {
       showToast(`保存失败: ${err.message}`, "error");
     } finally {
@@ -272,7 +272,7 @@ export default function ActiveLearningHUD({ showToast }) {
         borderRadius: '8px',
         padding: '12px 15px',
         color: '#fff',
-        boxShadow: '0 14px 34px rgba(0, 0, 0, 0.30)',
+        boxShadow: 'var(--shadow-sm)',
         backdropFilter: 'blur(10px)',
         fontFamily: '"Outfit", "Inter", sans-serif'
       }}
@@ -286,7 +286,7 @@ export default function ActiveLearningHUD({ showToast }) {
           alignItems: 'center',
           cursor: 'pointer',
           userSelect: 'none',
-          fontFamily: 'Orbitron, monospace'
+          fontFamily: '"Outfit", "Inter", sans-serif'
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -296,10 +296,10 @@ export default function ActiveLearningHUD({ showToast }) {
             height: '6px',
             borderRadius: '50%',
             backgroundColor: '#5eead4',
-            boxShadow: '0 0 8px rgba(94, 234, 212, 0.24)'
+            boxShadow: 'none'
           }}></span>
           <span style={{ fontSize: '11px', fontWeight: '700', color: '#dce7ef', letterSpacing: '0.2px' }}>
-            🛰️ 主动学习置信度与多样性聚类诊断大盘
+            主动学习置信度与多样性聚类诊断
           </span>
         </div>
         <button
@@ -316,7 +316,7 @@ export default function ActiveLearningHUD({ showToast }) {
             fontFamily: 'monospace'
           }}
         >
-          {isExpanded ? '[-] 折叠' : '[+] 展开'}
+          {isExpanded ? '折叠' : '展开'}
         </button>
       </div>
 
@@ -362,12 +362,12 @@ export default function ActiveLearningHUD({ showToast }) {
                   padding: '6px 10px',
                   fontSize: '9px',
                   color: '#fff',
-                  boxShadow: '0 4px 20px rgba(0,0,0,0.8)',
+                  boxShadow: 'var(--shadow-sm)',
                   pointerEvents: 'none',
                   lineHeight: '1.4'
                 }}>
                   <div style={{ color: '#9ee8dc', fontWeight: 'bold', borderBottom: '1px solid rgba(255,255,255,0.08)', paddingBottom: '3px', marginBottom: '4px' }}>
-                    🛰️ 样本数据诊断
+                    样本数据诊断
                   </div>
                   <b>图片名称:</b> {hoveredPoint.filename.substring(0, 15)}...<br />
                   <b>标注状态:</b> <span style={{ color: hoveredPoint.status === 'labeled' ? '#8bd9a8' : '#d9b86c' }}>{hoveredPoint.status === 'labeled' ? '已标注' : '未标注'}</span><br />
@@ -449,14 +449,14 @@ export default function ActiveLearningHUD({ showToast }) {
                   cursor: (saveLoading || loading) ? 'not-allowed' : 'pointer',
                   boxShadow: 'none',
                   transition: 'all 0.2s ease',
-                  fontFamily: 'Orbitron, monospace',
+                  fontFamily: '"Outfit", "Inter", sans-serif',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
                   gap: '6px'
                 }}
               >
-                <span>{saveLoading ? '正在写入 YAML...' : '🎯 写入 config.yaml 配置'}</span>
+                <span>{saveLoading ? '正在写入配置...' : '写入 config.yaml 配置'}</span>
               </button>
 
             </div>

@@ -1,0 +1,55 @@
+/* Active learning dashboard local visual polish */
+.active-learning-page {
+  color: var(--text-primary);
+}
+
+.active-learning-page .glass-panel {
+  background: rgba(8, 12, 17, 0.44);
+  border-color: rgba(148, 163, 184, 0.14);
+  box-shadow: none;
+}
+
+.active-learning-page .glass-panel:hover {
+  border-color: rgba(94, 234, 212, 0.24);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.18);
+}
+
+.active-learning-page canvas {
+  border-radius: var(--radius-sm);
+}
+
+.active-learning-page .active-learning-card {
+  min-width: 0;
+}
+
+.active-learning-page h2,
+.active-learning-page h3,
+.active-learning-page .processor-canvas-title {
+  color: var(--text-primary);
+  text-shadow: none;
+  letter-spacing: 0;
+}
+
+.active-learning-page [style*="Orbitron"] {
+  font-family: "Outfit", "Plus Jakarta Sans", sans-serif;
+}
+
+.active-learning-page [style*="box-shadow: 0 0"] {
+  box-shadow: none;
+}
+
+@media screen and (max-width: 768px) {
+  .active-learning-page .flex-row {
+    min-width: 0;
+  }
+
+  .active-learning-page > .flex-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .active-learning-page canvas {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 1 / 1;
+  }
+}

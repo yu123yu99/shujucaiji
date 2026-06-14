@@ -104,6 +104,13 @@ class ONNXModelAdapter(BaseModelAdapter):
         # 动态加载外部类名映射，杜绝脚本内部参数硬编码
         self.class_names = self.config.get("models.local.onnx.class_names", [])
 
+    def _get_static_template(self, template_key: str) -> Dict[str, Any]:
+        template = self.static_template.get(template_key)
+        if template:
+            return template
+
+        raise ValueError(f"Missing required configuration: models.local.fallback.static_template.{template_key}")
+
     def _preprocess(self, image_path_or_array) -> tuple:
         """
         通用的图像前处理：支持路径或图像 ndarray 数组。
@@ -199,7 +206,7 @@ class ONNXModelAdapter(BaseModelAdapter):
             raise ValueError(f"Model is initialized as {self.model_type}, but predict_classification was called.")
 
         # 从配置中获取静态预测兜底模板，绝对禁止硬编码
-        default_template = self.static_template.get("classification", {"label": "car", "confidence": 0.50})
+        default_template = self._get_static_template("classification")
 
         def _run_classification():
             self._check_and_adapt_concurrency()
@@ -241,7 +248,7 @@ class ONNXModelAdapter(BaseModelAdapter):
             raise ValueError(f"Model is initialized as {self.model_type}, but predict_detection was called.")
 
         # 从配置中获取静态预测兜底模板，绝对禁止硬编码
-        default_template = [self.static_template.get("detection", {"label": "car", "confidence": 0.50, "box": [0.1, 0.1, 0.9, 0.9]})]
+        default_template = [self._get_static_template("detection")]
 
         def _run_detection():
             self._check_and_adapt_concurrency()
@@ -294,18 +301,8 @@ class ONNXModelAdapter(BaseModelAdapter):
                 # 执行 OpenCV NMS 去重
                 indices = cv2.dnn.NMSBoxes(boxes, confidences, conf_threshold, nms_threshold)
 
-                # 优先从全局配置中加载动态类名列表，降级退避至默认 COCO 80 类，彻底避免脚本内硬编码
-                classes = self.class_names if self.class_names else [
-                    "person", "bicycle", "car", "motorcycle", "airplane", "bus", "train", "truck", "boat", "traffic light",
-                    "fire hydrant", "stop sign", "parking meter", "bench", "bird", "cat", "dog", "horse", "sheep", "cow",
-                    "elephant", "bear", "zebra", "giraffe", "backpack", "umbrella", "handbag", "tie", "suitcase", "frisbee",
-                    "skis", "snowboard", "sports ball", "kite", "baseball bat", "baseball glove", "skateboard", "surfboard",
-                    "tennis racket", "bottle", "wine glass", "cup", "fork", "knife", "spoon", "bowl", "banana", "apple",
-                    "sandwich", "orange", "broccoli", "carrot", "hot dog", "pizza", "donut", "cake", "chair", "couch",
-                    "potted plant", "bed", "dining table", "toilet", "tv", "laptop", "mouse", "remote", "keyboard", "cell phone",
-                    "microwave", "oven", "toaster", "sink", "refrigerator", "book", "clock", "vase", "scissors", "teddy bear",
-                    "hair drier", "toothbrush"
-                ]
+                # 类名必须来自配置；若配置缺失，按模型输出维度生成中性的 class_N 标签。
+                classes = self.class_names if self.class_names else [f"class_{idx}" for idx in range(num_classes)]
 
                 detections = []
                 if len(indices) > 0:

@@ -4,20 +4,19 @@ export function SeqLockDiagnosticsHUD({ shmDiag }) {
     <div style={{
       marginTop: '12px',
       padding: '12px 15px',
-      background: 'rgba(5, 7, 12, 0.95)',
-      border: '1.5px solid rgba(16, 185, 129, 0.25)',
+      background: 'rgba(8, 12, 17, 0.62)',
+      border: '1px solid rgba(148, 163, 184, 0.14)',
       borderRadius: '10px',
-      boxShadow: '0 0 15px rgba(16, 185, 129, 0.08)'
+      boxShadow: 'var(--shadow-sm)'
     }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '11px', color: 'var(--accent-color)', letterSpacing: '0.5px', fontWeight: 'bold', borderBottom: '1px solid rgba(255,255,255,0.06)', paddingBottom: '5px', marginBottom: '8px', fontFamily: 'Orbitron, monospace' }}>
-        <span>⚡ SEQLOCK CONCURRENT ENGINE HUD | 顺序锁排重诊断</span>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '11px', color: 'var(--accent-color)', fontWeight: 'bold', borderBottom: '1px solid rgba(255,255,255,0.06)', paddingBottom: '5px', marginBottom: '8px' }}>
+        <span>顺序锁排重诊断</span>
         <span style={{
           display: 'inline-block',
           width: '6px',
           height: '6px',
           borderRadius: '50%',
           backgroundColor: shmDiag.is_writing ? '#f59e0b' : 'var(--accent-color)',
-          boxShadow: shmDiag.is_writing ? '0 0 8px #f59e0b' : '0 0 8px var(--accent-color)',
           transition: 'all 0.3s'
         }}></span>
       </div>

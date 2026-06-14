@@ -70,14 +70,14 @@ test('normalizes drawn canvas rectangles as backend bbox order', () => {
 
 test('builds static canvas cache keys from annotation content', () => {
   const first = buildAnnotationStaticKey([
-    { label: 'car', box: [0.1, 0.2, 0.3, 0.4], polygon: null, is_ai: false, confidence: 1 }
+    { label: 'object', box: [0.1, 0.2, 0.3, 0.4], polygon: null, is_ai: false, confidence: 1 }
   ]);
   const second = buildAnnotationStaticKey([
-    { label: 'car', box: [0.2, 0.2, 0.3, 0.4], polygon: null, is_ai: false, confidence: 1 }
+    { label: 'object', box: [0.2, 0.2, 0.3, 0.4], polygon: null, is_ai: false, confidence: 1 }
   ]);
 
   assert.notEqual(first, second);
   assert.equal(first, buildAnnotationStaticKey([
-    { label: 'car', box: [0.1, 0.2, 0.3, 0.4], polygon: null, is_ai: false, confidence: 1 }
+    { label: 'object', box: [0.1, 0.2, 0.3, 0.4], polygon: null, is_ai: false, confidence: 1 }
   ]));
 });

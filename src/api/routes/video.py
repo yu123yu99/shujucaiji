@@ -520,7 +520,7 @@ class FrameImportRequest(BaseModel):
     sample_rate: float = 1.0       # 每秒抽样几帧
     method: str = "fps"            # fps or motion
     motion_threshold: float = 5.0  # 动能突变百分比阈值
-    auto_prelabel: bool = True     # 是否启用 YOLO 自动预标定
+    auto_prelabel: bool = True     # 是否启用配置的检测模型自动预标注
 
 @router.post("/import-frames")
 async def import_frames(req: FrameImportRequest, request: Request):

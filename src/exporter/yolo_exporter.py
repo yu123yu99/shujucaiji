@@ -1,6 +1,5 @@
 import os
 import shutil
-import tempfile
 import zipfile
 from src.exporter.base_exporter import BaseDatasetExporter
 
@@ -11,7 +10,7 @@ class YoloDatasetExporter(BaseDatasetExporter):
     """
     
     def export(self) -> str:
-        temp_dir = tempfile.mkdtemp()
+        temp_dir = self._make_temp_export_dir("yolo")
         yolo_dir = os.path.join(temp_dir, "yolo_export")
         images_dir = os.path.join(yolo_dir, "images")
         labels_dir = os.path.join(yolo_dir, "labels")

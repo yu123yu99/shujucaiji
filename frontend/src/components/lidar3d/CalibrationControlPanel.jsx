@@ -6,7 +6,7 @@ export function CalibrationControlPanel({
   return (
     <div className="glass-panel" style={{ padding: '12px', marginBottom: '12px', border: '1px dashed rgba(34, 211, 238, 0.4)', borderRadius: '8px', background: 'rgba(6, 8, 13, 0.6)', backdropFilter: 'blur(8px)' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-        <span style={{ fontSize: '11px', color: '#8db7e8', fontWeight: 'bold' }}>📐 标定外参/内参目视半自动微调 (HUD Extrinsic/Intrinsic Calibration)</span>
+        <span style={{ fontSize: '11px', color: '#8db7e8', fontWeight: 'bold' }}>相机投影标定参数</span>
         <button
           type="button"
           className="btn-premium-action"

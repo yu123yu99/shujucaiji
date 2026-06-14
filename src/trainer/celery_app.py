@@ -447,12 +447,19 @@ if celery_app is not None:
         # 动态导入，避免 Worker 进程全局初始化时的循环依赖
         from src.config.config_manager import ConfigManager
         from src.config.file_lock import CrossPlatformFileLock
+        from src.config.model_roles import resolve_finetune_model_defaults
         from src.trainer.fine_tuner import ClassificationFineTuner
         from src.trainer.detection_tuner import DetectionFineTuner
         from src.inference.pytorch_adapter import PyTorchModelAdapter
 
         config = get_runtime_config()
         db = get_runtime_db()
+        model_path, backbone = resolve_finetune_model_defaults(
+            config,
+            task_type or "classification",
+            model_path,
+            backbone,
+        )
 
         # 1. 物理加锁，保证独占显卡
         gpu_lock_path = config.get("training.gpu_lock_file", "data/locks/finetune.lock")
@@ -512,13 +519,22 @@ if celery_app is not None:
             req = DummyRequest()
 
             # 3. 运行微调并触发 ONNX 导出
-            if task_type in ["detection", "segmentation"]:
+            from src.config.annotation_tasks import (
+                FINETUNE_TRAINER_CLASSIFICATION,
+                FINETUNE_TRAINER_DETECTION,
+                get_finetune_trainer_mode,
+            )
+
+            trainer_mode = get_finetune_trainer_mode(task_type)
+            if trainer_mode == FINETUNE_TRAINER_DETECTION:
                 tuner = DetectionFineTuner(config, device=device)
                 save_path = tuner.tune_from_db(db, req, on_epoch_end=on_epoch_end)
-            else:
+            elif trainer_mode == FINETUNE_TRAINER_CLASSIFICATION:
                 adapter = PyTorchModelAdapter(config, model_path=model_path, backbone=backbone, model_type="classification")
                 tuner = ClassificationFineTuner(config, model=adapter.model, device=device)
                 save_path = tuner.tune_from_db(db, req, on_epoch_end=on_epoch_end)
+            else:
+                raise ValueError(f"Unknown or unsupported fine-tuning task type: {task_type}")
 
             write_training_status({
                 "status": "completed",

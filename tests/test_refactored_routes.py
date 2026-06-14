@@ -5,10 +5,10 @@
 """
 import os
 import shutil
-import tempfile
 import pytest
 import json
 import hashlib
+import uuid
 from unittest.mock import MagicMock
 import src.processor.cleanup_worker
 
@@ -17,11 +17,16 @@ src.processor.cleanup_worker.start_cleanup_worker = MagicMock()
 
 # 2. 内存热注入干预 ConfigManager 单例，强行将导入 main.py 时的 DB 重定向为测试库并熔断清理机制
 from src.config.config_manager import ConfigManager
-TEST_DATA_DIR = tempfile.mkdtemp(prefix="shujucaiji_route_")
+TEST_TEMP_ROOT = os.path.abspath(os.path.join(".tmp", "pytest"))
+os.makedirs(TEST_TEMP_ROOT, exist_ok=True)
+TEST_DATA_DIR = os.path.join(TEST_TEMP_ROOT, f"refactored_routes_{uuid.uuid4().hex}")
 os.makedirs(TEST_DATA_DIR, exist_ok=True)
 
 cfg = ConfigManager()
+cfg.set("database.db_type", "sqlite")
 cfg.set("database.sqlite_path", os.path.join(TEST_DATA_DIR, "test_route_database.db"))
+cfg.set("database.journal_mode", "OFF")
+cfg.set("database.sqlite_journal_fallback_mode", "OFF")
 cfg.set("storage.temp_upload_dir", os.path.join(TEST_DATA_DIR, "temp_uploads"))
 cfg.set("storage.raw_data_dir", os.path.join(TEST_DATA_DIR, "raw"))
 cfg.set("storage.model_dir", os.path.join(TEST_DATA_DIR, "models"))
@@ -41,7 +46,10 @@ def setup_test_environment():
     config = ConfigManager(TEST_CONFIG_PATH)
     os.makedirs(TEST_DATA_DIR, exist_ok=True)
     # 隔离测试数据库
+    config.set("database.db_type", "sqlite")
     config.set("database.sqlite_path", os.path.join(TEST_DATA_DIR, "test_route_database.db"))
+    config.set("database.journal_mode", "OFF")
+    config.set("database.sqlite_journal_fallback_mode", "OFF")
     config.set("storage.temp_upload_dir", os.path.join(TEST_DATA_DIR, "temp_uploads"))
     config.set("storage.raw_data_dir", os.path.join(TEST_DATA_DIR, "raw"))
     config.set("storage.model_dir", os.path.join(TEST_DATA_DIR, "models"))
@@ -435,6 +443,77 @@ def test_traditional_model_upload(client):
 # 2. 重构的 dataset.py 路由测试
 # ==========================================
 
+def test_crawl_route_reports_robots_blocker(client, monkeypatch):
+    from src.api.routes import crawler as crawler_route
+
+    class BlockedCrawler:
+        def __init__(self, _config):
+            pass
+
+        def crawl_with_diagnostics(self, _url):
+            return {
+                "saved_paths": [],
+                "diagnostics": {
+                    "status": "blocked",
+                    "stage": "robots",
+                    "message": "robots.txt disallows this crawler path.",
+                    "robots_allowed": False,
+                },
+            }
+
+    monkeypatch.setattr(crawler_route, "GeneralImageCrawler", BlockedCrawler)
+
+    resp = client.post("/api/crawl", json={"url": "https://example.com/private/gallery"})
+
+    assert resp.status_code == 400
+    detail = resp.json()["detail"]
+    assert detail["message"] == "robots.txt disallows this crawler path."
+    assert detail["diagnostics"]["stage"] == "robots"
+    assert detail["diagnostics"]["robots_allowed"] is False
+
+
+def test_export_route_blocks_unready_dataset(client):
+    resp_start = client.get("/api/export-dataset?format=imagenet")
+
+    assert resp_start.status_code == 400
+    detail = resp_start.json()["detail"]
+    assert detail["message"] == "Export dataset is not ready."
+    assert detail["readiness"]["format"] == "imagenet"
+    assert detail["readiness"]["ready"] is False
+    assert detail["readiness"]["usable_images"] == 0
+
+
+def test_process_image_imports_processed_output_as_labelable_asset(client):
+    from PIL import Image
+
+    filename = f"process_source_{uuid.uuid4().hex[:8]}.png"
+    image_path = os.path.join(TEST_DATA_DIR, filename)
+    Image.new("RGB", (24, 18), (20, 90, 180)).save(image_path)
+    source_id = app.state.db.add_image(filename, image_path)
+
+    resp = client.post(
+        "/api/process",
+        json={
+            "image_id": source_id,
+            "pipeline_configs": [
+                {"type": "gaussian_blur", "params": {"kernel_size": 3, "sigma": 0.5}},
+            ],
+        },
+    )
+
+    assert resp.status_code == 200
+    payload = resp.json()
+    assert payload["status"] == "success"
+    assert payload["processed_image_id"] != source_id
+    assert payload["processed_image_path"]
+    assert os.path.exists(payload["processed_image_path"])
+
+    processed_image = app.state.db.get_image_by_id(payload["processed_image_id"])
+    assert processed_image["filename"].startswith("proc_")
+    assert processed_image["local_path"] == os.path.abspath(payload["processed_image_path"])
+    assert processed_image["status"] == "unlabeled"
+
+
 def test_dataset_classes_and_export(client):
     """测试类别名查询、异步打包导出全生命周期接口以及下载"""
     # 1. 获取标注类别列表
@@ -445,6 +524,18 @@ def test_dataset_classes_and_export(client):
     # 2. 发起无效格式的打包，应该抛出 400
     resp_err = client.get("/api/export-dataset?format=invalid_fmt")
     assert resp_err.status_code == 400
+
+    from PIL import Image
+
+    filename = f"route_export_yolo_{uuid.uuid4().hex[:8]}.png"
+    image_path = os.path.join(TEST_DATA_DIR, filename)
+    Image.new("RGB", (32, 24), (12, 80, 160)).save(image_path)
+    image_id = app.state.db.add_image(filename, image_path)
+    app.state.db.save_annotations(
+        image_id,
+        "detection",
+        [{"label": "route_export_label", "box": [0.1, 0.2, 0.8, 0.9]}],
+    )
 
     # 3. 异步启动导出 YOLO 格式数据集任务
     resp_start = client.get("/api/export-dataset?format=yolo")
@@ -543,10 +634,70 @@ def test_imagenet_export_writes_class_directories(client):
 
 
 def test_imagenet_export_route_is_allowed(client):
+    from PIL import Image
+
+    filename = f"route_export_imagenet_{uuid.uuid4().hex[:8]}.png"
+    image_path = os.path.join(TEST_DATA_DIR, filename)
+    Image.new("RGB", (16, 16), (30, 120, 210)).save(image_path)
+    image_id = app.state.db.add_image(filename, image_path)
+    app.state.db.save_annotations(
+        image_id,
+        "classification",
+        [{"label": "route_export_class", "confidence": 1.0}],
+    )
+
     resp_start = client.get("/api/export-dataset?format=imagenet")
 
     assert resp_start.status_code == 200
     assert resp_start.json()["status"] == "success"
+
+
+def test_nuscenes_export_route_is_allowed(client):
+    from PIL import Image
+
+    filename = f"route_export_nuscenes_{uuid.uuid4().hex[:8]}.png"
+    image_path = os.path.join(TEST_DATA_DIR, filename)
+    Image.new("RGB", (32, 24), (12, 80, 160)).save(image_path)
+    image_id = app.state.db.add_image(filename, image_path)
+    app.state.db.save_annotations(
+        image_id,
+        "detection",
+        [{"label": "route_export_3d_seed", "box": [0.1, 0.2, 0.8, 0.9]}],
+    )
+
+    resp_start = client.get("/api/export-dataset?format=nuscenes")
+
+    assert resp_start.status_code == 200
+    assert resp_start.json()["status"] == "success"
+
+
+def test_export_readiness_route_reports_imagenet_samples(client):
+    from PIL import Image
+
+    filename = f"readiness_imagenet_{uuid.uuid4().hex[:8]}.png"
+    image_path = os.path.join(TEST_DATA_DIR, filename)
+    Image.new("RGB", (16, 16), (30, 120, 210)).save(image_path)
+    image_id = app.state.db.add_image(filename, image_path)
+    app.state.db.save_annotations(
+        image_id,
+        "classification",
+        [{"label": "readiness_class", "confidence": 1.0}],
+    )
+
+    resp = client.get("/api/export-dataset/readiness?format=imagenet")
+
+    assert resp.status_code == 200
+    payload = resp.json()
+    assert payload["format"] == "imagenet"
+    assert payload["ready"] is True
+    assert payload["usable_images"] >= 1
+    assert payload["class_distribution"]["readiness_class"] >= 1
+
+
+def test_export_readiness_route_rejects_invalid_format(client):
+    resp = client.get("/api/export-dataset/readiness?format=invalid_fmt")
+
+    assert resp.status_code == 400
 
 
 def test_export_download_rejects_zip_path_outside_export_dir(client):

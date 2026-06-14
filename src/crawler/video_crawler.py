@@ -7,7 +7,10 @@ from urllib.parse import urljoin, urlparse
 from typing import List
 from src.config.config_manager import ConfigManager
 from src.crawler.base_crawler import BaseCrawler
+from src.crawler.browser_renderer import BrowserRendererUnavailable, PlaywrightBrowserRenderer
 from src.crawler.m3u8_downloader import M3U8Downloader
+from src.crawler.media_url_extractor import collect_attr_urls, filter_urls_by_extensions, to_http_url, unique_preserving_order
+from src.crawler.robots_policy import RobotsComplianceChecker
 from src.security.http_client import SafeHttpClient, iter_content_limited, read_text_limited
 
 class GeneralVideoCrawler(BaseCrawler):
@@ -27,6 +30,8 @@ class GeneralVideoCrawler(BaseCrawler):
         self.retry_backoff_factor = self.config.get("crawler.retry_backoff_factor", 2.0)
         self.retry_initial_delay = self.config.get("crawler.retry_initial_delay", 1.0)
         self.http_client = SafeHttpClient(self.config)
+        self.robots_checker = RobotsComplianceChecker(self.config, self.http_client)
+        self.browser_renderer = PlaywrightBrowserRenderer(self.config)
         self.max_html_bytes = int(self.config.get("crawler.security.max_html_bytes"))
         self.max_video_bytes = int(self.config.get("crawler.security.max_video_bytes"))
 
@@ -88,6 +93,77 @@ class GeneralVideoCrawler(BaseCrawler):
                 saved_paths.append(local_path)
 
         return saved_paths
+
+    def _browser_fallback_enabled(self) -> bool:
+        return bool(self.config.get("crawler.browser_fallback.enabled", False))
+
+    def _crawl_browser_candidates(self, url: str, save_dir: str = None) -> List[str]:
+        if not self._browser_fallback_enabled():
+            return []
+        if not save_dir:
+            save_dir = self.config.get("storage.raw_data_dir", "data/raw")
+
+        rendered = self.browser_renderer.render(url)
+        candidates = []
+        candidates.extend(self._extract_video_urls(url, rendered.get("html", "")))
+        candidates.extend(filter_urls_by_extensions(
+            rendered.get("resource_urls", []),
+            self.allowed_extensions,
+        ))
+
+        saved_paths = []
+        for index, video_url in enumerate(unique_preserving_order(candidates)):
+            if index > 0:
+                self._delay_with_jitter()
+            local_path = self._download_video(video_url, save_dir)
+            if local_path:
+                saved_paths.append(local_path)
+        return saved_paths
+
+    def crawl_with_diagnostics(self, url: str, save_dir: str = None) -> dict:
+        robots_result = self.robots_checker.evaluate(url)
+        if not robots_result.get("allowed"):
+            return {
+                "saved_paths": [],
+                "diagnostics": {
+                    "status": "blocked",
+                    "stage": robots_result.get("stage", "robots"),
+                    "message": robots_result.get("message"),
+                    "robots_allowed": False,
+                    "robots_url": robots_result.get("robots_url"),
+                },
+            }
+
+        saved_paths = self.crawl(url, save_dir)
+        browser_fallback_used = False
+        browser_error = None
+        if not saved_paths and self._browser_fallback_enabled():
+            try:
+                saved_paths = self._crawl_browser_candidates(url, save_dir)
+                browser_fallback_used = True
+            except BrowserRendererUnavailable as exc:
+                browser_error = str(exc)
+        if saved_paths:
+            status = "success"
+            message = f"Downloaded {len(saved_paths)} video asset(s)."
+            stage = "browser" if browser_fallback_used else "download"
+        else:
+            status = "empty"
+            message = browser_error or "No downloadable video assets were found in the static page response."
+            stage = "browser" if browser_error else "extract"
+
+        return {
+            "saved_paths": saved_paths,
+            "diagnostics": {
+                "status": status,
+                "stage": stage,
+                "message": message,
+                "robots_allowed": bool(robots_result.get("robots_allowed", True)),
+                "robots_url": robots_result.get("robots_url"),
+                "saved_count": len(saved_paths),
+                "browser_fallback_used": browser_fallback_used,
+            },
+        }
 
     def _fetch_html(self, url: str) -> str:
         import random
@@ -158,7 +234,39 @@ class GeneralVideoCrawler(BaseCrawler):
                     if ext.lower() in self.allowed_extensions:
                         video_urls.add(full_url)
 
-        return list(video_urls)
+        for video in soup.find_all('video'):
+            for url in collect_attr_urls(base_url, video, ("data-src", "data-original-src")):
+                video_urls.add(url)
+
+        for source in soup.find_all('source'):
+            for url in collect_attr_urls(base_url, source, ("data-src", "data-original-src")):
+                parsed = urlparse(url)
+                _, ext = os.path.splitext(parsed.path)
+                type_attr = source.get('type', '')
+                if (
+                    ext.lower() in self.allowed_extensions
+                    or 'video' in type_attr.lower()
+                    or 'mpegurl' in type_attr.lower()
+                ):
+                    video_urls.add(url)
+
+        for meta in soup.find_all('meta'):
+            key = (meta.get("property") or meta.get("name") or "").lower()
+            if key in {
+                "og:video",
+                "og:video:url",
+                "og:video:secure_url",
+                "twitter:player:stream",
+            }:
+                url = to_http_url(base_url, meta.get("content"))
+                if not url:
+                    continue
+                parsed = urlparse(url)
+                _, ext = os.path.splitext(parsed.path)
+                if ext.lower() in self.allowed_extensions:
+                    video_urls.add(url)
+
+        return unique_preserving_order(video_urls)
 
     def _download_video(self, video_url: str, save_dir: str) -> str:
         import random

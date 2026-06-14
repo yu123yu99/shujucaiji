@@ -111,6 +111,13 @@ def _metadata_path(temp_dir: Path) -> Path:
     return temp_dir / UPLOAD_METADATA_FILENAME
 
 
+def _safe_unlink(path: Path) -> None:
+    try:
+        path.unlink()
+    except OSError:
+        pass
+
+
 def _write_upload_metadata(temp_dir: Path, req: "UploadInitRequest", safe_filename: str, chunk_size: int) -> None:
     metadata = {
         "filename": safe_filename,
@@ -120,9 +127,23 @@ def _write_upload_metadata(temp_dir: Path, req: "UploadInitRequest", safe_filena
         "chunk_size": chunk_size,
     }
     temp_path = temp_dir / f"{UPLOAD_METADATA_FILENAME}.tmp"
+    metadata_path = _metadata_path(temp_dir)
     with open(temp_path, "w", encoding="utf-8") as handle:
         json.dump(metadata, handle, ensure_ascii=False)
-    os.replace(temp_path, _metadata_path(temp_dir))
+    try:
+        os.replace(temp_path, metadata_path)
+    except PermissionError:
+        with open(metadata_path, "w", encoding="utf-8") as handle:
+            json.dump(metadata, handle, ensure_ascii=False)
+        _safe_unlink(temp_path)
+
+
+def _commit_upload_file(temp_path: Path, target_path: Path) -> None:
+    try:
+        os.replace(temp_path, target_path)
+    except PermissionError:
+        shutil.copyfile(temp_path, target_path)
+        _safe_unlink(temp_path)
 
 
 def _read_upload_metadata(temp_dir: Path) -> dict:
@@ -332,7 +353,7 @@ async def complete_chunk_upload(req: UploadCompleteRequest, request: Request):
         if not _file_matches_fingerprint(temp_target_path, total_size, file_fingerprint, config):
             raise HTTPException(status_code=400, detail="Merged file fingerprint does not match upload metadata.")
 
-        os.replace(temp_target_path, target_path)
+        _commit_upload_file(temp_target_path, target_path)
 
         # 拼接成功后，擦除临时目录
         shutil.rmtree(temp_dir, ignore_errors=True)
@@ -369,11 +390,11 @@ async def complete_chunk_upload(req: UploadCompleteRequest, request: Request):
         return payload
     except HTTPException:
         if temp_target_path.exists():
-            temp_target_path.unlink()
+            _safe_unlink(temp_target_path)
         raise
     except Exception as e:
         if temp_target_path.exists():
-            temp_target_path.unlink()
+            _safe_unlink(temp_target_path)
         raise HTTPException(status_code=500, detail=f"Failed to merge chunks: {str(e)}")
 
 @router.post("/upload-model", dependencies=[Depends(require_admin_access)])

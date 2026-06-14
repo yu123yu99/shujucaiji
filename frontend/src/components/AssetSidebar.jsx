@@ -12,6 +12,10 @@ export default function AssetSidebar({
   setBboxes,
   showToast,
   handleExport,
+  exportReadinessMap = {},
+  exportReadinessLoading = false,
+  exportReadinessError = '',
+  onRefreshExportReadiness,
   minConfidence = 0.0,
   setMinConfidence,
   onClearLowConfAI,
@@ -25,10 +29,20 @@ export default function AssetSidebar({
   setShowConsensusOverlay,
   onResolveConsensus
 }) {
+  const exportFormats = [
+    { key: 'coco', label: 'COCO' },
+    { key: 'yolo', label: 'YOLO' },
+    { key: 'imagenet', label: 'ImageNet' }
+  ];
+
+  const firstReadinessMessage = exportFormats
+    .map(({ key }) => exportReadinessMap?.[key])
+    .flatMap(report => report?.blockers?.length ? report.blockers : report?.warnings || [])
+    .find(Boolean);
 
   return (
-    <div className="double-bezel-outer">
-      <div className="double-bezel-inner sidebar-panel">
+    <div className={`double-bezel-outer labeler-asset-sidebar-shell ${taskType === '3d_lidar' ? 'is-3d' : ''}`}>
+      <div className="double-bezel-inner sidebar-panel labeler-asset-sidebar-panel">
         <h3 className="labeler-title">已存标注资产</h3>
 
         {taskType !== 'classification' && bboxes.some(b => b.is_ai) && (
@@ -153,7 +167,7 @@ export default function AssetSidebar({
                             gap: '2px'
                           }}
                         >
-                          🚀 3D估计
+                          3D 估计
                         </button>
                       )}
                       <button
@@ -193,13 +207,50 @@ export default function AssetSidebar({
           将图库中全部“已标注”样本自动切分为训练集/验证集，并生成标准化标签文件导出。
         </p>
 
+        <div className="labeler-export-readiness-panel">
+          <div className="labeler-export-readiness-header">
+            <span>导出预检</span>
+            <button
+              type="button"
+              className="btn-secondary labeler-export-readiness-refresh"
+              onClick={onRefreshExportReadiness}
+              disabled={exportReadinessLoading}
+            >
+              {exportReadinessLoading ? '检查中' : '重新检查'}
+            </button>
+          </div>
+          {exportReadinessError ? (
+            <p className="labeler-export-readiness-message is-error">{exportReadinessError}</p>
+          ) : firstReadinessMessage ? (
+            <p className="labeler-export-readiness-message">{firstReadinessMessage}</p>
+          ) : (
+            <p className="labeler-export-readiness-message">当前图库已完成导出可用性检查。</p>
+          )}
+          <div className="labeler-export-readiness-grid">
+            {exportFormats.map(({ key, label }) => {
+              const report = exportReadinessMap?.[key];
+              return (
+                <div
+                  key={key}
+                  className={`labeler-export-readiness-item ${report?.ready ? 'is-ready' : 'is-blocked'}`}
+                >
+                  <span>{label}</span>
+                  <strong>{report?.ready ? '可导出' : '待准备'}</strong>
+                  <small>{report ? `${report.usable_images} samples` : 'checking'}</small>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
         <div className="flex-column gap-10">
           <button
             type="button"
             onClick={() => handleExport('coco')}
+            disabled={exportReadinessMap?.coco && !exportReadinessMap.coco.ready}
             className="btn-premium-action labeler-export-btn"
           >
-            <span>📦 导出 COCO 实例分割</span>
+            <span>导出 COCO 实例分割</span>
             <span className="btn-icon-circle">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                 <polyline points="9 18 15 12 9 6"/>
@@ -209,9 +260,10 @@ export default function AssetSidebar({
           <button
             type="button"
             onClick={() => handleExport('yolo')}
+            disabled={exportReadinessMap?.yolo && !exportReadinessMap.yolo.ready}
             className="btn-premium-action labeler-export-btn"
           >
-            <span>🔥 导出 YOLO 目标检测</span>
+            <span>导出检测数据集（YOLO 格式）</span>
             <span className="btn-icon-circle">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                 <polyline points="9 18 15 12 9 6"/>
@@ -221,9 +273,10 @@ export default function AssetSidebar({
           <button
             type="button"
             onClick={() => handleExport('imagenet')}
+            disabled={exportReadinessMap?.imagenet && !exportReadinessMap.imagenet.ready}
             className="btn-premium-action labeler-export-btn"
           >
-            <span>📚 导出 ImageNet 分类集</span>
+            <span>导出 ImageNet 分类集</span>
             <span className="btn-icon-circle">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                 <polyline points="9 18 15 12 9 6"/>

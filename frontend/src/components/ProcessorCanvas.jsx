@@ -36,7 +36,7 @@ export default function ProcessorCanvas({
                 className="processor-video-preview-toggle-checkbox"
               />
               <label htmlFor="live_preview_toggle" className="processor-video-preview-toggle-label">
-                🚀 开启实时 AI 融合预览流
+                开启实时 AI 融合预览流
               </label>
             </div>
           )}
@@ -89,7 +89,7 @@ export default function ProcessorCanvas({
                         zIndex: 2
                       }}
                     />
-                    <div style={{ position: 'absolute', top: '12px', right: '12px', background: 'rgba(16, 185, 129, 0.18)', border: '1px solid rgba(16, 185, 129, 0.35)', padding: '4px 10px', borderRadius: '4px', fontSize: '9px', color: 'var(--accent-color)', textShadow: '0 0 6px rgba(16, 185, 129, 0.4)', zIndex: 3, letterSpacing: '0.08em', fontWeight: 600 }}>
+                    <div style={{ position: 'absolute', top: '12px', right: '12px', background: 'rgba(16, 185, 129, 0.14)', border: '1px solid rgba(16, 185, 129, 0.28)', padding: '4px 10px', borderRadius: '4px', fontSize: '9px', color: 'var(--accent-color)', zIndex: 3, letterSpacing: '0.08em', fontWeight: 600 }}>
                       PROCESSED
                     </div>
 
@@ -101,7 +101,7 @@ export default function ProcessorCanvas({
                       left: `${compareSliderVal}%`,
                       width: '1.5px',
                       background: 'var(--accent-color)',
-                      boxShadow: '0 0 12px var(--accent-color)',
+                      boxShadow: 'none',
                       zIndex: 4,
                       pointerEvents: 'none'
                     }}></div>
@@ -127,7 +127,7 @@ export default function ProcessorCanvas({
                       borderRadius: '50%',
                       background: '#0a0e17',
                       border: '1.5px solid var(--accent-color)',
-                      boxShadow: '0 0 15px rgba(16, 185, 129, 0.6), inset 0 1px 0 rgba(255,255,255,0.1)',
+                      boxShadow: 'var(--shadow-sm)',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
@@ -206,7 +206,7 @@ export default function ProcessorCanvas({
                     />
                     <div className="processor-live-error-panel">
                       <span>⚠️ 实时 AI 推理异常中断</span>
-                      <span className="processor-live-error-subtext">请检查所选 ONNX 模型是否属于 YOLO 目标检测类型</span>
+                      <span className="processor-live-error-subtext">请检查所选 ONNX 模型是否兼容检测输出格式</span>
                     </div>
                     <div className="processor-live-badge">
                       <span className="processor-live-badge-dot"></span>

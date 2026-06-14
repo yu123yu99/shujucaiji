@@ -26,7 +26,7 @@ export default function LidarCalibrationPanel({
       }}
     >
       <span style={{ fontSize: '12px', fontWeight: 'bold', color: '#8db7e8', display: 'flex', alignItems: 'center', gap: '6px' }}>
-        📐 相机与 3D 激光雷达传感器跨模态联合校准 (Camera-to-Lidar Calibration Matrix)
+        相机与 3D LiDAR 联合校准参数
       </span>
 
       <div className="flex-row gap-15" style={{ flexWrap: 'wrap', width: '100%' }}>
@@ -186,7 +186,7 @@ export default function LidarCalibrationPanel({
           className="btn-primary"
           style={{ padding: '6px 15px', fontSize: '11px', height: '28px', minWidth: '110px' }}
         >
-          {isSavingCalibration ? "保存中..." : "🎯 写入配置文件"}
+          {isSavingCalibration ? "保存中..." : "写入配置文件"}
         </button>
       </div>
     </div>

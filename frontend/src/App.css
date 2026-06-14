@@ -854,36 +854,32 @@
 
 /* 1. 硬件阻尼滑动条 (Range Slider) */
 .cyber-range-slider, .processor-param-slider {
-  -webkit-appearance: none !important;
+  -webkit-appearance: none;
   width: 100%;
-  height: 4px !important;
-  background: rgba(0, 0, 0, 0.6) !important;
-  border: 1px solid rgba(255, 255, 255, 0.02) !important;
+  height: 4px;
+  background: rgba(8, 12, 17, 0.62);
+  border: 1px solid rgba(148, 163, 184, 0.10);
   border-radius: 2px;
   outline: none;
-  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.7);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45);
 }
 
 .cyber-range-slider::-webkit-slider-thumb, .processor-param-slider::-webkit-slider-thumb {
-  -webkit-appearance: none !important;
-  width: 13px !important;
-  height: 13px !important;
-  border-radius: 3px !important;
-  background: var(--accent-color) !important;
-  border: 1px solid rgba(255, 255, 255, 0.25) !important;
+  -webkit-appearance: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 3px;
+  background: var(--accent-color);
+  border: 1px solid rgba(255, 255, 255, 0.25);
   cursor: pointer;
-  box-shadow:
-    0 0 10px rgba(16, 185, 129, 0.6),
-    inset 0 1px 0 rgba(255, 255, 255, 0.35) !important;
-  transition: transform var(--transition-fast), background-color var(--transition-fast) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  transition: transform var(--transition-fast), background-color var(--transition-fast);
 }
 
 .cyber-range-slider::-webkit-slider-thumb:hover, .processor-param-slider::-webkit-slider-thumb:hover {
-  transform: scale(1.2) !important;
-  background: var(--accent-hover) !important;
-  box-shadow:
-    0 0 15px rgba(16, 185, 129, 0.95),
-    inset 0 1px 0 rgba(255, 255, 255, 0.5) !important;
+  transform: scale(1.14);
+  background: var(--accent-hover);
+  box-shadow: var(--shadow-sm);
 }
 
 /* 2. 硬件拨码开关 (Cyber-Toggle Switch) */
@@ -1303,7 +1299,17 @@ body[data-performance="true"] .double-bezel-inner::before {
   display: none !important;
 }
 
-body[data-performance="true"] * {
+body[data-performance="true"] .glass-panel,
+body[data-performance="true"] .double-bezel-outer,
+body[data-performance="true"] .double-bezel-inner,
+body[data-performance="true"] .app-header,
+body[data-performance="true"] .btn-primary,
+body[data-performance="true"] .btn-secondary,
+body[data-performance="true"] .theme-toggle-btn,
+body[data-performance="true"] .perf-toggle-btn,
+body[data-performance="true"] .header-nav-btn,
+body[data-performance="true"] .shimmer-placeholder,
+body[data-performance="true"] .glow-border-active {
   text-shadow: none !important;
   box-shadow: none !important;
   transition: none !important;
@@ -1938,142 +1944,5 @@ textarea:focus {
 
   .header-nav-btn-icon {
     flex: 0 0 auto;
-  }
-}
-
-/* Professional industrial console refresh - phase 2 */
-.active-learning-page,
-.archive-dashboard-container {
-  color: var(--text-primary);
-}
-
-.active-learning-page .glass-panel,
-.archive-dashboard-container .glass-panel,
-.archive-dashboard-container .scatter-container,
-.crawler-container .image-card,
-.crawler-container .video-card {
-  background: var(--surface-raised);
-  border-color: rgba(148, 163, 184, 0.14);
-  box-shadow: var(--shadow-sm);
-}
-
-.active-learning-page .glass-panel:hover,
-.archive-dashboard-container .glass-panel:hover,
-.crawler-container .image-card:hover,
-.crawler-container .video-card:hover {
-  border-color: rgba(94, 234, 212, 0.26);
-  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.20);
-}
-
-.active-learning-page canvas,
-.archive-dashboard-container svg,
-.archive-dashboard-container img,
-.crawler-container img {
-  border-radius: var(--radius-sm);
-}
-
-.active-learning-page .active-learning-card {
-  min-width: 0;
-}
-
-.archive-dashboard-container .scatter-container {
-  background: linear-gradient(180deg, rgba(18, 25, 34, 0.98), rgba(10, 15, 21, 0.98));
-  padding: 18px;
-}
-
-.archive-dashboard-container h2,
-.archive-dashboard-container h3,
-.active-learning-page h2,
-.active-learning-page h3,
-.active-learning-page .processor-canvas-title {
-  color: var(--text-primary) !important;
-  text-shadow: none !important;
-  letter-spacing: 0 !important;
-}
-
-.archive-dashboard-container [style*="Orbitron"],
-.active-learning-page [style*="Orbitron"] {
-  font-family: "Outfit", "Plus Jakarta Sans", sans-serif !important;
-}
-
-.archive-dashboard-container [style*="box-shadow: 0 0"],
-.active-learning-page [style*="box-shadow: 0 0"] {
-  box-shadow: none !important;
-}
-
-.archive-dashboard-container .hud-stats-card {
-  border-left-width: 3px !important;
-}
-
-.archive-dashboard-container .hud-stats-card:hover {
-  transform: translateY(-1px);
-  box-shadow: var(--shadow-sm);
-}
-
-.crawler-container .resource-grid,
-.crawler-container .video-resource-grid {
-  gap: 14px;
-}
-
-.crawler-container .image-card {
-  border-radius: var(--radius-md) !important;
-  overflow: hidden;
-}
-
-.crawler-container .placeholder-card {
-  background: rgba(18, 25, 34, 0.72);
-  border: 1px dashed rgba(148, 163, 184, 0.16);
-}
-
-.crawler-container .lock-hud-badge {
-  background: rgba(239, 68, 68, 0.78) !important;
-  box-shadow: none !important;
-}
-
-.crawler-container .al-recommended-card {
-  border-color: rgba(217, 184, 108, 0.36) !important;
-  box-shadow: inset 0 0 0 1px rgba(217, 184, 108, 0.08) !important;
-}
-
-.crawler-container .toggle-switch-label {
-  color: var(--text-secondary) !important;
-  background: rgba(8, 12, 17, 0.46) !important;
-  border-color: rgba(148, 163, 184, 0.14) !important;
-}
-
-.keyboard-hud-panel,
-.health-hud-card,
-.model-logs-panel,
-.eval-matrix-container,
-.eval-pr-container {
-  box-shadow: var(--shadow-sm) !important;
-}
-
-@media screen and (max-width: 768px) {
-  .active-learning-page .flex-row,
-  .archive-dashboard-container .flex-row {
-    min-width: 0;
-  }
-
-  .active-learning-page > .flex-row,
-  .archive-dashboard-container form,
-  .archive-dashboard-container [style*="gridTemplateColumns"] {
-    grid-template-columns: minmax(0, 1fr) !important;
-  }
-
-  .active-learning-page canvas {
-    width: 100% !important;
-    height: auto !important;
-    aspect-ratio: 1 / 1;
-  }
-
-  .archive-dashboard-container .scatter-container {
-    padding: 12px;
-    overflow-x: auto;
-  }
-
-  .crawler-container .resource-grid,
-  .crawler-container .video-resource-grid {
-    grid-template-columns: minmax(0, 1fr) !important;
   }
 }

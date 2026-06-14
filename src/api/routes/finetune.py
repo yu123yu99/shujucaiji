@@ -33,6 +33,13 @@ from src.trainer.prelabel_dispatcher import (
     start_auto_prelabel_dispatcher,
     get_prelabel_status_dict
 )
+from src.config.annotation_tasks import (
+    PREDICTION_CLASSIFICATION,
+    PREDICTION_DETECTION,
+    get_prelabel_prediction_mode,
+)
+from src.config.model_roles import resolve_finetune_model_defaults
+from src.trainer.dataset_readiness import DatasetReadinessService
 
 router = APIRouter()
 websocket_router = APIRouter()
@@ -50,21 +57,26 @@ def get_websocket_config(websocket: WebSocket):
 class PredictRequest(BaseModel):
     image_id: int
     model_source: str  # 'api', 'onnx', 'pytorch'
-    task_type: str     # 'classification', 'detection'
+    task_type: str
     model_path: Optional[str] = None
     backbone: Optional[str] = None
     api_provider: Optional[str] = None
 
 class FineTuneRequest(BaseModel):
-    model_path: str       # 要微调的底座权重路径
-    backbone: str         # 骨架网络名，例如 'resnet50'
-    label_map: Dict[str, int] # 类别名称到整型ID的映射，例如: {"cat": 0, "dog": 1}
+    model_path: Optional[str] = None       # 要微调的底座权重路径
+    backbone: Optional[str] = None         # 骨架网络名，例如 'resnet50'
+    label_map: Dict[str, int]
     task_type: Optional[str] = "classification" # classification, detection, segmentation
     augment: Optional[bool] = False             # 一键自适应数据增强开关
     augment_factor: Optional[int] = 5           # 数据增强扩增倍数
     device: Optional[str] = None                # 指定运行的硬件设备，例如 'cuda:0'，若为空则由配置文件定义
 
 # --- 接口实现 ---
+
+class FineTuneReadinessRequest(BaseModel):
+    label_map: Dict[str, int]
+    task_type: Optional[str] = "classification"
+
 
 @router.post("/predict", dependencies=[Depends(heavy_rate_limiter)])
 async def predict_prelabel(req: PredictRequest, request: Request):
@@ -100,17 +112,29 @@ async def predict_prelabel(req: PredictRequest, request: Request):
         from src.inference.adapter_factory import ModelAdapterFactory
         adapter = pool.get_model(model_key, lambda: ModelAdapterFactory.get_adapter(req.model_source, config, req))
 
-        if req.task_type == 'classification':
+        prediction_mode = get_prelabel_prediction_mode(req.task_type)
+        if prediction_mode == PREDICTION_CLASSIFICATION:
             pred = adapter.predict_classification(image_path)
             return {"task_type": "classification", "result": pred}
-        elif req.task_type == 'detection':
+        elif prediction_mode == PREDICTION_DETECTION:
             pred = adapter.predict_detection(image_path)
             return {"task_type": "detection", "results": pred}
         else:
-            raise ValueError(f"Unknown task type: {req.task_type}")
+            raise ValueError(f"Unknown or unsupported prediction task type: {req.task_type}")
 
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Prediction failed: {str(e)}")
+
+
+@router.post("/finetune/readiness")
+async def get_finetune_readiness(req: FineTuneReadinessRequest, request: Request):
+    config = get_config(request)
+    db = get_db(request)
+    return DatasetReadinessService(config).evaluate(
+        db,
+        req.task_type or "classification",
+        req.label_map,
+    )
 
 
 @router.post("/finetune")
@@ -120,16 +144,45 @@ async def start_finetuning(req: FineTuneRequest, request: Request):
     """
     config = get_config(request)
     db = get_db(request)
+    readiness = DatasetReadinessService(config).evaluate(
+        db,
+        req.task_type or "classification",
+        req.label_map,
+    )
+    if not readiness["ready"]:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "message": "训练数据尚未就绪",
+                "readiness": readiness,
+            },
+        )
+
+    try:
+        model_path, backbone = resolve_finetune_model_defaults(
+            config,
+            req.task_type or "classification",
+            req.model_path,
+            req.backbone,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+    request_updates = {"model_path": model_path, "backbone": backbone}
+    if hasattr(req, "model_copy"):
+        resolved_req = req.model_copy(update=request_updates)
+    else:
+        resolved_req = req.copy(update=request_updates)
 
     # 使用服务层安全启动微调并生成 task_id
     service = FinetuneService(config)
-    task_id = service.try_start_finetune_task(req, db)
+    task_id = service.try_start_finetune_task(resolved_req, db)
 
     # Pydantic 模型不允许动态写入额外字段；使用运行时 payload 向下游透传 task_id。
-    if hasattr(req, "model_dump"):
-        task_payload = req.model_dump()
+    if hasattr(resolved_req, "model_dump"):
+        task_payload = resolved_req.model_dump()
     else:
-        task_payload = req.dict()
+        task_payload = resolved_req.dict()
     task_req = SimpleNamespace(**task_payload, task_id=task_id)
 
     # 使用分发器分发任务

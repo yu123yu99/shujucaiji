@@ -6,6 +6,11 @@ import httpx
 import threading
 from typing import List, Dict, Any
 from src.config.config_manager import ConfigManager
+from src.config.annotation_tasks import (
+    PREDICTION_CLASSIFICATION,
+    PREDICTION_DETECTION,
+    get_api_prediction_prompt,
+)
 from src.inference.base_adapter import BaseModelAdapter
 
 class APIModelAdapter(BaseModelAdapter):
@@ -183,11 +188,7 @@ class APIModelAdapter(BaseModelAdapter):
         利用大模型对图像进行分类
         """
         image_base64 = self._image_to_base64(image_path)
-        prompt = (
-            "请分析这张图片，识别出它主要展示了什么物体。然后以 JSON 格式输出，"
-            "结构为: {\"label\": \"物体类别名\", \"confidence\": 0.95}。只需返回 JSON 本身，不要带 markdown 代码块或其他修饰。"
-        )
-        
+        prompt = get_api_prediction_prompt(PREDICTION_CLASSIFICATION)
         response_text = self._call_multimodal_api(prompt, image_base64)
         
         try:
@@ -208,15 +209,7 @@ class APIModelAdapter(BaseModelAdapter):
         利用大模型提取目标框 (画框)
         """
         image_base64 = self._image_to_base64(image_path)
-        prompt = (
-            "请检测这张图片中所有的主要物体。找出它们并返回它们在图中的归一化边界框 (Bounding Box)。"
-            "坐标格式为 [ymin, xmin, ymax, xmax]，范围在 0.0 到 1.0 之间，分别代表左上角和右下角的相对比例。"
-            "请以纯 JSON 数组格式输出，不要包含 markdown 代码块。格式示例:\n"
-            "[\n"
-            "  {\"label\": \"cat\", \"confidence\": 0.95, \"box\": [0.12, 0.34, 0.56, 0.78]}\n"
-            "]"
-        )
-        
+        prompt = get_api_prediction_prompt(PREDICTION_DETECTION)
         response_text = self._call_multimodal_api(prompt, image_base64)
         
         try:

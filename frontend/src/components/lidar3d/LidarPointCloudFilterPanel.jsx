@@ -46,21 +46,21 @@ export function LidarPointCloudFilterPanel({
             className={colorMode === 'depth' ? 'btn-primary' : 'btn-secondary'}
             style={{ padding: '4px 8px', fontSize: '10px', height: '24px' }}
           >
-            🌌 距离 (Depth)
+            距离 (Depth)
           </button>
           <button
             onClick={() => setColorMode('height')}
             className={colorMode === 'height' ? 'btn-primary' : 'btn-secondary'}
             style={{ padding: '4px 8px', fontSize: '10px', height: '24px' }}
           >
-            🌈 高度 (Height)
+            高度 (Height)
           </button>
           <button
             onClick={() => setColorMode('intensity')}
             className={colorMode === 'intensity' ? 'btn-primary' : 'btn-secondary'}
             style={{ padding: '4px 8px', fontSize: '10px', height: '24px' }}
           >
-            ⚡ 强度 (Intensity)
+            强度 (Intensity)
           </button>
         </div>
         <span style={{ fontSize: '10px', color: 'rgba(255, 255, 255, 0.3)' }}>

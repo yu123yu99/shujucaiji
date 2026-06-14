@@ -1,6 +1,5 @@
 import os
 import shutil
-import tempfile
 import zipfile
 import xml.etree.ElementTree as ET
 from src.exporter.base_exporter import BaseDatasetExporter
@@ -12,7 +11,7 @@ class VocDatasetExporter(BaseDatasetExporter):
     """
     
     def export(self) -> str:
-        temp_dir = tempfile.mkdtemp()
+        temp_dir = self._make_temp_export_dir("voc")
         voc_dir = os.path.join(temp_dir, "voc_export")
         images_dir = os.path.join(voc_dir, "images")
         annotations_dir = os.path.join(voc_dir, "annotations")

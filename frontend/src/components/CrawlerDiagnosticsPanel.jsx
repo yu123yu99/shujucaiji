@@ -1,0 +1,79 @@
+const STATUS_LABELS = {
+  success: '已完成',
+  empty: '未发现媒体',
+  blocked: '策略拦截',
+  error: '采集失败'
+};
+
+const STAGE_LABELS = {
+  robots: 'robots 合规检查',
+  fetch: '网页请求',
+  extract: '媒体提取',
+  browser: '浏览器渲染',
+  download: '下载入库'
+};
+
+function resolveStatusClass(status) {
+  if (status === 'success') return 'success';
+  if (status === 'blocked') return 'blocked';
+  if (status === 'error') return 'error';
+  return 'neutral';
+}
+
+function formatRobotsStatus(robotsAllowed) {
+  if (robotsAllowed === false) return 'robots 禁止';
+  if (robotsAllowed === true) return '允许或未限制';
+  return '未返回';
+}
+
+function formatBrowserFallback(browserFallbackUsed) {
+  return browserFallbackUsed ? '已启用兜底' : '未使用';
+}
+
+export default function CrawlerDiagnosticsPanel({ diagnostics }) {
+  if (!diagnostics) return null;
+
+  const status = diagnostics.status || 'empty';
+  const stage = diagnostics.stage || 'extract';
+  const statusClass = resolveStatusClass(status);
+  const savedCount = Number.isFinite(Number(diagnostics.saved_count))
+    ? Number(diagnostics.saved_count)
+    : 0;
+
+  return (
+    <section className={`crawler-diagnostics-panel ${statusClass}`} aria-live="polite">
+      <div className="crawler-diagnostics-header">
+        <div>
+          <span className="crawler-diagnostics-kicker">采集诊断</span>
+          <h4>{STATUS_LABELS[status] || '诊断结果'}</h4>
+        </div>
+        <span className="crawler-diagnostics-stage">{STAGE_LABELS[stage] || stage}</span>
+      </div>
+
+      <p className="crawler-diagnostics-message">
+        {diagnostics.message || '后端未返回详细说明。'}
+      </p>
+
+      <div className="crawler-diagnostics-grid">
+        <div>
+          <span>合规状态</span>
+          <strong>{formatRobotsStatus(diagnostics.robots_allowed)}</strong>
+        </div>
+        <div>
+          <span>动态页面</span>
+          <strong>{formatBrowserFallback(diagnostics.browser_fallback_used)}</strong>
+        </div>
+        <div>
+          <span>已保存资源</span>
+          <strong>{savedCount}</strong>
+        </div>
+      </div>
+
+      {diagnostics.browser_error && (
+        <p className="crawler-diagnostics-note">
+          浏览器渲染兜底失败：{diagnostics.browser_error}
+        </p>
+      )}
+    </section>
+  );
+}

@@ -9,11 +9,10 @@ from src.api.dependencies import get_config, get_db
 from src.config.config_manager import ConfigManager
 from src.db.db_manager import DBManager
 from src.exporter.dataset_exporter import DatasetExporter
+from src.exporter.export_readiness import ExportReadinessService, SUPPORTED_EXPORT_FORMATS
 from src.security.path_policy import resolve_path_inside, safe_filename
 
 router = APIRouter()
-
-SUPPORTED_EXPORT_FORMATS = ("coco", "yolo", "voc", "kitti", "imagenet")
 
 
 def resolve_export_download_path(config: ConfigManager, zip_path: str | None) -> str:
@@ -95,6 +94,15 @@ async def start_export_dataset(format: str, background_tasks: BackgroundTasks, r
 
     config = get_config(request)
     db = get_db(request)
+    readiness = ExportReadinessService(config).evaluate(db, format)
+    if not readiness["ready"]:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "message": "Export dataset is not ready.",
+                "readiness": readiness,
+            },
+        )
 
     task_id = str(uuid.uuid4())
     status_key = f"export_status_{task_id}"
@@ -111,6 +119,19 @@ async def start_export_dataset(format: str, background_tasks: BackgroundTasks, r
     background_tasks.add_task(run_export_task, task_id, format, config, db)
 
     return {"status": "success", "task_id": task_id, "message": "Export task started in backend."}
+
+
+@router.get("/export-dataset/readiness")
+async def get_export_dataset_readiness(format: str, request: Request):
+    fmt = (format or "").lower()
+    if fmt not in SUPPORTED_EXPORT_FORMATS:
+        allowed = "', '".join(SUPPORTED_EXPORT_FORMATS)
+        raise HTTPException(status_code=400, detail=f"Invalid export format. Must be one of: '{allowed}'.")
+
+    config = get_config(request)
+    db = get_db(request)
+    return ExportReadinessService(config).evaluate(db, fmt)
+
 
 @router.get("/export-dataset/status")
 async def get_export_status(task_id: str, request: Request):

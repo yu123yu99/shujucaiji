@@ -6,7 +6,7 @@ Pytest 全局生命周期与安全防护罩 conftest.py
 """
 import os
 import shutil
-import tempfile
+import uuid
 from unittest.mock import MagicMock
 import pytest
 
@@ -54,18 +54,23 @@ except Exception as ex:
 
 try:
     from src.config.config_manager import ConfigManager
-    TEST_DATA_DIR = tempfile.mkdtemp(prefix="shujucaiji_test_global_")
+    TEST_TEMP_ROOT = os.path.abspath(os.path.join(".tmp", "pytest"))
+    os.makedirs(TEST_TEMP_ROOT, exist_ok=True)
+    TEST_DATA_DIR = os.path.join(TEST_TEMP_ROOT, f"global_{uuid.uuid4().hex}")
     os.makedirs(TEST_DATA_DIR, exist_ok=True)
 
     cfg = ConfigManager()
     # 彻底拦截，强行将所有测试过程的数据库读写锁定在系统临时目录下，保证 100% 隔离安全
     cfg.set("database.db_type", "sqlite")
     cfg.set("database.sqlite_path", os.path.join(TEST_DATA_DIR, "test_global_database.db"))
+    cfg.set("database.journal_mode", "OFF")
+    cfg.set("database.sqlite_journal_fallback_mode", "OFF")
     cfg.set("database.vector_deduplication.index_save_path", os.path.join(TEST_DATA_DIR, "test_vector_index"))
     cfg.set("storage.temp_upload_dir", os.path.join(TEST_DATA_DIR, "temp_uploads"))
     cfg.set("storage.raw_data_dir", os.path.join(TEST_DATA_DIR, "raw"))
     cfg.set("storage.model_dir", os.path.join(TEST_DATA_DIR, "models"))
     cfg.set("storage.export_dir", os.path.join(TEST_DATA_DIR, "exports"))
+    cfg.set("storage.export_temp_dir", os.path.join(TEST_DATA_DIR, "temp_exports"))
     cfg.set("storage.cleanup.enabled", False)
 
     # 强制隔离 save_config，避免任何单元测试在执行过程中并发写入主 config.yaml 造成污染

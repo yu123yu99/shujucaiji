@@ -46,7 +46,7 @@ def test_lidar_predictor_graceful_onnx_and_geometric_fallback(tmp_path):
     results = predictor.predict(dummy_points)
 
     assert len(results) >= 1
-    assert results[0]["label"] in ["car", "pedestrian", "cyclist"]
+    assert results[0]["label"] in config.get("lidar_predictor.classes")
     assert "box_pos" in results[0]
     assert "box_size" in results[0]
     assert "confidence" in results[0]

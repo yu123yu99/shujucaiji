@@ -28,16 +28,35 @@ async function fetchWithTimeout(url, options = {}) {
 export const apiFetch = fetchWithTimeout;
 const fetch = apiFetch;
 
+async function createApiError(response, fallbackMessage) {
+  let detail = fallbackMessage;
+  let payload = null;
+
+  try {
+    payload = await response.json();
+    detail = payload.detail || payload.message || detail;
+  } catch {
+    // Keep the fallback message when the server returns non-JSON error bodies.
+  }
+
+  const message = detail && typeof detail === 'object'
+    ? detail.message || fallbackMessage
+    : detail;
+  const error = new Error(message);
+  error.status = response.status;
+  error.detail = detail;
+  error.payload = payload;
+
+  if (detail && typeof detail === 'object' && detail.diagnostics) {
+    error.diagnostics = detail.diagnostics;
+  }
+
+  return error;
+}
+
 async function readJsonResponse(response, fallbackMessage) {
   if (!response.ok) {
-    let detail = fallbackMessage;
-    try {
-      const payload = await response.json();
-      detail = payload.detail || payload.message || detail;
-    } catch {
-      // Keep the fallback message when the server returns non-JSON error bodies.
-    }
-    throw new Error(detail);
+    throw await createApiError(response, fallbackMessage);
   }
   return response.json();
 }
@@ -135,7 +154,7 @@ export const apiService = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ url })
     });
-    if (!response.ok) throw new Error('Crawl failed');
+    if (!response.ok) throw await createApiError(response, 'Crawl failed');
     return response.json();
   },
 
@@ -315,8 +334,39 @@ export const apiService = {
   },
 
   /**
+   * 检查当前标注数据是否满足微调启动条件
+   */
+  async getFineTuneReadiness(taskType, labelMap) {
+    const response = await fetch(`${BASE_URL}/finetune/readiness`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        task_type: taskType,
+        label_map: labelMap
+      })
+    });
+    return readJsonResponse(response, 'Failed to check fine-tuning dataset readiness');
+  },
+
+  /**
    * 启动模型微调
    */
+  /**
+   * Check whether the current library can be packaged in the requested export format.
+   */
+  async getExportReadiness(format) {
+    const response = await fetch(`${BASE_URL}/export-dataset/readiness?format=${encodeURIComponent(format)}`);
+    return readJsonResponse(response, 'Failed to check export dataset readiness');
+  },
+
+  /**
+   * Start a dataset export task after backend readiness gates pass.
+   */
+  async startExportDataset(format) {
+    const response = await fetch(`${BASE_URL}/export-dataset?format=${encodeURIComponent(format)}`);
+    return readJsonResponse(response, 'Failed to start dataset export');
+  },
+
   async startFineTune(modelPath, backbone, labelMap, taskType = 'classification', augment = false, augmentFactor = 5, device = null) {
     const response = await fetch(`${BASE_URL}/finetune`, {
       method: 'POST',
@@ -331,11 +381,7 @@ export const apiService = {
         device
       })
     });
-    if (!response.ok) {
-      const err = await response.json();
-      throw new Error(err.detail || 'Failed to start fine-tuning');
-    }
-    return response.json();
+    return readJsonResponse(response, 'Failed to start fine-tuning');
   },
 
   /**
@@ -359,8 +405,7 @@ export const apiService = {
       body: JSON.stringify({ url })
     });
     if (!response.ok) {
-      const err = await response.json();
-      throw new Error(err.detail || 'Crawl video failed');
+      throw await createApiError(response, 'Crawl video failed');
     }
     return response.json();
   },
@@ -396,6 +441,11 @@ export const apiService = {
   async getModels() {
     const response = await fetchWithTimeout(`${BASE_URL}/models`);
     return readJsonResponse(response, 'Failed to load models');
+  },
+
+  async getModelRoles() {
+    const response = await fetchWithTimeout(`${BASE_URL}/config/model-roles`);
+    return readJsonResponse(response, 'Failed to load model role metadata');
   },
 
   /**

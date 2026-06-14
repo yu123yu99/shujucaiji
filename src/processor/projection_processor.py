@@ -18,6 +18,46 @@ class ProjectionProcessor:
         self.config = config_manager if config_manager is not None else get_runtime_config()
         self.db = db
 
+    def _coerce_box_size(self, raw_size: Dict[str, Any], source: str) -> Dict[str, float]:
+        required_keys = ("w", "h", "d")
+        if not isinstance(raw_size, dict) or any(key not in raw_size for key in required_keys):
+            raise ValueError(f"Missing required 3D box size configuration: {source}")
+        return {key: float(raw_size[key]) for key in required_keys}
+
+    def _configured_default_box_size(self) -> Dict[str, float]:
+        raw_size = self.config.get("lidar_predictor.static_template.box_size")
+        return self._coerce_box_size(raw_size, "lidar_predictor.static_template.box_size")
+
+    def _box_size_from_profile(self, profile: Dict[str, Any]) -> Optional[Dict[str, float]]:
+        size_limits = profile.get("size_limits") if isinstance(profile, dict) else None
+        if not isinstance(size_limits, dict):
+            return None
+
+        resolved = {}
+        for key in ("w", "h", "d"):
+            bounds = size_limits.get(key)
+            if not isinstance(bounds, list) or len(bounds) != 2:
+                return None
+            lower, upper = float(bounds[0]), float(bounds[1])
+            resolved[key] = (lower + upper) / 2
+        return resolved
+
+    def _get_box_size_for_label(self, class_label: str) -> Dict[str, float]:
+        default_label = str(self.config.get("lidar_predictor.default_label", "object")).lower()
+        normalized_label = str(class_label or default_label).lower()
+        default_size = self._configured_default_box_size()
+
+        if normalized_label == default_label:
+            return default_size
+
+        profiles = self.config.get("lidar_predictor.geometric_profiles", [])
+        if isinstance(profiles, list):
+            for profile in profiles:
+                if str(profile.get("label", "")).lower() == normalized_label:
+                    return self._box_size_from_profile(profile) or default_size
+
+        return default_size
+
     def get_calibration_params(self, image_id: Optional[int] = None) -> Dict[str, Any]:
         """
         以绝对不硬编码的原则获取完整的相机与雷达标定参数。
@@ -82,7 +122,7 @@ class ProjectionProcessor:
         Args:
             u (float): 2D 检测框中心的 X 像素坐标 (已归一化或基于标准尺寸 640x480 的坐标)
             v (float): 2D 检测框中心的 Y 像素坐标 (已归一化或基于标准尺寸 640x480 的坐标)
-            class_label (str): 目标类别标签，如 'car', 'pedestrian', 'cyclist'
+            class_label (str): Target label used to resolve a configurable generic 3D box template.
             image_id (int, optional): 图片 ID，用于动态加载其特有的标定矩阵
 
         Returns:
@@ -91,20 +131,14 @@ class ProjectionProcessor:
         # 1. 获取标定参数
         calib = self.get_calibration_params(image_id)
 
-        # 2. 根据类别获取默认的 3D 立体边界框尺寸（w: 宽, h: 高, d: 深，单位：米）
-        # 默认值为 car: (1.8, 1.6, 4.0), pedestrian: (0.6, 1.7, 0.8), cyclist: (0.6, 1.7, 1.6)
-        sizes = {
-            "car": {"w": 1.8, "h": 1.6, "d": 4.0},
-            "pedestrian": {"w": 0.6, "h": 1.7, "d": 0.8},
-            "cyclist": {"w": 0.6, "h": 1.7, "d": 1.6}
-        }
-        size = sizes.get(class_label.lower(), {"w": 1.8, "h": 1.6, "d": 2.0})
+        # 2. Resolve the initial 3D box size from configurable generic templates.
+        size = self._get_box_size_for_label(class_label)
 
         # 3. 几何反投影数学计算
         # 雷达 Z 轴坐标：物体的底边贴合在 groundZ 地面上，故质心 Zc_radar = groundZ + h/2
         r_z = calib["groundZ"] + size["h"] / 2
 
-        # 根据 KITTI 坐标系转换公式：
+        # Camera-LiDAR convention used by the configured calibration transform:
         # 雷达: x向右, y向前, z向上
         # 相机: x向右, y向下, z向前
         # 平移变换 yc0 = -r_z

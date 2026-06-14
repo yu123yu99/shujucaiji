@@ -6,28 +6,13 @@ import AlgorithmParamsForm from './AlgorithmParamsForm';
 import ProcessorCanvas from './ProcessorCanvas';
 import VideoTaskPanel from './VideoTaskPanel';
 import { queryAnimationTargets } from '../utils/animationTargets';
+import {
+  DEFAULT_PROCESSING_OPERATOR,
+  getProcessingOperatorLabel,
+  PROCESSING_OPERATOR_GROUPS
+} from '../config/processingOperators';
+import { buildProcessingOperatorParams } from './processor/buildProcessingOperatorParams';
 import './ProcessorTab.css';
-
-const typeNames = {
-  mean_filter: '均值滤波',
-  median_filter: '中值滤波',
-  gaussian_blur: '高斯滤波',
-  binarization: '图像二值化',
-  canny_edge: 'Canny 边缘检测',
-  histogram_equalization: '直方图均衡化',
-  resize: '尺寸缩放',
-  dehazing: '暗通道图像去雾',
-  grabcut: 'GrabCut 前景分割',
-  polygon_segmentation: '轮廓多边形分割',
-  blur_detection: '模糊度检测清洗',
-  duplicate_detection: '感知哈希排重',
-  histogram_matching: '直方图规定化',
-  super_resolution: '超分辨率重建',
-  perspective_transform: '透视仿射变换校正',
-  hough_circles: '霍夫圆特征提取',
-  ocr_enhance: 'OCR 文字高对比增强',
-  reflection_removal: '自适应图像反光消除'
-};
 
 /**
  * 图像/视频预处理流水线 Container 主组件
@@ -44,7 +29,7 @@ export default function ProcessorTab({
   const containerRef = useRef(null);
   const [activeMode, setActiveMode] = useState('image'); // image, video
   const [pipeline, setPipeline] = useState([]);
-  const [activeOperator, setActiveOperator] = useState('mean_filter');
+  const [activeOperator, setActiveOperator] = useState(DEFAULT_PROCESSING_OPERATOR);
 
   // 算子参数状态值
   const [kernelSize, setKernelSize] = useState(3);
@@ -156,7 +141,7 @@ export default function ProcessorTab({
       const res = await response.json();
       if (res.status === 'success' && res.processed_image_path) {
         setProcessedPath(`/api/processed-image?path=${encodeURIComponent(res.processed_image_path)}&t=${Date.now()}`);
-        showToast(`已成功联动预览第 ${index + 1} 步算子 (${typeNames[pipeline[index].type]}) 的处理效果`, "success");
+        showToast(`已成功联动预览第 ${index + 1} 步算子 (${getProcessingOperatorLabel(pipeline[index].type)}) 的处理效果`, "success");
       } else if (res.status === 'filtered') {
         showToast(`第 ${index + 1} 步算子将图像过滤拦截 (无图像返回)`, "warning");
       } else {
@@ -224,7 +209,7 @@ export default function ProcessorTab({
     };
   }, [activeMode]);
 
-  // 加载系统内 YOLO 推理权重
+  // 加载系统内检测推理权重
   const loadYoloModels = useCallback(async () => {
     try {
       const list = await apiService.getModels();
@@ -278,109 +263,57 @@ export default function ProcessorTab({
 
   // 算子添加
   const addOperator = () => {
-    let params = {};
-    if (activeOperator === 'mean_filter' || activeOperator === 'median_filter') {
-      params = { kernel_size: parseInt(kernelSize) };
-    } else if (activeOperator === 'gaussian_blur') {
-      params = {
-        kernel_size: parseInt(kernelSize),
-        sigma: parseFloat(gaussianSigma)
-      };
-    } else if (activeOperator === 'binarization') {
-      params = {
-        threshold: parseInt(binarizationThreshold),
-        binarization_type: binarizationType
-      };
-    } else if (activeOperator === 'canny_edge') {
-      params = {
-        threshold1: parseFloat(cannyThreshold1),
-        threshold2: parseFloat(cannyThreshold2)
-      };
-    } else if (activeOperator === 'histogram_equalization') {
-      params = {};
-    } else if (activeOperator === 'resize') {
-      params = {
-        width: parseInt(resizeWidth),
-        height: parseInt(resizeHeight)
-      };
-    } else if (activeOperator === 'dehazing') {
-      params = {
-        omega: parseFloat(dehazingOmega)
-      };
-    } else if (activeOperator === 'grabcut') {
-      params = {
-        iter_count: parseInt(grabcutIterCount)
-      };
-    } else if (activeOperator === 'polygon_segmentation') {
-      params = {
-        epsilon_ratio: parseFloat(polygonEpsilonRatio),
-        min_area: parseFloat(polygonMinArea)
-      };
-    } else if (activeOperator === 'blur_detection') {
-      params = {
-        threshold: parseFloat(blurThreshold),
-        mark_only: cleanerMarkOnly
-      };
-    } else if (activeOperator === 'duplicate_detection') {
-      params = {
-        threshold: parseInt(dupThreshold),
-        mark_only: cleanerMarkOnly
-      };
-    } else if (activeOperator === 'histogram_matching') {
-      params = {
-        reference_path: histRefPath
-      };
-    } else if (activeOperator === 'super_resolution') {
-      params = {
-        scale: parseFloat(srScale),
-        sharpen: srSharpen
-      };
-    } else if (activeOperator === 'reflection_removal') {
-      params = {
-        threshold: parseInt(reflectionThreshold),
-        inpaint_radius: parseInt(reflectionRadius)
-      };
-    } else if (activeOperator === 'perspective_transform') {
-      let pts;
-      try {
-        pts = JSON.parse(perspectiveSrcPoints);
-      } catch (err) {
-        showToast("透视校正顶点解析失败，必须为合法的 JSON 二维坐标数组！", "error");
-        return;
-      }
-      params = {
-        src_points: pts,
-        width: parseInt(perspectiveWidth),
-        height: parseInt(perspectiveHeight)
-      };
-    } else if (activeOperator === 'hough_circles') {
-      params = {
-        dp: parseFloat(houghDp),
-        min_dist: parseFloat(houghMinDist),
-        param1: parseFloat(houghParam1),
-        param2: parseFloat(houghParam2),
-        min_radius: parseInt(houghMinRadius),
-        max_radius: parseInt(houghMaxRadius),
-        mode: houghMode
-      };
-    } else if (activeOperator === 'ocr_enhance') {
-      params = {
-        clip_limit: parseFloat(ocrClipLimit),
-        tile_grid_size: parseInt(ocrGridSize),
-        sharpen_strength: parseFloat(ocrSharpenStrength)
-      };
+    const { params, error } = buildProcessingOperatorParams(activeOperator, {
+      kernelSize,
+      gaussianSigma,
+      binarizationThreshold,
+      binarizationType,
+      cannyThreshold1,
+      cannyThreshold2,
+      resizeWidth,
+      resizeHeight,
+      dehazingOmega,
+      grabcutIterCount,
+      polygonEpsilonRatio,
+      polygonMinArea,
+      blurThreshold,
+      dupThreshold,
+      cleanerMarkOnly,
+      histRefPath,
+      srScale,
+      srSharpen,
+      reflectionThreshold,
+      reflectionRadius,
+      perspectiveSrcPoints,
+      perspectiveWidth,
+      perspectiveHeight,
+      houghDp,
+      houghMinDist,
+      houghParam1,
+      houghParam2,
+      houghMinRadius,
+      houghMaxRadius,
+      houghMode,
+      ocrClipLimit,
+      ocrGridSize,
+      ocrSharpenStrength
+    });
+
+    if (error) {
+      showToast(error, "error");
+      return;
     }
 
     setPipeline([...pipeline, { type: activeOperator, params }]);
     setDebugActiveIndex(null);
-    showToast(`成功添加算子：${typeNames[activeOperator]} 到流水线`, "success");
+    showToast(`成功添加算子：${getProcessingOperatorLabel(activeOperator)} 到流水线`, "success");
   };
 
   const removeOperator = (index) => {
     const removedOp = pipeline[index];
     setPipeline(pipeline.filter((_, i) => i !== index));
     setDebugActiveIndex(null);
-    showToast(`已从流水线移出 ${typeNames[removedOp.type]}`, "info");
+    showToast(`已从流水线移出 ${getProcessingOperatorLabel(removedOp.type)}`, "info");
   };
 
   const handleExecute = async () => {
@@ -395,7 +328,7 @@ export default function ProcessorTab({
         const res = await apiService.processImage(selectedImage.id, pipeline);
         setProcessedPath(`/api/processed-image?path=${encodeURIComponent(res.processed_image_path)}&t=${Date.now()}`);
         showToast("图片流水线预处理执行完毕，已渲染最新图像", "success");
-        if (onImageProcessed) onImageProcessed();
+        if (onImageProcessed) onImageProcessed(res);
       } catch (err) {
         setErrorMsg(err.message);
         showToast("图片流水线处理失败", "error");
@@ -578,24 +511,15 @@ export default function ProcessorTab({
               onChange={(e) => setActiveOperator(e.target.value)}
               className="input-field processor-operator-select"
             >
-              <option value="mean_filter">均值滤波 (Mean Filter)</option>
-              <option value="median_filter">中值滤波 (Median Filter)</option>
-              <option value="gaussian_blur">高斯滤波 (Gaussian Blur)</option>
-              <option value="binarization">图像二值化 (Binarization)</option>
-              <option value="canny_edge">Canny 边缘检测 (Canny Edge)</option>
-              <option value="histogram_equalization">直方图均衡化</option>
-              <option value="resize">尺寸缩放 (Resize Image)</option>
-              <option value="dehazing">暗通道图像去雾 (Dehaze)</option>
-              <option value="grabcut">GrabCut 前景分割 (Segmentation)</option>
-              <option value="polygon_segmentation">轮廓多边形分割 (Polygon Segmentation)</option>
-              <option value="blur_detection">模糊度检测清洗 (Blur Detection)</option>
-              <option value="duplicate_detection">感知哈希排重 (Duplicate Filter)</option>
-              <option value="histogram_matching">直方图规定化 (Histogram Matching)</option>
-              <option value="super_resolution">超分辨率重建 (Super Resolution)</option>
-              <option value="reflection_removal">自适应图像反光消除 (Reflection Removal)</option>
-              <option value="perspective_transform">透视仿射变换校正 (Perspective Transform)</option>
-              <option value="hough_circles">霍夫圆特征提取 (Hough Circles)</option>
-              <option value="ocr_enhance">OCR 文字高对比增强 (Text OCR Enhance)</option>
+              {PROCESSING_OPERATOR_GROUPS.map((group) => (
+                <optgroup key={group.key} label={group.label}>
+                  {group.operators.map((operator) => (
+                    <option key={operator.type} value={operator.type}>
+                      {operator.optionLabel}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
             </select>
           </div>
 
@@ -666,7 +590,7 @@ export default function ProcessorTab({
                   >
                     <div className="processor-pipeline-item-desc" style={{ flex: 1, overflow: 'hidden' }}>
                       <span className="processor-pipeline-item-title">
-                        {idx + 1}. {typeNames[op.type]}
+                        {idx + 1}. {getProcessingOperatorLabel(op.type)}
                       </span>
                       <span className="processor-pipeline-item-params">
                         {JSON.stringify(op.params)}
@@ -739,7 +663,7 @@ export default function ProcessorTab({
             }}>
               {pipeline.length === 0 ? (
                 <div className="processor-topology-empty" style={{ padding: '20px', color: 'rgba(255, 255, 255, 0.4)', fontSize: '12px', textAlign: 'center', width: '100%' }}>
-                  💡 请在上方配置并添加算子到 Pipeline，在此处自动呈现连线拓扑图。
+                  请在上方配置并添加算子到 Pipeline，在此处自动呈现连线拓扑图。
                 </div>
               ) : (
                 <div style={{ display: 'flex', alignItems: 'center', minWidth: 'max-content', padding: '10px 0' }}>
@@ -844,7 +768,7 @@ export default function ProcessorTab({
                             overflow: 'hidden',
                             textOverflow: 'ellipsis'
                           }}>
-                            {typeNames[op.type]}
+                            {getProcessingOperatorLabel(op.type)}
                           </span>
                           <span style={{
                             fontSize: '8px',

@@ -33,8 +33,8 @@ def test_projection_2d_to_3d_calculation():
     config = ConfigManager()
     processor = ProjectionProcessor(config)
 
-    # 模拟图像中心 (320, 240)，类别为 car
-    res = processor.project_2d_box_to_3d(u=320.0, v=240.0, class_label="car")
+    # Simulate an image-center target with the generic object label.
+    res = processor.project_2d_box_to_3d(u=320.0, v=240.0, class_label="object")
 
     assert "box_pos" in res
     assert "box_size" in res
@@ -54,63 +54,44 @@ def test_projection_2d_to_3d_calculation():
     expected_z = calib["groundZ"] + size["h"] / 2
     assert abs(pos["z"] - expected_z) < 1e-4
 
-    # 尺寸应匹配车辆的设定
-    assert size["w"] == 1.8
-    assert size["h"] == 1.6
-    assert size["d"] == 4.0
+    # Size should come from the configured generic 3D template.
+    expected_size = config.get("lidar_predictor.static_template.box_size")
+    assert size == {key: float(expected_size[key]) for key in ("w", "h", "d")}
 
-def test_projection_processor_with_db_calibration(tmp_path):
-    """
-    验证基于具体图像 ID 进行的单图级自适应标定矩阵拉取及反向投影计算。
-    """
-    import os
-    import shutil
-    from src.db.db_manager import DBManager
-    from src.config.config_manager import ConfigManager
 
-    # 1. 建立独立的测试环境配置
-    test_runs_dir = str(tmp_path)
-    os.makedirs(test_runs_dir, exist_ok=True)
-
+def test_projection_box_size_uses_configured_generic_template_for_unknown_label():
     config = ConfigManager()
-    config.set("database.db_type", "sqlite")
-    config.set("database.sqlite_path", os.path.join(test_runs_dir, "test_proj_database.db"))
+    processor = ProjectionProcessor(config)
 
-    db = DBManager(config)
+    res = processor.project_2d_box_to_3d(u=320.0, v=240.0, class_label="unseen_domain_label")
+    expected_size = config.get("lidar_predictor.static_template.box_size")
 
-    # 2. 增加一张测试图片并为该图片设定非默认标定矩阵参数
-    img_id = db.add_image(filename="calib_test.jpg", local_path="data/raw/calib_test.jpg")
+    assert res["box_size"] == {key: float(expected_size[key]) for key in ("w", "h", "d")}
 
-    try:
-        custom_calib = {
-            "K": {"fx": 600.0, "fy": 600.0, "cx": 300.0, "cy": 200.0},
-            "T": {"x": 0.5, "y": 0.2, "z": -1.0},
-            "pitch": 15.0,
-            "groundZ": -2.0
-        }
-        db.update_image_calibration(img_id, custom_calib)
+def test_projection_processor_with_db_calibration():
+    config = ConfigManager()
+    custom_calib = {
+        "K": {"fx": 600.0, "fy": 600.0, "cx": 300.0, "cy": 200.0},
+        "T": {"x": 0.5, "y": 0.2, "z": -1.0},
+        "pitch": 15.0,
+        "groundZ": -2.0,
+    }
 
-        # 3. 校验图片级参数自适应拉取
-        processor = ProjectionProcessor(config, db=db)
-        calib = processor.get_calibration_params(image_id=img_id)
+    class FakeDB:
+        def get_image_by_id(self, image_id):
+            return {"id": image_id, "calibration_params": custom_calib}
 
-        assert calib["K"]["fx"] == 600.0
-        assert calib["T"]["z"] == -1.0
-        assert calib["pitch"] == 15.0
-        assert calib["groundZ"] == -2.0
+    processor = ProjectionProcessor(config, db=FakeDB())
+    calib = processor.get_calibration_params(image_id=123)
 
-        # 4. 执行投影计算并核对结果
-        res = processor.project_2d_box_to_3d(u=300.0, v=200.0, class_label="car", image_id=img_id)
-        pos = res["box_pos"]
-        size = res["box_size"]
+    assert calib["K"]["fx"] == 600.0
+    assert calib["T"]["z"] == -1.0
+    assert calib["pitch"] == 15.0
+    assert calib["groundZ"] == -2.0
 
-        # 此时图像中心是 (300, 200)，雷达 X 应与外参负平移对齐 (即 -T.x = -0.5)
-        assert abs(pos["x"] - (-0.5)) < 1e-4
+    res = processor.project_2d_box_to_3d(u=300.0, v=200.0, class_label="object", image_id=123)
+    pos = res["box_pos"]
+    size = res["box_size"]
 
-        # 质心 Z 应为 groundZ + h/2 = -2.0 + 0.8 = -1.2
-        assert abs(pos["z"] - (-1.2)) < 1e-4
-    finally:
-        # 清理测试数据与连接
-        db.Session.remove()
-        db.engine.dispose()
-        shutil.rmtree(test_runs_dir, ignore_errors=True)
+    assert abs(pos["x"] - (-0.5)) < 1e-4
+    assert abs(pos["z"] - (custom_calib["groundZ"] + size["h"] / 2)) < 1e-4

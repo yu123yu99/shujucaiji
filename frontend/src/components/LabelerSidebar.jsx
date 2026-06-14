@@ -1,3 +1,11 @@
+import {
+  findLidarPresetKeyBySize,
+  getLidarPresetByKey,
+  LIDAR_3D_CUSTOM_PRESET_KEY,
+  LIDAR_3D_SIZE_PRESETS
+} from '../config/lidarAnnotationPresets';
+import { ANNOTATION_TASKS, getAnnotationTaskConfig, TASK_TYPE } from '../config/annotationTasks';
+
 /**
  * 智能标注侧边栏组件
  * 遵循 SOLID 原则，将原臃肿的主组件左侧 AI 辅助及配置模块解耦出来，专职于标注任务参数的管理。
@@ -26,154 +34,194 @@ export default function LabelerSidebar({
   setSemiAutoClicks,
   classLabel,
   setClassLabel,
+  activeBoxLabel,
+  setActiveBoxLabel,
+  boxSize,
+  setBoxSize,
   polygonPoints,
   isReadOnly,
   setShowConfigModal,
   loadApiSettings,
   filterTuningPanel
 }) {
+  const selectedImageName = selectedImage?.filename || selectedImage?.name || '';
+  const selectedImageLabel = selectedImageName.length > 24
+    ? `${selectedImageName.slice(0, 21)}...`
+    : selectedImageName;
+  const classificationTask = getAnnotationTaskConfig(TASK_TYPE.CLASSIFICATION);
+  const detectionTask = getAnnotationTaskConfig(TASK_TYPE.DETECTION);
+  const lidarTask = getAnnotationTaskConfig(TASK_TYPE.LIDAR_3D);
+  const selected3DPresetKey = findLidarPresetKeyBySize(boxSize);
+  const handle3DPresetChange = (event) => {
+    const preset = getLidarPresetByKey(event.target.value);
+    if (!preset) return;
+
+    setBoxSize({ ...preset.size });
+    if (!String(activeBoxLabel || '').trim()) {
+      setActiveBoxLabel(preset.key);
+    }
+  };
+
   return (
-    <div className="double-bezel-outer">
-      <div className="double-bezel-inner sidebar-panel">
-        <div className="labeler-title-row">
-          <h3 className="labeler-title">AI 辅助预标注</h3>
+    <div className={`double-bezel-outer labeler-sidebar-shell ${taskType === '3d_lidar' ? 'is-3d' : ''}`}>
+      <div className="double-bezel-inner sidebar-panel labeler-sidebar-panel">
+        <section className="labeler-ai-panel">
+          <div className="labeler-ai-header">
+            <div>
+              <h3 className="labeler-title">AI 预标注</h3>
+              <p className="labeler-ai-subtitle">选择图片后生成标注初稿</p>
+            </div>
+          </div>
+
+          <div className={`labeler-ai-status-row ${selectedImage ? 'is-ready' : 'is-idle'}`}>
+            <span className="labeler-ai-status-dot" />
+            <div className="labeler-ai-status-copy">
+              <span className="labeler-ai-status-title">
+                {selectedImage ? '当前图片已就绪' : '等待选择图片'}
+              </span>
+              <span className="labeler-ai-status-detail">
+                {selectedImage ? selectedImageLabel : '先从图库选择一张图片，再运行 AI 预标注'}
+              </span>
+            </div>
+          </div>
+
           <button
             type="button"
-            onClick={() => { setShowConfigModal(true); loadApiSettings(); }}
-            className="btn-secondary labeler-setup-key-btn"
+            onClick={handleAIPredict}
+            className={`btn-premium-action labeler-ai-primary-btn ${!selectedImage ? 'is-disabled' : ''}`}
+            disabled={aiLoading || !selectedImage}
           >
-            ⚙️ 设置密钥
-          </button>
-        </div>
-
-        <div className="flex-column gap-10">
-          <label className="labeler-label-text">模型导入源</label>
-          <select value={modelSource} onChange={(e) => setModelSource(e.target.value)} className="input-field labeler-select-field">
-            <option value="api">市面多模态大模型 API</option>
-            <option value="onnx">本地 ONNX 权重文件</option>
-            <option value="pytorch">本地 PyTorch 权重文件 (.pth)</option>
-          </select>
-        </div>
-
-        {modelSource === 'api' && (
-          <div className="flex-column gap-10">
-            <label className="labeler-label-text">大模型提供商</label>
-            <select value={apiProvider} onChange={(e) => setApiProvider(e.target.value)} className="input-field labeler-select-field">
-              <option value="openai">OpenAI (gpt-4o)</option>
-              <option value="claude">Anthropic (claude-3-5-sonnet)</option>
-              <option value="domestic">国内 DeepSeek 视觉模型</option>
-            </select>
-          </div>
-        )}
-
-        {(modelSource === 'onnx' || modelSource === 'pytorch') && (
-          <div className="flex-column gap-10">
-            <label className="labeler-label-text">选择本地权重</label>
-            <select
-              className="input-field labeler-select-field"
-              value={modelPath}
-              onChange={(e) => setModelPath(e.target.value)}
-            >
-              {modelsList
-                .filter(m => modelSource === 'onnx' ? m.filename.endsWith('.onnx') : (m.filename.endsWith('.pth') || m.filename.endsWith('.pt')))
-                .map((m, idx) => (
-                  <option key={idx} value={m.local_path}>{m.filename} ({m.size_mb} MB)</option>
-                ))
-              }
-              {modelsList.filter(m => modelSource === 'onnx' ? m.filename.endsWith('.onnx') : (m.filename.endsWith('.pth') || m.filename.endsWith('.pt'))).length === 0 && (
-                <option value="">暂无适用权重，请先上传</option>
+            <span>{aiLoading ? 'AI 计算中...' : selectedImage ? '运行 AI 预标注' : '先选择图片'}</span>
+            <span className="btn-icon-circle">
+              {aiLoading ? (
+                <span className="spinner-container"></span>
+              ) : (
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                  <polyline points="9 18 15 12 9 6"/>
+                </svg>
               )}
-            </select>
-          </div>
-        )}
+            </span>
+          </button>
 
-        {modelSource === 'pytorch' && (
-          <div className="flex-column gap-10">
-            <label className="labeler-label-text">网络结构骨架</label>
-            <select value={backbone} onChange={(e) => setBackbone(e.target.value)} className="input-field labeler-select-field">
-              <option value="resnet50">ResNet-50</option>
-              <option value="resnet18">ResNet-18</option>
-              <option value="mobilenet_v3">MobileNet V3</option>
-            </select>
-          </div>
-        )}
+          {!selectedImage && (
+            <div className="labeler-ai-disabled-note">
+              未选中图片时不会触发模型调用。
+            </div>
+          )}
 
-        <button
-          type="button"
-          onClick={handleAIPredict}
-          className="btn-premium-action"
-          style={{ width: '100%', justifyContent: 'center' }}
-          disabled={aiLoading || !selectedImage}
-        >
-          <span>{aiLoading ? 'AI 计算中...' : '💡 一键 AI 预标注'}</span>
-          <span className="btn-icon-circle">
-            {aiLoading ? (
-              <span className="spinner-container"></span>
-            ) : (
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                <polyline points="9 18 15 12 9 6"/>
-              </svg>
-            )}
-          </span>
-        </button>
+          <details className="labeler-ai-settings-card">
+            <summary>
+              <span>模型与密钥设置</span>
+              <span className="labeler-ai-settings-current">
+                {modelSource === 'api' ? 'API' : modelSource.toUpperCase()}
+              </span>
+            </summary>
 
-        {filterTuningPanel}
+            <div className="labeler-ai-settings-body">
+              <button
+                type="button"
+                onClick={() => { setShowConfigModal(true); loadApiSettings(); }}
+                className="btn-secondary labeler-setup-key-btn"
+              >
+                设置密钥
+              </button>
+
+              <div className="flex-column gap-10">
+                <label className="labeler-label-text">模型导入源</label>
+                <select value={modelSource} onChange={(e) => setModelSource(e.target.value)} className="input-field labeler-select-field">
+                  <option value="api">市面多模态大模型 API</option>
+                  <option value="onnx">本地 ONNX 权重文件</option>
+                  <option value="pytorch">本地 PyTorch 权重文件 (.pth)</option>
+                </select>
+              </div>
+
+              {modelSource === 'api' && (
+                <div className="flex-column gap-10">
+                  <label className="labeler-label-text">大模型提供商</label>
+                  <select value={apiProvider} onChange={(e) => setApiProvider(e.target.value)} className="input-field labeler-select-field">
+                    <option value="openai">OpenAI (gpt-4o)</option>
+                    <option value="claude">Anthropic (claude-3-5-sonnet)</option>
+                    <option value="domestic">国内 DeepSeek 视觉模型</option>
+                  </select>
+                </div>
+              )}
+
+              {(modelSource === 'onnx' || modelSource === 'pytorch') && (
+                <div className="flex-column gap-10">
+                  <label className="labeler-label-text">选择本地权重</label>
+                  <select
+                    className="input-field labeler-select-field"
+                    value={modelPath}
+                    onChange={(e) => setModelPath(e.target.value)}
+                  >
+                    {modelsList
+                      .filter(m => modelSource === 'onnx' ? m.filename.endsWith('.onnx') : (m.filename.endsWith('.pth') || m.filename.endsWith('.pt')))
+                      .map((m, idx) => (
+                        <option key={idx} value={m.local_path}>{m.filename} ({m.size_mb} MB)</option>
+                      ))
+                    }
+                    {modelsList.filter(m => modelSource === 'onnx' ? m.filename.endsWith('.onnx') : (m.filename.endsWith('.pth') || m.filename.endsWith('.pt'))).length === 0 && (
+                      <option value="">暂无适用权重，请先上传</option>
+                    )}
+                  </select>
+                </div>
+              )}
+
+              {modelSource === 'pytorch' && (
+                <div className="flex-column gap-10">
+                  <label className="labeler-label-text">网络结构骨架</label>
+                  <select value={backbone} onChange={(e) => setBackbone(e.target.value)} className="input-field labeler-select-field">
+                    <option value="resnet50">ResNet-50</option>
+                    <option value="resnet18">ResNet-18</option>
+                    <option value="mobilenet_v3">MobileNet V3</option>
+                  </select>
+                </div>
+              )}
+            </div>
+          </details>
+        </section>
+
+        <div className="labeler-filter-section">
+          {filterTuningPanel}
+        </div>
 
         <hr className="labeler-hr" />
 
         <h3 className="labeler-subtitle">任务类别设置</h3>
         <div className="tab-select-container">
-          <button
-            type="button"
-            onClick={() => { setTaskType('classification'); setPolygonPoints([]); }}
-            className={`tab-select-btn ${taskType === 'classification' ? 'active' : ''} labeler-sub-tab-btn`}
-          >
-            分类
-          </button>
-          <button
-            type="button"
-            onClick={() => { setTaskType('detection'); setPolygonPoints([]); }}
-            className={`tab-select-btn ${taskType === 'detection' ? 'active' : ''} labeler-sub-tab-btn`}
-          >
-            检测
-          </button>
-          <button
-            type="button"
-            onClick={() => { setTaskType('segmentation'); setPolygonPoints([]); }}
-            className={`tab-select-btn ${taskType === 'segmentation' ? 'active' : ''} labeler-sub-tab-btn`}
-          >
-            分割
-          </button>
-          <button
-            type="button"
-            onClick={() => { setTaskType('3d_lidar'); setPolygonPoints([]); }}
-            className={`tab-select-btn ${taskType === '3d_lidar' ? 'active' : ''} labeler-sub-tab-btn`}
-          >
-            3D LIDAR
-          </button>
+          {ANNOTATION_TASKS.map((task) => (
+            <button
+              key={task.value}
+              type="button"
+              onClick={() => { setTaskType(task.value); setPolygonPoints([]); }}
+              className={`tab-select-btn ${taskType === task.value ? 'active' : ''} labeler-sub-tab-btn`}
+            >
+              {task.shortLabel}
+            </button>
+          ))}
         </div>
 
-        {taskType === 'classification' && (
+        {taskType === TASK_TYPE.CLASSIFICATION && (
           <div className="labeler-input-group">
-            <label className="labeler-label-text">输入分类标签</label>
+            <label className="labeler-label-text">{classificationTask.labelInputLabel}</label>
             <input
               type="text"
               className="input-field labeler-input-field"
               value={classLabel}
-              placeholder="例如: cat"
+              placeholder={classificationTask.labelPlaceholder}
               onChange={(e) => setClassLabel(e.target.value)}
               disabled={isReadOnly}
             />
           </div>
         )}
 
-        {taskType === 'detection' && (
+        {taskType === TASK_TYPE.DETECTION && (
           <div className="labeler-instruction-text">
-            🖱️ 矩形框标定：在右侧图像上拖拽鼠标以绘制检测框。
+            {detectionTask.sidebarInstruction}
           </div>
         )}
 
-        {taskType === 'segmentation' && (
+        {taskType === TASK_TYPE.SEGMENTATION && (
           <div className="flex-column gap-10 labeler-instruction-text">
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
               <span style={{ fontSize: '11px', fontWeight: 'bold', color: 'var(--accent-color)' }}>半自动辅助标注 (GrabCut)</span>
@@ -257,11 +305,49 @@ export default function LabelerSidebar({
             )}
           </div>
         )}
-        {taskType === '3d_lidar' && (
-          <div className="labeler-instruction-text" style={{ marginTop: '15px' }}>
-            <span>🛸 3D Lidar 雷达空间标注模块已预留开启。</span>
-            <p style={{ marginTop: '8px', lineHeight: '1.4' }}>
-              当前为 LiDAR 激光雷达点云 3D 标定视口。支持对立体 3D Bounding Box 的中心位置、高宽深尺寸以及偏航航向角 (Yaw) 进行多维度的精密交互微调。
+        {taskType === TASK_TYPE.LIDAR_3D && (
+          <div className="labeler-3d-class-panel">
+            <div className="labeler-input-group">
+              <label className="labeler-label-text">{lidarTask.labelInputLabel}</label>
+              <input
+                type="text"
+                className="input-field labeler-input-field"
+                value={activeBoxLabel}
+                placeholder={lidarTask.labelPlaceholder}
+                onChange={(e) => setActiveBoxLabel(e.target.value)}
+                disabled={isReadOnly}
+              />
+            </div>
+
+            <div className="labeler-input-group">
+              <label className="labeler-label-text">3D 尺寸预设</label>
+              <select
+                value={selected3DPresetKey}
+                onChange={handle3DPresetChange}
+                className="input-field labeler-select-field"
+                disabled={isReadOnly}
+              >
+                {selected3DPresetKey === LIDAR_3D_CUSTOM_PRESET_KEY && (
+                  <option value={LIDAR_3D_CUSTOM_PRESET_KEY}>当前自定义尺寸</option>
+                )}
+                {LIDAR_3D_SIZE_PRESETS.map((preset) => (
+                  <option key={preset.key} value={preset.key}>
+                    {preset.label}
+                  </option>
+                ))}
+              </select>
+              <span className="labeler-ai-disabled-note">
+                预设只影响 3D BBox 初始尺寸，保存标签仍以输入框为准。
+              </span>
+            </div>
+          </div>
+        )}
+
+        {taskType === TASK_TYPE.LIDAR_3D && (
+          <div className="labeler-instruction-text labeler-3d-help-copy">
+            <span>3D LiDAR 点云联合标注已开启</span>
+            <p>
+              在中央工作区完成相机投影对齐、点云框体微调和保存。重点关注中心位置、宽高深和偏航角的连续调整。
             </p>
           </div>
         )}

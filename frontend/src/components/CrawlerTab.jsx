@@ -3,6 +3,7 @@ import { gsap } from 'gsap';
 import { useGSAP } from '@gsap/react';
 import { apiService } from '../services/api';
 import CrawlerForm from './CrawlerForm';
+import CrawlerDiagnosticsPanel from './CrawlerDiagnosticsPanel';
 import AssetGallery from './AssetGallery';
 import { queryAnimationTargets } from '../utils/animationTargets';
 import './CrawlerTab.css';
@@ -24,6 +25,7 @@ export default function CrawlerTab({
   const containerRef = useRef(null);
   const [url, setUrl] = useState('');
   const [loading, setLoading] = useState(false);
+  const [crawlDiagnostics, setCrawlDiagnostics] = useState(null);
   const [crawlMode, setCrawlMode] = useState('image'); // image, video
   const [videos, setVideos] = useState([]);
   const [uploadLoading, setUploadLoading] = useState(false);
@@ -238,11 +240,13 @@ export default function CrawlerTab({
     e.preventDefault();
     if (!url) return;
     setLoading(true);
+    setCrawlDiagnostics(null);
     showToast(crawlMode === 'image' ? '正在采集网页图片资源，请稍候...' : '正在下载归档视频文件，请稍候...', 'info');
 
     try {
       if (crawlMode === 'image') {
         const res = await apiService.crawlImages(url);
+        setCrawlDiagnostics(res.diagnostics || null);
         showAlert(
           "采集任务完成",
           `爬取成功！共找到并下载了 ${res.crawled_count} 张图片，其中导入数据库 ${res.imported_count} 张。`
@@ -250,6 +254,7 @@ export default function CrawlerTab({
         loadImages();
       } else {
         const res = await apiService.crawlVideos(url);
+        setCrawlDiagnostics(res.diagnostics || null);
         showAlert(
           "采集任务完成",
           `爬取成功！已自动嗅探、下载并保存了 ${res.crawled_count} 个高质量视频文件。`
@@ -258,6 +263,8 @@ export default function CrawlerTab({
       }
       setUrl('');
     } catch (err) {
+      const diagnostics = err.diagnostics || err.detail?.diagnostics || null;
+      setCrawlDiagnostics(diagnostics);
       showToast(`采集失败: ${err.message}`, "error");
     } finally {
       setLoading(false);
@@ -291,6 +298,7 @@ export default function CrawlerTab({
   return (
     <div ref={containerRef} className="crawler-container">
       {/* 左侧爬虫输入面板 (已抽取为高内聚子组件) */}
+      <div className="crawler-left-column">
       <CrawlerForm
         crawlMode={crawlMode}
         setCrawlMode={setCrawlMode}
@@ -320,6 +328,9 @@ export default function CrawlerTab({
         uploadProgress={uploadProgress}
         handleImageUpload={handleImageUpload}
       />
+
+      <CrawlerDiagnosticsPanel diagnostics={crawlDiagnostics} />
+      </div>
 
       {/* 右侧采集资源显示网格 (已抽取为高内聚子组件) */}
       <AssetGallery

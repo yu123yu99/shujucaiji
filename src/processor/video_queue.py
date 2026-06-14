@@ -7,11 +7,29 @@ import cv2
 import numpy as np
 from typing import List, Dict, Any, Optional
 from src.config.config_manager import ConfigManager
+from src.config.model_roles import (
+    MODEL_ROLE_VIDEO_FRAME_PRELABEL,
+    MODEL_SOURCE_ONNX,
+    ModelRoleSpec,
+    get_model_role,
+)
 from src.db.db_manager import DBManager
 from src.inference.onnx_adapter import ONNXModelAdapter
 
 # 全局任务状态字典
 import_tasks_status: Dict[str, Dict[str, Any]] = {}
+
+
+def _load_video_prelabel_role(config: Optional[ConfigManager]) -> Optional[ModelRoleSpec]:
+    if config is None:
+        return None
+    role = get_model_role(config, MODEL_ROLE_VIDEO_FRAME_PRELABEL)
+    if role.model_source != MODEL_SOURCE_ONNX:
+        raise ValueError(
+            f"Video frame pre-labeling currently supports '{MODEL_SOURCE_ONNX}' model roles, "
+            f"got '{role.model_source}'."
+        )
+    return role
 
 class VideoImportQueueManager:
     _instance = None
@@ -91,10 +109,20 @@ class VideoImportQueueManager:
         try:
             # 1. 检查 Celery 可用性与在线 worker
             use_distributed = False
+            prelabel_role = _load_video_prelabel_role(self.config) if auto_prelabel else None
             slice_size = 10
-            model_path = os.path.join("data", "models", "yolov8n.onnx")
+            model_path = prelabel_role.model_path if prelabel_role else None
+            conf_threshold = 0.0
+            if prelabel_role:
+                if prelabel_role.confidence_threshold is not None:
+                    conf_threshold = prelabel_role.confidence_threshold
+                else:
+                    raw_threshold = self.config.get("models.local.onnx.conf_threshold")
+                    if raw_threshold is None:
+                        raise ValueError("Missing required configuration: models.local.onnx.conf_threshold")
+                    conf_threshold = float(raw_threshold)
 
-            if auto_prelabel and self.config and self.db:
+            if prelabel_role and self.config and self.db:
                 slice_size = int(self.config.get("celery.slice_size", 10))
                 from src.trainer.task_dispatcher import is_redis_available
                 broker_url = self.config.get("celery.broker_url", "redis://127.0.0.1:6379/0")
@@ -126,13 +154,18 @@ class VideoImportQueueManager:
                         print(f"[Video Queue] Distributed pre-labeling activated with {len(online_workers)} workers.")
 
             model_adapter = None
-            if auto_prelabel and not use_distributed and self.config:
+            if prelabel_role and not use_distributed and self.config:
                 if os.path.exists(model_path):
                     try:
-                        model_adapter = ONNXModelAdapter(self.config, model_path, model_type="detection")
-                        print(f"[Video Queue] Successfully loaded YOLOv8n ONNX model for local pre-labeling.")
+                        model_adapter = ONNXModelAdapter(self.config, model_path, model_type=prelabel_role.task_type)
+                        print(
+                            "[Video Queue] Successfully loaded configured video pre-label model "
+                            f"'{prelabel_role.role}' from {model_path}."
+                        )
                     except Exception as err:
                         print(f"[Video Queue] Failed to load ONNX model for local pre-labeling: {err}")
+                else:
+                    print(f"[Video Queue] Configured video pre-label model not found: {model_path}")
 
             # 2. 开始抽帧流程
             cap = cv2.VideoCapture(video_path)
@@ -198,7 +231,6 @@ class VideoImportQueueManager:
                             pending_slice_frames.append({"id": image_id, "path": save_path})
                             if len(pending_slice_frames) >= slice_size:
                                 from src.trainer.celery_app import run_prelabel_slice
-                                conf_threshold = float(self.config.get("models.local.onnx.conf_threshold", 0.25))
                                 run_prelabel_slice.delay(pending_slice_frames.copy(), model_path, conf_threshold)
                                 pending_slice_frames.clear()
                         else:
@@ -233,13 +265,15 @@ class VideoImportQueueManager:
             # 4. 分发最后未满一组 slice_size 的帧
             if use_distributed and pending_slice_frames:
                 from src.trainer.celery_app import run_prelabel_slice
-                conf_threshold = float(self.config.get("models.local.onnx.conf_threshold", 0.25))
                 run_prelabel_slice.delay(pending_slice_frames.copy(), model_path, conf_threshold)
                 pending_slice_frames.clear()
 
             import_tasks_status[task_id]["status"] = "completed"
             import_tasks_status[task_id]["progress"] = 100.0
-            import_tasks_status[task_id]["message"] = f"成功提取 {saved_count} 帧图像并完成 YOLO 自动预标注！"
+            if prelabel_role:
+                import_tasks_status[task_id]["message"] = f"成功提取 {saved_count} 帧图像并完成自动预标注。"
+            else:
+                import_tasks_status[task_id]["message"] = f"成功提取 {saved_count} 帧图像。"
 
         except Exception as e:
             print(f"[Video Queue] Failed to process task {task_id}: {e}")

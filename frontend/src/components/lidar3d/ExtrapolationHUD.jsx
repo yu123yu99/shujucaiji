@@ -22,36 +22,33 @@ export function ExtrapolationHUD({
     <div style={{
       marginTop: '15px',
       padding: '16px 20px',
-      background: 'rgba(6, 10, 18, 0.75)',
-      border: '1.5px solid rgba(34, 211, 238, 0.25)',
+      background: 'rgba(8, 12, 17, 0.62)',
+      border: '1px solid rgba(148, 163, 184, 0.14)',
       borderRadius: '12px',
-      boxShadow: '0 8px 32px 0 rgba(0, 0, 0, 0.37), 0 0 15px 0 rgba(34, 211, 238, 0.08)',
+      boxShadow: 'var(--shadow-sm)',
       backdropFilter: 'blur(10px)',
       color: '#fff',
       transition: 'all 0.3s ease'
     }}>
-      {/* 头部标题与发光点 */}
+      {/* 头部标题与状态点 */}
       <div style={{
         display: 'flex',
         justifyContent: 'space-between',
         alignItems: 'center',
         fontSize: '12px',
-        color: '#8db7e8',
-        letterSpacing: '0.8px',
+        color: 'var(--text-primary)',
         fontWeight: 'bold',
         borderBottom: '1px solid rgba(255,255,255,0.08)',
         paddingBottom: '8px',
-        marginBottom: '12px',
-        fontFamily: 'Orbitron, monospace'
+        marginBottom: '12px'
       }}>
-        <span>🚀 TEMPORAL 3D TRACKING & KALMAN EXTRAPOLATION HUD</span>
+        <span>时序轨迹与卡尔曼外推</span>
         <span style={{
           display: 'inline-block',
           width: '8px',
           height: '8px',
           borderRadius: '50%',
-          backgroundColor: modelType === 'ca' ? '#d9b86c' : '#eab308',
-          boxShadow: modelType === 'ca' ? '0 0 10px #d9b86c' : '0 0 10px #eab308'
+          backgroundColor: modelType === 'ca' ? '#d9b86c' : '#eab308'
         }}></span>
       </div>
 
@@ -73,10 +70,10 @@ export function ExtrapolationHUD({
               background: modelType === 'ca' ? 'rgba(217, 184, 108, 0.15)' : 'transparent',
               color: modelType === 'ca' ? '#d8b4fe' : 'rgba(255,255,255,0.6)',
               transition: 'all 0.2s ease',
-              boxShadow: modelType === 'ca' ? '0 0 10px rgba(217, 184, 108, 0.1)' : 'none'
+              boxShadow: 'none'
             }}
           >
-            🌀 9D CA (恒加速度卡尔曼)
+            9D CA (恒加速度卡尔曼)
           </button>
           <button
             type="button"
@@ -92,16 +89,16 @@ export function ExtrapolationHUD({
               background: modelType === 'ctrv' ? 'rgba(234, 179, 8, 0.15)' : 'transparent',
               color: modelType === 'ctrv' ? '#fde047' : 'rgba(255,255,255,0.6)',
               transition: 'all 0.2s ease',
-              boxShadow: modelType === 'ctrv' ? '0 0 10px rgba(234, 179, 8, 0.1)' : 'none'
+              boxShadow: 'none'
             }}
           >
-            🧭 6D CTRV (恒定转弯率卡尔曼)
+            6D CTRV (恒定转弯率卡尔曼)
           </button>
         </div>
         <div style={{ fontSize: '9px', color: 'rgba(255,255,255,0.4)', marginTop: '4px', fontStyle: 'italic' }}>
           {modelType === 'ca'
-            ? '✓ CA模式：融合 3D 纵向/侧向加速度预测，弯道处瞬时偏航角 Yaw 朝向自适应切向随动，物理轨迹极其丝滑。'
-            : '✓ CTRV模式：基于非线性恒速和恒转弯率状态约束，适合常规稳定车道线或定常曲率半径预测。'}
+            ? 'CA 模式：融合 3D 纵向/侧向加速度预测，适合存在加减速变化的轨迹。'
+            : 'CTRV 模式：基于非线性恒速和恒转弯率约束，适合稳定车道线或定常曲率半径预测。'}
         </div>
       </div>
 
@@ -186,7 +183,7 @@ export function ExtrapolationHUD({
         gap: '8px'
       }}>
         <div style={{ fontSize: '10px', color: '#8db7e8', fontWeight: 'bold', fontFamily: 'monospace' }}>
-          ⚙️ 卡尔曼平滑响应与系统噪声微调 (Kalman Tuning Panel)
+          卡尔曼平滑响应与系统噪声微调
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '12px' }}>
@@ -206,7 +203,7 @@ export function ExtrapolationHUD({
               style={{ width: '100%', accentColor: '#8db7e8' }}
             />
             <div style={{ fontSize: '8px', color: 'rgba(255,255,255,0.3)', marginTop: '2px' }}>
-              💡 值越小物理惯性外推越丝滑；值越大模型越容易追踪人工微调的跃变。
+              值越小物理惯性更强；值越大模型越容易追踪人工微调的跃变。
             </div>
           </div>
 
@@ -226,7 +223,7 @@ export function ExtrapolationHUD({
               style={{ width: '100%', accentColor: '#eab308' }}
             />
             <div style={{ fontSize: '8px', color: 'rgba(255,255,255,0.3)', marginTop: '2px' }}>
-              💡 值越大去抖动平滑能力越强；值越小对单帧轨迹微调抖动越敏感。
+              值越大去抖动能力越强；值越小对单帧轨迹微调更敏感。
             </div>
           </div>
         </div>
@@ -248,15 +245,14 @@ export function ExtrapolationHUD({
           fontSize: '11px',
           fontWeight: 'bold',
           cursor: isExtrapolating ? 'not-allowed' : 'pointer',
-          boxShadow: '0 0 12px ' + (modelType === 'ca' ? 'rgba(217, 184, 108, 0.15)' : 'rgba(34, 211, 238, 0.15)'),
+          boxShadow: 'none',
           transition: 'all 0.2s ease',
-          fontFamily: 'Orbitron, sans-serif',
-          letterSpacing: '0.5px'
+          fontFamily: 'inherit'
         }}
       >
         {isExtrapolating
-          ? 'RUNNING PHYSICAL FILTERING & SEQUENCING...'
-          : `⚡ 运行 ${modelType.toUpperCase()} 自适应卡尔曼外推并持久化落盘`}
+          ? '正在执行物理滤波与时序外推...'
+          : `运行 ${modelType.toUpperCase()} 自适应卡尔曼外推并保存`}
       </button>
     </div>
   );

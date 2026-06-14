@@ -39,6 +39,124 @@
   margin: 0;
 }
 
+.crawler-left-column {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.crawler-diagnostics-panel {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: var(--radius-md);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.028), transparent 54%),
+    rgba(12, 18, 26, 0.78);
+  color: var(--text-secondary);
+  box-shadow: var(--shadow-sm);
+}
+
+.crawler-diagnostics-panel.success {
+  border-color: rgba(94, 234, 212, 0.24);
+  background:
+    linear-gradient(180deg, rgba(94, 234, 212, 0.08), transparent 58%),
+    rgba(12, 18, 26, 0.78);
+}
+
+.crawler-diagnostics-panel.blocked,
+.crawler-diagnostics-panel.error {
+  border-color: rgba(248, 113, 113, 0.28);
+  background:
+    linear-gradient(180deg, rgba(248, 113, 113, 0.08), transparent 58%),
+    rgba(12, 18, 26, 0.78);
+}
+
+.crawler-diagnostics-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.crawler-diagnostics-kicker {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+
+.crawler-diagnostics-header h4 {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 13px;
+  line-height: 1.3;
+}
+
+.crawler-diagnostics-stage {
+  flex: 0 0 auto;
+  padding: 4px 8px;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: var(--radius-sm);
+  background: rgba(8, 12, 17, 0.62);
+  color: var(--accent-color);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.crawler-diagnostics-message,
+.crawler-diagnostics-note {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.crawler-diagnostics-note {
+  padding-top: 10px;
+  border-top: 1px solid rgba(148, 163, 184, 0.12);
+  color: var(--warning);
+}
+
+.crawler-diagnostics-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.crawler-diagnostics-grid div {
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.12);
+  border-radius: var(--radius-sm);
+  background: rgba(8, 12, 17, 0.48);
+}
+
+.crawler-diagnostics-grid span,
+.crawler-diagnostics-grid strong {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.crawler-diagnostics-grid span {
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.crawler-diagnostics-grid strong {
+  margin-top: 3px;
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 700;
+}
+
 .crawler-label-text {
   font-size: 11px;
   color: var(--text-secondary);
@@ -325,18 +443,45 @@
 
 .image-card {
   background: rgba(8, 12, 17, 0.42);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   overflow: hidden;
 }
 
 .image-card:hover {
   border-color: rgba(94, 234, 212, 0.22);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.20);
 }
 
 .image-card.al-recommended-card {
   background:
     linear-gradient(180deg, rgba(217, 184, 108, 0.075), rgba(8, 12, 17, 0.46));
-  border-color: rgba(217, 184, 108, 0.32);
+  border-color: rgba(217, 184, 108, 0.36);
+  box-shadow: inset 0 0 0 1px rgba(217, 184, 108, 0.08);
+}
+
+.crawler-container img {
+  border-radius: var(--radius-sm);
+}
+
+.crawler-container .resource-grid,
+.crawler-container .video-resource-grid {
+  gap: 14px;
+}
+
+.crawler-container .placeholder-card {
+  background: rgba(18, 25, 34, 0.72);
+  border: 1px dashed rgba(148, 163, 184, 0.16);
+}
+
+.crawler-container .lock-hud-badge {
+  background: rgba(239, 68, 68, 0.78);
+  box-shadow: none;
+}
+
+.crawler-container .toggle-switch-label {
+  color: var(--text-secondary);
+  background: rgba(8, 12, 17, 0.46);
+  border-color: rgba(148, 163, 184, 0.14);
 }
 
 .crawler-grid-header .btn-secondary,
@@ -371,6 +516,15 @@
     align-items: flex-start;
     flex-direction: column;
     gap: 8px;
+  }
+
+  .crawler-container .resource-grid,
+  .crawler-container .video-resource-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .crawler-diagnostics-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

@@ -65,7 +65,7 @@ export default function KeyboardHelperHUD({
         alignItems: 'flex-start'
       }}
     >
-      {/* ⌨️ 触发圆形按钮 */}
+      {/* 快捷键触发按钮 */}
       <button
         ref={buttonRef}
         onClick={() => setShowKeyboardHelp(true)}
@@ -80,12 +80,12 @@ export default function KeyboardHelperHUD({
           fontSize: '18px',
           background: '#090d16',
           border: '1.5px solid var(--accent-color)',
-          boxShadow: '0 0 10px rgba(16, 185, 129, 0.4), inset 0 1px 0 rgba(255,255,255,0.05)',
+          boxShadow: 'var(--shadow-sm)',
           cursor: 'pointer'
         }}
         title="查看快捷键面板"
       >
-        ⌨️
+        K
       </button>
 
       {/* 快捷键毛玻璃参数展示面板 */}
@@ -94,7 +94,7 @@ export default function KeyboardHelperHUD({
         style={{
           background: 'rgba(5, 7, 12, 0.92)',
           border: '1.5px solid var(--accent-color)',
-          boxShadow: '0 8px 32px 0 rgba(0, 0, 0, 0.5), 0 0 15px rgba(16, 185, 129, 0.2)',
+          boxShadow: 'var(--shadow-sm)',
           borderRadius: '10px',
           padding: '12px 16px',
           backdropFilter: 'blur(10px)',
@@ -107,7 +107,7 @@ export default function KeyboardHelperHUD({
         }}
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', borderBottom: '1px solid rgba(255,255,255,0.08)', paddingBottom: '6px' }}>
-          <span style={{ fontWeight: 'bold', color: 'var(--accent-color)', fontSize: '12px' }}>⌨️ 快捷键面板</span>
+          <span style={{ fontWeight: 'bold', color: 'var(--accent-color)', fontSize: '12px' }}>快捷键面板</span>
           <button
             onClick={() => setShowKeyboardHelp(false)}
             style={{

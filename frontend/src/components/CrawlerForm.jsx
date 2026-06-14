@@ -202,7 +202,7 @@ export default function CrawlerForm({
                 className="input-field crawler-select-field"
                 value={prelabelBackbone}
                 onChange={(e) => setPrelabelBackbone(e.target.value)}
-                placeholder="例如: resnet50, yolov8n"
+                placeholder="例如: resnet50, detection_backbone"
                 disabled={prelabelLoading}
               />
             </div>

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 
 from fastapi import FastAPI
 from fastapi import WebSocketDisconnect
@@ -61,6 +62,21 @@ class FalseyFakeDB:
     def get_all_celery_workers(self):
         return []
 
+    def get_labeled_dataset(self, task_type):
+        return [
+            {
+                "local_path": __file__,
+                "label": "class_a",
+                "box": "[0.1, 0.1, 0.5, 0.5]" if task_type == "detection" else None,
+                "polygon": (
+                    "[[0.1, 0.1], [0.8, 0.1], [0.4, 0.8]]"
+                    if task_type == "segmentation"
+                    else None
+                ),
+            }
+            for _ in range(10)
+        ]
+
 
 def _client_with_state_db():
     app = FastAPI()
@@ -108,6 +124,37 @@ def test_celery_workers_reads_database_from_falsey_request_state(monkeypatch):
 
     assert response.status_code == 200
     assert response.json() == []
+
+
+def test_config_model_roles_returns_frontend_defaults():
+    client, _state_db = _client_with_state_db()
+    config = client.app.state.config
+    config.set("models.local.roles.classification_finetune_base.model_source", "pytorch")
+    config.set("models.local.roles.classification_finetune_base.task_type", "classification")
+    config.set("models.local.roles.classification_finetune_base.model_path", "data/models/classifier.pth")
+    config.set("models.local.roles.classification_finetune_base.backbone", "resnet50")
+    config.set("models.local.roles.detection_finetune_base.model_source", "pytorch")
+    config.set("models.local.roles.detection_finetune_base.task_type", "detection")
+    config.set("models.local.roles.detection_finetune_base.model_path", "data/models/detector.pt")
+    config.set("models.local.roles.detection_finetune_base.backbone", "detector_backbone")
+    config.set("models.local.roles.segmentation_finetune_base.model_source", "pytorch")
+    config.set("models.local.roles.segmentation_finetune_base.task_type", "segmentation")
+    config.set("models.local.roles.segmentation_finetune_base.model_path", "data/models/segmenter.pt")
+    config.set("models.local.roles.segmentation_finetune_base.backbone", "segmenter_backbone")
+    config.set("models.local.roles.video_frame_prelabel.model_source", "onnx")
+    config.set("models.local.roles.video_frame_prelabel.task_type", "detection")
+    config.set("models.local.roles.video_frame_prelabel.model_path", "data/models/prelabel.onnx")
+    config.set("models.local.roles.video_frame_prelabel.confidence_threshold", 0.35)
+
+    response = client.get("/api/config/model-roles")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["fine_tuning"]["classification"]["model_path"] == os.path.normpath("data/models/classifier.pth")
+    assert payload["fine_tuning"]["classification"]["backbone"] == "resnet50"
+    assert payload["fine_tuning"]["detection"]["backbone"] == "detector_backbone"
+    assert payload["fine_tuning"]["segmentation"]["model_path"] == os.path.normpath("data/models/segmenter.pt")
+    assert payload["prelabel"]["video_frame"]["confidence_threshold"] == 0.35
 
 
 def test_finetune_status_reads_config_from_request_state(monkeypatch):
@@ -180,6 +227,127 @@ def test_finetune_start_passes_task_id_without_mutating_pydantic_request(monkeyp
     assert captured["service_request_class"] == "FineTuneRequest"
     assert captured["dispatch_task_id"] == "task-from-service"
     assert captured["dispatch_model_path"] == "data/models/fake.pth"
+    assert captured["db"] is app.state.db
+    assert captured["dispatch_db"] is app.state.db
+
+
+def test_finetune_readiness_endpoint_returns_structured_report():
+    client, config = _client_with_config_only()
+    client.app.state.db = FalseyFakeDB()
+    config.set("training.min_fine_tune_samples", 10)
+
+    response = client.post(
+        "/api/finetune/readiness",
+        json={
+            "label_map": {"class_a": 0},
+            "task_type": "classification",
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["ready"] is True
+    assert payload["usable_samples"] == 10
+    assert payload["minimum_samples"] == 10
+    assert payload["blockers"] == []
+
+
+def test_finetune_start_rejects_unready_dataset_before_task_state_changes(monkeypatch):
+    class EmptyDB(FalseyFakeDB):
+        def get_labeled_dataset(self, task_type):
+            return []
+
+    class ExplodingFinetuneService:
+        def __init__(self, _config):
+            pass
+
+        def try_start_finetune_task(self, _req, _db):
+            raise AssertionError("unready data must not acquire the training lock or write task state")
+
+    monkeypatch.setattr("src.api.routes.finetune.FinetuneService", ExplodingFinetuneService)
+
+    app = FastAPI()
+    app.state.config = FakeConfig()
+    app.state.config.set("training.min_fine_tune_samples", 10)
+    app.state.db = EmptyDB()
+    app.include_router(finetune_router, prefix="/api")
+    client = TestClient(app)
+
+    response = client.post(
+        "/api/finetune",
+        json={
+            "model_path": "data/models/fake.pth",
+            "backbone": "resnet18",
+            "label_map": {"class_a": 0},
+            "task_type": "classification",
+            "augment": False,
+            "augment_factor": 1,
+            "device": "cpu",
+        },
+    )
+
+    assert response.status_code == 400
+    detail = response.json()["detail"]
+    assert detail["message"] == "训练数据尚未就绪"
+    assert detail["readiness"]["ready"] is False
+    assert detail["readiness"]["usable_samples"] == 0
+
+
+def test_finetune_start_resolves_empty_model_defaults_from_backend_roles(monkeypatch):
+    captured = {}
+
+    class FakeFinetuneService:
+        def __init__(self, config):
+            captured["service_config"] = config
+
+        def try_start_finetune_task(self, req, db):
+            captured["service_model_path"] = req.model_path
+            captured["service_backbone"] = req.backbone
+            captured["db"] = db
+            return "task-with-defaults"
+
+    class FakeDispatcher:
+        def __init__(self, config):
+            captured["dispatcher_config"] = config
+
+        def dispatch(self, db, req):
+            captured["dispatch_db"] = db
+            captured["dispatch_model_path"] = req.model_path
+            captured["dispatch_backbone"] = req.backbone
+            captured["dispatch_task_id"] = req.task_id
+            return "fake"
+
+    monkeypatch.setattr("src.api.routes.finetune.FinetuneService", FakeFinetuneService)
+    monkeypatch.setattr("src.trainer.task_dispatcher.TrainingTaskDispatcher", FakeDispatcher)
+
+    app = FastAPI()
+    app.state.config = FakeConfig()
+    app.state.config.set("models.local.roles.classification_finetune_base.model_source", "pytorch")
+    app.state.config.set("models.local.roles.classification_finetune_base.task_type", "classification")
+    app.state.config.set("models.local.roles.classification_finetune_base.model_path", "data/models/configured-classifier.pth")
+    app.state.config.set("models.local.roles.classification_finetune_base.backbone", "resnet50")
+    app.state.db = FalseyFakeDB()
+    app.include_router(finetune_router, prefix="/api")
+    client = TestClient(app)
+
+    response = client.post(
+        "/api/finetune",
+        json={
+            "label_map": {"class_a": 0},
+            "task_type": "classification",
+            "augment": False,
+            "augment_factor": 1,
+            "device": "cpu",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["task_id"] == "task-with-defaults"
+    assert captured["service_model_path"] == os.path.normpath("data/models/configured-classifier.pth")
+    assert captured["service_backbone"] == "resnet50"
+    assert captured["dispatch_model_path"] == os.path.normpath("data/models/configured-classifier.pth")
+    assert captured["dispatch_backbone"] == "resnet50"
+    assert captured["dispatch_task_id"] == "task-with-defaults"
     assert captured["db"] is app.state.db
     assert captured["dispatch_db"] is app.state.db
 

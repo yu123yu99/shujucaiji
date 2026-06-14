@@ -22,6 +22,10 @@
   overflow: hidden;
 }
 
+.health-hud-card {
+  box-shadow: var(--shadow-sm);
+}
+
 .health-hud-card::before {
   content: none;
   position: absolute;

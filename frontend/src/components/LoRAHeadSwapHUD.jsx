@@ -1,5 +1,11 @@
 import { useState, useEffect } from 'react';
 import { apiService } from '../services/api';
+import {
+  DEFAULT_ADAPTER_NAME,
+  DEFAULT_ADAPTER_PATH,
+  DEFAULT_HOT_SWAP_MODEL_KEY,
+  DEFAULT_HOT_SWAP_TASK_TYPE
+} from '../config/modelAdapters';
 
 /**
  * 在轨秒级 LoRA / 分类头热插拔部署诊断大盘 HUD
@@ -8,8 +14,8 @@ import { apiService } from '../services/api';
 export default function LoRAHeadSwapHUD({ showToast }) {
   const [isExpanded, setIsExpanded] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [adapterName, setAdapterName] = useState("detection_peft_car");
-  const [adapterPath, setAdapterPath] = useState("data/models/adapters/lora_car");
+  const [adapterName, setAdapterName] = useState(DEFAULT_ADAPTER_NAME);
+  const [adapterPath, setAdapterPath] = useState(DEFAULT_ADAPTER_PATH);
   const [classRows, setClassRows] = useState([]);
   const [activeAdapter, setActiveAdapter] = useState(null);
 
@@ -18,7 +24,7 @@ export default function LoRAHeadSwapHUD({ showToast }) {
     try {
       setLoading(true);
       // 默认获取目标检测的分类列表
-      const classes = await apiService.getDatasetClasses("detection");
+      const classes = await apiService.getDatasetClasses(DEFAULT_HOT_SWAP_TASK_TYPE);
       if (classes && classes.classes) {
         setClassRows(classes.classes.map((cls, idx) => ({ name: cls, id: idx })));
       } else {
@@ -43,7 +49,7 @@ export default function LoRAHeadSwapHUD({ showToast }) {
       setLoading(true);
       showToast("🛰️ 正在请求计算底座进行 LoRA/PEFT 适配头秒级在线插拔...", "info");
 
-      const res = await apiService.hotSwapModel("onnx", adapterName, adapterPath);
+      const res = await apiService.hotSwapModel(DEFAULT_HOT_SWAP_MODEL_KEY, adapterName, adapterPath);
       if (res && res.status === 'success') {
         showToast(`✓ 在轨热部署成功！LoRA 适配器 '${adapterName}' 已挂载上线。`, "success");
         setActiveAdapter(adapterName);

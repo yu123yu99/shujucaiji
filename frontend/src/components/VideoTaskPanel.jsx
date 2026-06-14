@@ -206,7 +206,7 @@ export default function VideoTaskPanel({
 
       {selectedVideo && (
         <div className="flex-column gap-10 processor-video-inner-panel" style={{ border: '1px solid rgba(16, 185, 129, 0.15)', padding: '10px', borderRadius: '4px', background: 'rgba(255,255,255,0.01)' }}>
-          <label className="processor-label-text" style={{ color: 'var(--accent-color)', fontWeight: 'bold' }}>⚡ 资产流转：视频抽帧导入数据集</label>
+          <label className="processor-label-text" style={{ color: 'var(--accent-color)', fontWeight: 'bold' }}>资产流转：视频抽帧导入数据集</label>
 
           <div className="flex-row justify-between align-center gap-10">
             <div className="flex-column gap-5" style={{ flex: 1 }}>
@@ -259,7 +259,7 @@ export default function VideoTaskPanel({
             className="btn-premium-action"
             style={{ width: '100%', height: '28px', justifyContent: 'center', fontSize: '11px', display: 'flex', alignItems: 'center' }}
           >
-            <span>{importing ? '⏳ 抽帧数据落库中...' : '🎬 一键抽帧导入图片大盘'}</span>
+            <span>{importing ? '抽帧数据落库中...' : '一键抽帧导入图片大盘'}</span>
           </button>
 
           {importing && (
@@ -269,7 +269,7 @@ export default function VideoTaskPanel({
                 <span style={{ color: 'var(--accent-color)', fontWeight: 'bold' }}>{importProgress}%</span>
               </div>
               <div className="shimmer-placeholder" style={{ height: '4px', background: 'rgba(255,255,255,0.03)', borderRadius: '2px', overflow: 'hidden' }}>
-                <div style={{ width: `${importProgress}%`, height: '100%', background: 'var(--accent-color)', boxShadow: '0 0 6px var(--accent-color)', transition: 'width 0.3s ease-out' }} />
+                <div style={{ width: `${importProgress}%`, height: '100%', background: 'var(--accent-color)', boxShadow: 'none', transition: 'width 0.3s ease-out' }} />
               </div>
             </div>
           )}
@@ -277,7 +277,7 @@ export default function VideoTaskPanel({
       )}
 
       <div className="flex-column gap-10 processor-video-inner-panel">
-        <label className="processor-label-text">实时融合 YOLO 检测模型</label>
+        <label className="processor-label-text">实时融合检测模型</label>
         <select
           className="input-field processor-select-field"
           value={selectedYoloModel}
@@ -312,7 +312,7 @@ export default function VideoTaskPanel({
 
       {videoTasks.length > 0 && (
         <div className="processor-video-tasks-container transition-item" style={{ marginTop: '20px', borderTop: '1px solid var(--border-color)', paddingTop: '15px' }}>
-          <label className="processor-pipeline-label" style={{ marginBottom: '10px', display: 'block' }}>🎬 后台视频处理队列 ({videoTasks.length})</label>
+          <label className="processor-pipeline-label" style={{ marginBottom: '10px', display: 'block' }}>后台视频处理队列 ({videoTasks.length})</label>
           <div className="flex-column gap-10 overflow-auto" style={{ maxHeight: '200px' }}>
             {videoTasks.map((task) => (
               <VideoTaskRow

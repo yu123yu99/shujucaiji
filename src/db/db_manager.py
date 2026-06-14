@@ -107,6 +107,8 @@ class DBManager:
         self.db_path = self.config.get("database.sqlite_path", "data/database.db")
         db_type = self.config.get("database.db_type", "sqlite")
         self._last_db_type = db_type
+        sqlite_db_path = os.path.abspath(self.db_path)
+        sqlite_db_existed_before_init = os.path.exists(sqlite_db_path)
 
         # 确保数据库所在的文件夹存在
         os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
@@ -253,8 +255,9 @@ class DBManager:
         if db_type == "sqlite" or use_fallback_sqlite:
             db_type = "sqlite"
             self._last_db_type = "sqlite"
-            db_url = f"sqlite:///{os.path.abspath(self.db_path)}"
+            db_url = f"sqlite:///{sqlite_db_path}"
             sqlite_timeout = float(self.config.get("database.sqlite_timeout", 30.0))
+            self._sqlite_journal_mode = self.config.get("database.journal_mode", "WAL")
             self.engine = create_engine(
                 db_url,
                 connect_args={"timeout": sqlite_timeout},
@@ -262,19 +265,68 @@ class DBManager:
             )
 
         # 注册 SQLite 特有的 WAL 模式设置事件
-        if db_type == "sqlite":
-            @event.listens_for(self.engine, "connect")
+        def register_sqlite_pragmas(engine):
+            @event.listens_for(engine, "connect")
             def set_sqlite_pragma(dbapi_connection, connection_record):
                 cursor = dbapi_connection.cursor()
                 try:
-                    journal_mode = self.config.get("database.journal_mode", "WAL")
+                    journal_mode = getattr(
+                        self,
+                        "_sqlite_journal_mode",
+                        self.config.get("database.journal_mode", "WAL"),
+                    )
                     cursor.execute(f"PRAGMA journal_mode={journal_mode};")
                 except Exception as e:
-                    logger.warning("Failed to enable WAL mode in SQLAlchemy connect: %s", e)
+                    logger.warning("Failed to set SQLite journal mode in SQLAlchemy connect: %s", e)
                 cursor.close()
 
+        if db_type == "sqlite":
+            register_sqlite_pragmas(self.engine)
+
         from src.db.schema_manager import SchemaMigrator
-        SchemaMigrator(self.engine, db_type).upgrade()
+        try:
+            SchemaMigrator(self.engine, db_type).upgrade()
+        except OperationalError as exc:
+            fallback_journal_mode = self.config.get("database.sqlite_journal_fallback_mode", "OFF")
+            sqlite_error = str(exc).lower()
+            should_retry_sqlite = (
+                db_type == "sqlite"
+                and (
+                    "disk i/o error" in sqlite_error
+                    or "unable to open database file" in sqlite_error
+                )
+                and str(getattr(self, "_sqlite_journal_mode", "")).upper() != str(fallback_journal_mode).upper()
+            )
+            if not should_retry_sqlite:
+                raise
+
+            logger.warning(
+                "SQLite schema initialization failed with journal mode %s; retrying with %s. Error: %s",
+                getattr(self, "_sqlite_journal_mode", "unknown"),
+                fallback_journal_mode,
+                exc,
+            )
+            self.engine.dispose()
+            if not sqlite_db_existed_before_init:
+                for suffix in ("", "-journal", "-wal", "-shm"):
+                    artifact_path = f"{sqlite_db_path}{suffix}"
+                    try:
+                        if os.path.exists(artifact_path):
+                            os.remove(artifact_path)
+                    except OSError as cleanup_err:
+                        logger.warning(
+                            "Failed to remove failed SQLite bootstrap artifact %s: %s",
+                            artifact_path,
+                            cleanup_err,
+                        )
+            self._sqlite_journal_mode = fallback_journal_mode
+            self.engine = create_engine(
+                db_url,
+                connect_args={"timeout": sqlite_timeout},
+                echo=False
+            )
+            register_sqlite_pragmas(self.engine)
+            SchemaMigrator(self.engine, db_type).upgrade()
 
         # 创建线程安全的 Session 代理
         self.session_factory = sessionmaker(bind=self.engine)

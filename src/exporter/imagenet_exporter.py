@@ -2,7 +2,6 @@ import json
 import os
 import re
 import shutil
-import tempfile
 import zipfile
 from collections import Counter
 
@@ -29,7 +28,7 @@ class ImagenetDatasetExporter(BaseDatasetExporter):
     """Export image-level classification annotations in ImageNet folder layout."""
 
     def export(self) -> str:
-        temp_dir = tempfile.mkdtemp()
+        temp_dir = self._make_temp_export_dir("imagenet")
         imagenet_dir = os.path.join(temp_dir, "imagenet_export")
         train_dir = os.path.join(imagenet_dir, "train")
         os.makedirs(train_dir, exist_ok=True)

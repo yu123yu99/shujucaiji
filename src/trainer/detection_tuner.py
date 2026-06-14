@@ -4,6 +4,7 @@ import shutil
 import random
 from typing import Dict, Any, List, Callable, Optional
 from src.config.config_manager import ConfigManager
+from src.config.model_roles import MODEL_SOURCE_PYTORCH, get_finetune_base_model_role
 from src.trainer.data_augmenter import DataAugmenter
 
 try:
@@ -240,6 +241,28 @@ names:
 
         return yaml_path
 
+    def _resolve_training_model_path(self, model_path: str, task_type: str) -> str:
+        role = get_finetune_base_model_role(self.config, task_type)
+        if role.model_source != MODEL_SOURCE_PYTORCH:
+            raise ValueError(
+                f"Fine-tuning base role for '{task_type}' must use '{MODEL_SOURCE_PYTORCH}', "
+                f"got '{role.model_source}'."
+            )
+
+        role_model_path = role.model_path
+        if model_path.endswith(".onnx"):
+            sibling_candidate = os.path.join(os.path.dirname(model_path), os.path.basename(role_model_path))
+            return sibling_candidate if os.path.exists(sibling_candidate) else role_model_path
+
+        if not model_path:
+            return role_model_path
+
+        if os.path.isabs(model_path) or os.path.dirname(model_path):
+            return model_path
+
+        local_candidate = os.path.join(self.model_save_dir, model_path)
+        return local_candidate if os.path.exists(local_candidate) else model_path
+
     def train(self,
               model_path: str,
               dataset_yaml_path: str,
@@ -248,26 +271,7 @@ names:
         """
         开始微调目标检测或实例分割网络。
         """
-        # 确定底座权重加载策略
-        # 确定底座权重加载策略，限制在其在 data/models/ 目录中寻找，防止在根目录重复下载
-        if model_path.endswith('.onnx'):
-            base_dir = os.path.dirname(model_path)
-            if task_type == "segmentation":
-                pt_candidate = os.path.join(base_dir, "yolov8n-seg.pt")
-                model_to_load = pt_candidate if os.path.exists(pt_candidate) else os.path.join(self.model_save_dir, "yolov8n-seg.pt")
-            else:
-                pt_candidate = os.path.join(base_dir, "yolov8n.pt")
-                model_to_load = pt_candidate if os.path.exists(pt_candidate) else os.path.join(self.model_save_dir, "yolov8n.pt")
-        else:
-            # 如果是相对简短名，拼接模型存储路径
-            if model_path == "yolov8n.pt" or model_path == "yolov8n-seg.pt":
-                model_path = os.path.join(self.model_save_dir, model_path)
-
-            if task_type == "segmentation" and "seg" not in model_path and "yolov8n" in model_path:
-                model_to_load = os.path.join(self.model_save_dir, "yolov8n-seg.pt")
-            else:
-                model_to_load = model_path
-
+        model_to_load = self._resolve_training_model_path(model_path, task_type)
         print(f"Loading YOLO model for {task_type} training: {model_to_load}")
         model = YOLO(model_to_load)
 

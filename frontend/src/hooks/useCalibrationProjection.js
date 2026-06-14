@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { apiService } from '../services/api';
 import { projectLidarToCamera, projectCameraToLidar } from '../components/calibration';
+import { getLidarAnnotationSize } from '../config/lidarAnnotationPresets';
 
 /**
  * 跨模态 3D 联合标定与投影逻辑 Hook
@@ -50,12 +51,7 @@ export function useCalibrationProjection({
 
   const handleEstimate3D = (nx, ny, label) => {
     const lidarPos = projectCameraToLidar(nx, ny, calibration);
-    const sizes = {
-      car: { w: 1.8, h: 1.6, d: 4.0 },
-      pedestrian: { w: 0.6, h: 1.7, d: 0.8 },
-      cyclist: { w: 0.6, h: 1.7, d: 1.6 }
-    };
-    const size = sizes[label.toLowerCase()] || { w: 1.8, h: 1.6, d: 2.0 };
+    const size = getLidarAnnotationSize(label);
 
     setBoxPos({
       x: lidarPos.x,

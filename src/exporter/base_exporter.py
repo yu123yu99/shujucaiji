@@ -20,6 +20,15 @@ class BaseDatasetExporter(ABC):
     def _new_export_zip_path(self, format_name: str) -> str:
         return os.path.join(self.export_dir, f"{format_name}_dataset_{uuid.uuid4().hex}.zip")
 
+    def _make_temp_export_dir(self, format_name: str) -> str:
+        temp_root = os.path.abspath(
+            self.config.get("storage.export_temp_dir") or os.path.join(self.export_dir, "_tmp")
+        )
+        os.makedirs(temp_root, exist_ok=True)
+        temp_dir = os.path.join(temp_root, f"{format_name}_{uuid.uuid4().hex}")
+        os.makedirs(temp_dir, exist_ok=False)
+        return temp_dir
+
     @abstractmethod
     def export(self) -> str:
         """

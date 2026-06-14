@@ -10,22 +10,27 @@ export function useOrtWebFitting({ showToast }) {
 
   const loadOrtSession = async () => {
     try {
-      if (!window.ort) return;
+      if (!window.ort) return false;
       console.log("[ORT-Web] Initializing local fitted OBB session...");
       const session = await window.ort.InferenceSession.create('/model-assets/bbox_fitter.onnx', {
         executionProviders: ['webgl', 'wasm']
       });
       ortSessionRef.current = session;
+      setOrtLoaded(true);
       console.log("[ORT-Web] Local OBB fitting model loaded successfully.");
+      return true;
     } catch (err) {
-      console.error("[ORT-Web] Failed to create inference session:", err);
+      ortSessionRef.current = null;
+      setOrtLoaded(false);
+      console.warn("[ORT-Web] Local fitting model is unavailable; falling back to manual 3D tuning.", err);
+      return false;
     }
   };
 
   useEffect(() => {
     if (window.ort) {
-      setOrtLoaded(true);
-      loadOrtSession();
+      setOrtLoading(true);
+      loadOrtSession().finally(() => setOrtLoading(false));
       return;
     }
 
@@ -34,12 +39,11 @@ export function useOrtWebFitting({ showToast }) {
     script.src = 'https://cdn.jsdelivr.net/npm/onnxruntime-web/dist/ort.min.js';
     script.async = true;
     script.onload = () => {
-      setOrtLoaded(true);
-      setOrtLoading(false);
-      loadOrtSession();
+      loadOrtSession().finally(() => setOrtLoading(false));
     };
     script.onerror = () => {
-      console.error("[ORT-Web] Failed to load ort.js CDN resource.");
+      setOrtLoaded(false);
+      console.warn("[ORT-Web] Failed to load ort.js CDN resource.");
       setOrtLoading(false);
     };
     document.body.appendChild(script);
@@ -127,7 +131,7 @@ export function useOrtWebFitting({ showToast }) {
       setBoxSize({ w: predW, h: predL, d: predH });
       setBoxYaw(predYaw);
 
-      showToast("⚡ ORT-Web 端侧本地 WebGL 目标拟合成功！", "success");
+      showToast("ORT-Web 端侧本地目标拟合成功", "success");
 
       if (sendBBoxMovement) {
         sendBBoxMovement(

@@ -56,7 +56,7 @@ export default function SystemHealthPanel({ showToast }) {
   if (!statusData) {
     return (
       <div className="glass-panel" style={{ padding: '15px', color: 'rgba(255,255,255,0.4)', fontSize: '0.8rem', fontFamily: 'monospace' }}>
-        ⚡ 正在加载控制网关遥测...
+        正在加载控制网关遥测...
       </div>
     );
   }
@@ -69,8 +69,8 @@ export default function SystemHealthPanel({ showToast }) {
       {/* 1. API 熔断状态网关 (Circuit Breaker HUD) - 占 5/12 列 */}
       <div className="health-hud-card health-hud-card-circuit">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', borderBottom: '1px solid var(--border-color)', paddingBottom: '6px' }}>
-          <h4 style={{ margin: 0, fontSize: '0.85rem', color: 'var(--accent-color)', fontFamily: 'Orbitron, sans-serif', letterSpacing: '0.5px' }}>
-            🤖 API 熔断保护网关
+          <h4 style={{ margin: 0, fontSize: '0.85rem', color: 'var(--accent-color)', fontFamily: 'var(--font-sans)', letterSpacing: '0.02em' }}>
+            API 熔断保护网关
           </h4>
           <span className="system-pulse-dot" style={{ width: '6px', height: '6px', borderRadius: '50%', background: 'var(--accent-color)' }} />
         </div>
@@ -117,7 +117,7 @@ export default function SystemHealthPanel({ showToast }) {
                   </span>
                   {cb.state === 'OPEN' && (
                     <div style={{ fontSize: '0.7rem', color: 'var(--danger)', marginTop: '2px', fontFamily: 'monospace' }}>
-                      ⚡ 冷却重连探针: {cb.cooling_remaining}s
+                      冷却重连探针: {cb.cooling_remaining}s
                     </div>
                   )}
                 </div>
@@ -127,7 +127,6 @@ export default function SystemHealthPanel({ showToast }) {
                     fontSize: '0.75rem',
                     fontWeight: 'bold',
                     color: stateColor,
-                    textShadow: `0 0 8px ${stateColor}`,
                     fontFamily: 'monospace'
                   }}>
                     ● {stateText}
@@ -151,8 +150,8 @@ export default function SystemHealthPanel({ showToast }) {
       {/* 2. RateLimiter 分布式高精频控大盘 (Rate Limiter Quota) - 占 7/12 列 */}
       <div className="health-hud-card health-hud-card-limiter">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', borderBottom: '1px solid var(--border-color)', paddingBottom: '6px' }}>
-          <h4 style={{ margin: 0, fontSize: '0.85rem', color: 'var(--accent-color)', fontFamily: 'Orbitron, sans-serif', letterSpacing: '0.5px' }}>
-            ⚡ API 请求频控限额
+          <h4 style={{ margin: 0, fontSize: '0.85rem', color: 'var(--accent-color)', fontFamily: 'var(--font-sans)', letterSpacing: '0.02em' }}>
+            API 请求频控限额
           </h4>
           <span style={{ fontSize: '0.7rem', color: rate_limiter.enabled ? 'var(--cyber-green)' : 'var(--text-muted)', fontWeight: 'bold' }}>
             {rate_limiter.enabled ? "已启用" : "已禁用"}
@@ -189,8 +188,8 @@ export default function SystemHealthPanel({ showToast }) {
       {/* 3. Celery 分布式 Worker 节点大盘 (Distributed Workers HUD) - 占 12/12 列 */}
       <div className="health-hud-card health-hud-card-workers">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', borderBottom: '1px solid var(--border-color)', paddingBottom: '6px' }}>
-          <h4 style={{ margin: 0, fontSize: '0.85rem', color: 'var(--cyber-green)', fontFamily: 'Orbitron, sans-serif', letterSpacing: '0.5px' }}>
-            🌐 AI 计算节点监控
+          <h4 style={{ margin: 0, fontSize: '0.85rem', color: 'var(--cyber-green)', fontFamily: 'var(--font-sans)', letterSpacing: '0.02em' }}>
+            AI 计算节点监控
           </h4>
           {workers.some(w => w.status === 'offline') && (
             <button

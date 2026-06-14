@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { gsap } from 'gsap';
 import { useGSAP } from '@gsap/react';
 import { apiFetch } from '../services/api';
+import './ActiveLearningDashboard.css';
 
 export default function ActiveLearningDashboard({ onImageSelected, showToast }) {
   const [candidates, setCandidates] = useState([]);

@@ -14,8 +14,8 @@ export default function ConsensusConflictResolver({
   return (
     <>
       <hr className="labeler-assets-hr" />
-      <h3 className="labeler-export-title" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <span>👥 多人共识审查</span>
+      <h3 className="labeler-export-title consensus-title-row">
+        <span>多人共识审查</span>
         <button
           type="button"
           onClick={runConsensusCheck}
@@ -23,7 +23,7 @@ export default function ConsensusConflictResolver({
           className="btn-secondary"
           style={{ padding: '2px 8px', fontSize: '10px', height: '20px', border: '1px solid rgba(16, 185, 129, 0.4)', color: 'var(--accent-color)' }}
         >
-          {consensusLoading ? '计算中...' : '⚡ 运行比对'}
+          {consensusLoading ? '计算中...' : '运行比对'}
         </button>
       </h3>
 
@@ -93,7 +93,7 @@ export default function ConsensusConflictResolver({
           {/* 冲突仲裁决策按钮 */}
           {!consensusReport.is_consensus && onResolveConsensus && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', marginTop: '10px' }}>
-              <div style={{ color: '#ffd700', fontSize: '10px', fontWeight: 'bold', marginBottom: '2px' }}>🛠️ 管理员一键仲裁决策:</div>
+              <div style={{ color: '#d9b86c', fontSize: '10px', fontWeight: 'bold', marginBottom: '2px' }}>管理员仲裁决策:</div>
               <div style={{ display: 'flex', gap: '4px' }}>
                 <button
                   type="button"

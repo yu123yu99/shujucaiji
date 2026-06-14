@@ -215,10 +215,10 @@ export default function ArchiveDashboard() {
     const yTicks = [0, 2, 4, 6, 8];
 
     return (
-      <div className="relative w-full overflow-hidden glass-panel scatter-container" style={{ background: '#07090e', border: '1px solid rgba(94, 234, 212, 0.15)', borderRadius: '12px', padding: '20px' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px' }}>
-          <h3 style={{ margin: 0, fontSize: '1.05rem', color: '#5eead4', textShadow: '0 0 10px rgba(94,234,212,0.4)', fontFamily: 'Orbitron, sans-serif', letterSpacing: '1px' }}>
-            IMAGE COMPLEXITY & BLURRINESS DOUBLE-AXIS MAP
+      <div className="relative w-full overflow-hidden glass-panel scatter-container">
+        <div className="archive-section-heading-row">
+          <h3 className="archive-section-title">
+            图像复杂度与模糊度分布
           </h3>
           <span style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,0.4)' }}>
             横轴：对数压缩模糊度(Var) | 纵轴：特征香农熵(Entropy)
@@ -290,8 +290,8 @@ export default function ArchiveDashboard() {
                 opacity={isHovered ? 1.0 : 0.75}
                 style={{
                   cursor: 'pointer',
-                  filter: isHovered ? `drop-shadow(0 0 8px ${color})` : 'none',
-                  transition: 'r 0.2s ease, opacity 0.2s ease, filter 0.2s ease',
+                  filter: 'none',
+                  transition: 'r 0.2s ease, opacity 0.2s ease',
                   transformOrigin: `${cx}px ${cy}px`
                 }}
                 onMouseEnter={() => setHoveredPoint(pt)}
@@ -304,7 +304,7 @@ export default function ArchiveDashboard() {
 
         {/* 悬浮 Tooltip 浮窗 */}
         {hoveredPoint && (
-          <div className="absolute glass-panel" style={{
+          <div className="absolute glass-panel archive-scatter-tooltip" style={{
             left: `${xScale(hoveredPoint.blurriness) - 30}px`,
             top: `${yScale(hoveredPoint.entropy) - 120}px`,
             background: 'rgba(5, 8, 15, 0.95)',
@@ -314,7 +314,7 @@ export default function ArchiveDashboard() {
             pointerEvents: 'none',
             zIndex: 10,
             width: '260px',
-            boxShadow: '0 0 15px rgba(94, 234, 212, 0.2)'
+            boxShadow: 'var(--shadow-sm)'
           }}>
             <div style={{ fontWeight: 'bold', fontSize: '0.8rem', color: '#fff', marginBottom: '5px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {hoveredPoint.filename}
@@ -400,7 +400,7 @@ export default function ArchiveDashboard() {
           width: '500px',
           background: 'rgba(10, 15, 30, 0.95)',
           border: '1px solid rgba(94, 234, 212, 0.25)',
-          boxShadow: '0 0 30px rgba(94, 234, 212, 0.15)',
+          boxShadow: 'var(--shadow-md)',
           borderRadius: '16px',
           padding: '24px',
           display: 'flex',
@@ -419,8 +419,8 @@ export default function ArchiveDashboard() {
           }} onClick={() => setPreviewPoint(null)}>✕</button>
 
           <div style={{ borderBottom: '1px solid rgba(255,255,255,0.08)', paddingBottom: '10px' }}>
-            <h4 style={{ margin: 0, fontSize: '1rem', color: '#5eead4', fontFamily: 'Orbitron, sans-serif', letterSpacing: '0.5px' }}>
-              ASSET PENETRATION AUDIT HUD | 资产物理穿透审计
+            <h4 style={{ margin: 0, fontSize: '1rem', color: '#5eead4', fontFamily: 'var(--font-sans)', letterSpacing: '0.02em' }}>
+              资产物理穿透审计
             </h4>
             <div style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,0.4)', marginTop: '2px' }}>
               图像指纹: {previewPoint.filename} (ID: {previewPoint.id})
@@ -437,7 +437,7 @@ export default function ArchiveDashboard() {
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            boxShadow: 'inset 0 0 20px rgba(0,0,0,0.8)'
+            boxShadow: 'inset 0 1px 10px rgba(0,0,0,0.45)'
           }}>
             <img
               src={`/api/images/${previewPoint.id}/binary`}
@@ -499,7 +499,7 @@ export default function ArchiveDashboard() {
                 fontSize: '0.85rem',
                 fontWeight: 'bold',
                 cursor: 'pointer',
-                boxShadow: '0 0 10px rgba(94, 234, 212, 0.1)',
+                boxShadow: 'var(--shadow-sm)',
                 transition: 'all 0.2s'
               }}
             >
@@ -517,7 +517,7 @@ export default function ArchiveDashboard() {
                 fontSize: '0.85rem',
                 fontWeight: 'bold',
                 cursor: 'pointer',
-                boxShadow: '0 0 10px rgba(255, 62, 108, 0.1)',
+                boxShadow: 'var(--shadow-sm)',
                 transition: 'all 0.2s'
               }}
             >
@@ -542,7 +542,7 @@ export default function ArchiveDashboard() {
       {/* 顶部标题与描述栏 */}
       <div className="glass-panel crawler-title-sec" style={{ position: 'relative', overflow: 'hidden' }}>
         <div style={{ position: 'absolute', top: 0, right: 0, bottom: 0, width: '30%', background: 'linear-gradient(90deg, transparent, rgba(94, 234, 212, 0.04))', pointerEvents: 'none' }} />
-        <h2 style={{ margin: 0, fontSize: '1.25rem', display: 'flex', alignItems: 'center', gap: '10px', color: '#5eead4', textShadow: '0 0 10px rgba(94,234,212,0.2)' }}>
+        <h2 style={{ margin: 0, fontSize: '1.25rem', display: 'flex', alignItems: 'center', gap: '10px', color: '#5eead4' }}>
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
           </svg>
@@ -660,7 +660,7 @@ export default function ArchiveDashboard() {
 
       <div className="glass-panel" style={{ padding: '20px' }}>
         <h3 style={{ margin: '0 0 15px 0', fontSize: '0.95rem', color: '#cbd5e1', letterSpacing: '0.5px' }}>
-          PIPELINE CONFIGURATION & TRIGGERS
+          Pipeline 配置与触发器
         </h3>
 
         <form onSubmit={handleStartAudit} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '15px', alignItems: 'end' }}>
@@ -764,7 +764,7 @@ export default function ArchiveDashboard() {
               width: `${progress}%`,
               height: '100%',
               background: 'linear-gradient(90deg, #FF8C00, #ffae42)',
-              boxShadow: '0 0 8px #FF8C00',
+              boxShadow: 'none',
               transition: 'width 0.4s ease'
             }} />
           </div>
@@ -783,7 +783,7 @@ export default function ArchiveDashboard() {
 
             <div className="glass-panel hud-stats-card" style={{ padding: '15px', position: 'relative', borderLeft: '4px solid #5eead4' }}>
               <div style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,0.4)', letterSpacing: '0.5px' }}>TOTAL CHECKED</div>
-              <div style={{ fontSize: '1.75rem', fontWeight: 'bold', fontFamily: 'Orbitron, monospace', color: '#fff', marginTop: '5px' }}>
+              <div className="archive-stat-value" style={{ color: '#fff' }}>
                 {reportData.stats.total_checked}
               </div>
               <div style={{ fontSize: '0.7rem', color: '#5eead4', marginTop: '5px' }}>
@@ -793,7 +793,7 @@ export default function ArchiveDashboard() {
 
             <div className="glass-panel hud-stats-card" style={{ padding: '15px', position: 'relative', borderLeft: '4px solid #ef4444' }}>
               <div style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,0.4)', letterSpacing: '0.5px' }}>DUPLICATES FOUND</div>
-              <div style={{ fontSize: '1.75rem', fontWeight: 'bold', fontFamily: 'Orbitron, monospace', color: '#ef4444', marginTop: '5px', textShadow: '0 0 10px rgba(239,68,68,0.2)' }}>
+              <div className="archive-stat-value" style={{ color: '#ef4444' }}>
                 {reportData.stats.duplicates_found}
               </div>
               <div style={{ fontSize: '0.7rem', color: 'rgba(255,255,255,0.4)', marginTop: '5px' }}>
@@ -803,7 +803,7 @@ export default function ArchiveDashboard() {
 
             <div className="glass-panel hud-stats-card" style={{ padding: '15px', position: 'relative', borderLeft: '4px solid #FF8C00' }}>
               <div style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,0.4)', letterSpacing: '0.5px' }}>LOW RESOLUTION (BLUR)</div>
-              <div style={{ fontSize: '1.75rem', fontWeight: 'bold', fontFamily: 'Orbitron, monospace', color: '#FF8C00', marginTop: '5px', textShadow: '0 0 10px rgba(255,140,0,0.2)' }}>
+              <div className="archive-stat-value" style={{ color: '#FF8C00' }}>
                 {reportData.stats.blurry_found}
               </div>
               <div style={{ fontSize: '0.7rem', color: 'rgba(255,255,255,0.4)', marginTop: '5px' }}>
@@ -813,7 +813,7 @@ export default function ArchiveDashboard() {
 
             <div className="glass-panel hud-stats-card" style={{ padding: '15px', position: 'relative', borderLeft: '4px solid #10B981' }}>
               <div style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,0.4)', letterSpacing: '0.5px' }}>EXPIRED CLEANED</div>
-              <div style={{ fontSize: '1.75rem', fontWeight: 'bold', fontFamily: 'Orbitron, monospace', color: '#10B981', marginTop: '5px' }}>
+              <div className="archive-stat-value" style={{ color: '#10B981' }}>
                 {reportData.stats.expired_cleaned}
               </div>
               <div style={{ fontSize: '0.7rem', color: '#10B981', marginTop: '5px' }}>

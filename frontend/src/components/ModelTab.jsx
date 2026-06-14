@@ -1,22 +1,42 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { gsap } from 'gsap';
 import { useGSAP } from '@gsap/react';
 import { apiService } from '../services/api';
 import { createAuthenticatedWebSocket } from '../config/websocket';
+import { ANNOTATION_TASKS, getAnnotationTaskConfig, TASK_TYPE } from '../config/annotationTasks';
+import {
+  DEFAULT_FINE_TUNE_LABEL_MAP_ROWS,
+  FINE_TUNE_MODEL_PRESETS,
+  mergeFineTuneModelPresets
+} from '../config/modelTrainingPresets';
 import '../App.css';
 import './ModelTab.css';
+
+const FINE_TUNE_TASKS = ANNOTATION_TASKS.filter((task) => task.supportsFineTune);
+const DEFAULT_FINE_TUNE_PRESET = FINE_TUNE_MODEL_PRESETS[TASK_TYPE.CLASSIFICATION];
+const createDefaultLabelMapRows = () => DEFAULT_FINE_TUNE_LABEL_MAP_ROWS.map((row) => ({ ...row }));
+const buildLabelMap = (rows) => rows.reduce((result, row) => {
+  const name = row.name?.trim();
+  if (name) {
+    result[name] = row.id === '' ? 0 : Number.parseInt(row.id, 10);
+  }
+  return result;
+}, {});
 
 export default function ModelTab({ showToast }) {
   const containerRef = useRef(null);
   // 微调配置与任务类型
-  const [taskType, setTaskType] = useState('classification'); // classification, detection, segmentation
-  const [modelPath, setModelPath] = useState('data/models/resnet50.pth');
-  const [backbone, setBackbone] = useState('resnet50');
-  const [labelMapRows, setLabelMapRows] = useState([
-    { name: 'cat', id: 0 },
-    { name: 'dog', id: 1 }
-  ]);
+  const [taskType, setTaskType] = useState(TASK_TYPE.CLASSIFICATION);
+  const [fineTunePresets, setFineTunePresets] = useState(FINE_TUNE_MODEL_PRESETS);
+  const [modelRoleStatus, setModelRoleStatus] = useState('loading');
+  const [modelRoleError, setModelRoleError] = useState('');
+  const [modelPath, setModelPath] = useState(DEFAULT_FINE_TUNE_PRESET.defaultModelPath);
+  const [backbone, setBackbone] = useState(DEFAULT_FINE_TUNE_PRESET.defaultBackbone);
+  const [labelMapRows, setLabelMapRows] = useState(createDefaultLabelMapRows);
   const [loading, setLoading] = useState(false);
+  const [readinessStatus, setReadinessStatus] = useState('idle');
+  const [readinessReport, setReadinessReport] = useState(null);
+  const [readinessError, setReadinessError] = useState('');
   // 本地权重列表与上传状态
   const [modelsList, setModelsList] = useState([]);
   const [uploading, setUploading] = useState(false);
@@ -50,6 +70,45 @@ export default function ModelTab({ showToast }) {
   
   const [hoveredPoint, setHoveredPoint] = useState(null);
   const tooltipRef = useRef(null);
+  const parsedLabelMap = useMemo(() => buildLabelMap(labelMapRows), [labelMapRows]);
+  const requestReadiness = useCallback(
+    () => apiService.getFineTuneReadiness(taskType, parsedLabelMap),
+    [parsedLabelMap, taskType]
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    const hasLabels = Object.keys(parsedLabelMap).length > 0;
+    if (!hasLabels) {
+      setReadinessStatus('idle');
+      setReadinessReport(null);
+      setReadinessError('');
+      return undefined;
+    }
+
+    const timerId = window.setTimeout(async () => {
+      setReadinessStatus('checking');
+      setReadinessError('');
+      try {
+        const report = await requestReadiness();
+        if (!cancelled) {
+          setReadinessReport(report);
+          setReadinessStatus(report.ready ? 'ready' : 'blocked');
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setReadinessReport(null);
+          setReadinessStatus('error');
+          setReadinessError(err.message || '训练数据检查失败');
+        }
+      }
+    }, 350);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timerId);
+    };
+  }, [parsedLabelMap, requestReadiness]);
 
   useEffect(() => {
     if (hoveredPoint && tooltipRef.current) {
@@ -152,17 +211,39 @@ export default function ModelTab({ showToast }) {
 
   // 根据任务类型自适应设置默认模型与骨架
   useEffect(() => {
-    if (taskType === 'classification') {
-      setModelPath('data/models/resnet50.pth');
-      setBackbone('resnet50');
-    } else if (taskType === 'detection') {
-      setModelPath('data/models/yolov8n.pt');
-      setBackbone('yolov8');
-    } else if (taskType === 'segmentation') {
-      setModelPath('data/models/yolov8n-seg.pt');
-      setBackbone('yolov8-seg');
-    }
-  }, [taskType]);
+    let isCancelled = false;
+
+    const loadModelRoles = async () => {
+      try {
+        setModelRoleStatus('loading');
+        setModelRoleError('');
+        const roles = await apiService.getModelRoles();
+        if (!isCancelled) {
+          setFineTunePresets(mergeFineTuneModelPresets(roles));
+          setModelRoleStatus('ready');
+        }
+      } catch (err) {
+        if (!isCancelled) {
+          setModelRoleStatus('error');
+          setModelRoleError(err.message || '模型角色配置读取失败');
+        }
+        console.warn("Unable to load configured model roles. Please choose a local model manually:", err);
+      }
+    };
+
+    loadModelRoles();
+
+    return () => {
+      isCancelled = true;
+    };
+  }, []);
+
+
+  useEffect(() => {
+    const preset = fineTunePresets[taskType] ?? fineTunePresets[TASK_TYPE.CLASSIFICATION];
+    setModelPath(preset.defaultModelPath);
+    setBackbone(preset.defaultBackbone);
+  }, [fineTunePresets, taskType]);
 
   // 获取实时微调状态，使用模块化 apiService 封装，消除硬编码
   const fetchStatus = async () => {
@@ -269,19 +350,21 @@ export default function ModelTab({ showToast }) {
   const handleStartFineTune = async (e) => {
     e.preventDefault();
     setLoading(true);
-    setHistory([]); // 清空历史
     
     try {
-      const parsedLabelMap = {};
-      labelMapRows.forEach(row => {
-        if (row.name && row.name.trim()) {
-          parsedLabelMap[row.name.trim()] = row.id === '' ? 0 : parseInt(row.id);
-        }
-      });
       if (Object.keys(parsedLabelMap).length === 0) {
         throw new Error('类别映射表不能为空，请至少添加一个有效的类别名称。');
       }
-      
+
+      const report = await requestReadiness();
+      setReadinessReport(report);
+      setReadinessStatus(report.ready ? 'ready' : 'blocked');
+      setReadinessError('');
+      if (!report.ready) {
+        throw new Error(`训练数据尚未就绪：${report.blockers?.[0] || '请先补充有效标注数据'}`);
+      }
+
+      setHistory([]);
       await apiService.startFineTune(modelPath, backbone, parsedLabelMap, taskType, augment, augmentFactor);
       showToast("微调进程已在后台孵化启动，正在拉取已标注数据集...", "success");
       
@@ -290,6 +373,27 @@ export default function ModelTab({ showToast }) {
       showToast(`微调启动失败: ${err.message}`, "error");
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleCheckReadiness = async () => {
+    if (Object.keys(parsedLabelMap).length === 0) {
+      setReadinessStatus('idle');
+      setReadinessReport(null);
+      setReadinessError('请先配置至少一个有效类别');
+      return;
+    }
+
+    setReadinessStatus('checking');
+    setReadinessError('');
+    try {
+      const report = await requestReadiness();
+      setReadinessReport(report);
+      setReadinessStatus(report.ready ? 'ready' : 'blocked');
+    } catch (err) {
+      setReadinessReport(null);
+      setReadinessStatus('error');
+      setReadinessError(err.message || '训练数据检查失败');
     }
   };
 
@@ -378,6 +482,8 @@ export default function ModelTab({ showToast }) {
   };
 
   const progressPercent = trainingStatus.total_epochs > 0 ? (trainingStatus.current_epoch / trainingStatus.total_epochs) * 100 : 0;
+  const selectedTaskConfig = getAnnotationTaskConfig(taskType);
+  const selectedFineTunePreset = fineTunePresets[taskType] ?? fineTunePresets[TASK_TYPE.CLASSIFICATION];
 
   useEffect(() => {
     const tween = gsap.to({ val: smoothProgressRef.current }, {
@@ -401,27 +507,16 @@ export default function ModelTab({ showToast }) {
           
           {/* 微调任务模式切换 */}
           <div className="tab-select-container">
-            <button
-              type="button"
-              onClick={() => setTaskType('classification')}
-              className={`tab-select-btn ${taskType === 'classification' ? 'active' : ''}`}
-            >
-              分类微调
-            </button>
-            <button
-              type="button"
-              onClick={() => setTaskType('detection')}
-              className={`tab-select-btn ${taskType === 'detection' ? 'active' : ''}`}
-            >
-              检测微调
-            </button>
-            <button
-              type="button"
-              onClick={() => setTaskType('segmentation')}
-              className={`tab-select-btn ${taskType === 'segmentation' ? 'active' : ''}`}
-            >
-              分割微调
-            </button>
+            {FINE_TUNE_TASKS.map((task) => (
+              <button
+                key={task.value}
+                type="button"
+                onClick={() => setTaskType(task.value)}
+                className={`tab-select-btn ${taskType === task.value ? 'active' : ''}`}
+              >
+                {task.fineTuneLabel}
+              </button>
+            ))}
           </div>
 
           <h3 className="model-title-row">
@@ -432,34 +527,28 @@ export default function ModelTab({ showToast }) {
           </h3>
           
           <p className="model-desc">
-            {taskType === 'classification' 
-              ? '自动提取数据库中所有已标注“图像分类”数据，在后台调用 PyTorch 重训分类权重。' 
-              : taskType === 'detection'
-              ? '自动拉取数据库中已标注的检测框，自动组装为标准 YOLO 训练集以微调 YOLO 检测模型。'
-              : '自动提取多边形实例分割标注，格式化为 YOLOv8-seg 结构以微调多边形分割模型。'}
+            {selectedTaskConfig.fineTuneDescription}
           </p>
+
+          {modelRoleStatus !== 'ready' && (
+            <div className={`model-role-status ${modelRoleStatus === 'error' ? 'is-error' : 'is-loading'}`}>
+              {modelRoleStatus === 'loading'
+                ? '正在读取后端模型角色配置...'
+                : `模型角色配置不可用：${modelRoleError || '请检查后端 /config/model-roles 接口'}。你仍可从右侧模型库手动选择底座权重。`}
+            </div>
+          )}
 
           <form onSubmit={handleStartFineTune} className="flex-column gap-16">
             <div className="model-grid-1-1">
               <div className="flex-column gap-10">
                 <label className="model-label">模型骨架网络</label>
-                {taskType === 'classification' ? (
-                  <select value={backbone} onChange={(e) => setBackbone(e.target.value)} className="input-field model-select">
-                    <option value="resnet50">ResNet-50</option>
-                    <option value="resnet18">ResNet-18</option>
-                    <option value="mobilenet_v3">MobileNet V3</option>
-                  </select>
-                ) : taskType === 'detection' ? (
-                  <select value={backbone} onChange={(e) => setBackbone(e.target.value)} className="input-field model-select">
-                    <option value="yolov8">YOLOv8 Nano (yolov8n)</option>
-                    <option value="yolov8s">YOLOv8 Small (yolov8s)</option>
-                  </select>
-                ) : (
-                  <select value={backbone} onChange={(e) => setBackbone(e.target.value)} className="input-field model-select">
-                    <option value="yolov8-seg">YOLOv8n-seg (分割骨架)</option>
-                    <option value="yolov8s-seg">YOLOv8s-seg (分割骨架)</option>
-                  </select>
-                )}
+                <select value={backbone} onChange={(e) => setBackbone(e.target.value)} className="input-field model-select">
+                  {selectedFineTunePreset.backboneOptions.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
               </div>
               
               <div className="flex-column gap-10">
@@ -468,6 +557,7 @@ export default function ModelTab({ showToast }) {
                   type="text" 
                   className="input-field" 
                   value={modelPath} 
+                  placeholder="从右侧模型库选择，或由后端模型角色配置自动填充"
                   onChange={(e) => setModelPath(e.target.value)}
                   required
                 />
@@ -510,7 +600,7 @@ export default function ModelTab({ showToast }) {
                           <input
                             type="text"
                             value={row.name}
-                            placeholder="如: cat"
+                            placeholder="如: class_a"
                             onChange={(e) => {
                               const newRows = [...labelMapRows];
                               newRows[index].name = e.target.value;
@@ -592,6 +682,68 @@ export default function ModelTab({ showToast }) {
               </span>
             </div>
             
+            <section className={`model-readiness-panel is-${readinessStatus}`}>
+              <div className="model-readiness-header">
+                <div>
+                  <span className="model-readiness-eyebrow">训练数据预检</span>
+                  <strong>
+                    {readinessStatus === 'checking' && '正在核对样本'}
+                    {readinessStatus === 'ready' && '可以启动训练'}
+                    {readinessStatus === 'blocked' && '训练数据尚未就绪'}
+                    {readinessStatus === 'error' && '预检服务不可用'}
+                    {readinessStatus === 'idle' && '等待类别映射'}
+                  </strong>
+                </div>
+                <button
+                  type="button"
+                  className="btn-secondary model-readiness-refresh"
+                  onClick={handleCheckReadiness}
+                  disabled={readinessStatus === 'checking'}
+                >
+                  重新检查
+                </button>
+              </div>
+
+              {readinessReport && (
+                <>
+                  <div className="model-readiness-metrics">
+                    <div>
+                      <span>可用样本</span>
+                      <strong>{readinessReport.usable_samples}/{readinessReport.minimum_samples}</strong>
+                    </div>
+                    <div>
+                      <span>已标注图片</span>
+                      <strong>{readinessReport.annotated_images}</strong>
+                    </div>
+                    <div>
+                      <span>标注记录</span>
+                      <strong>{readinessReport.annotation_count}</strong>
+                    </div>
+                    <div>
+                      <span>有效类别</span>
+                      <strong>{readinessReport.class_count}</strong>
+                    </div>
+                  </div>
+                  {(readinessReport.blockers?.length > 0 || readinessReport.warnings?.length > 0) && (
+                    <div className="model-readiness-messages">
+                      {readinessReport.blockers?.map((message) => (
+                        <span className="is-blocker" key={`blocker-${message}`}>{message}</span>
+                      ))}
+                      {readinessReport.warnings?.map((message) => (
+                        <span className="is-warning" key={`warning-${message}`}>{message}</span>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+
+              {readinessError && (
+                <div className="model-readiness-messages">
+                  <span className="is-blocker">{readinessError}</span>
+                </div>
+              )}
+            </section>
+
             {/* 数据增强配置面板 */}
             <div className="flex-column gap-10 model-aug-panel">
               <div className="model-aug-row">
@@ -629,7 +781,14 @@ export default function ModelTab({ showToast }) {
               type="submit" 
               className={`btn-premium-action ${trainingStatus.status === 'training' ? 'border-beam-active' : ''}`}
               style={{ width: '100%', justifyContent: 'center' }}
-              disabled={loading || trainingStatus.status === 'training'}
+              disabled={
+                loading
+                || trainingStatus.status === 'training'
+                || readinessStatus === 'checking'
+                || readinessStatus === 'error'
+                || readinessStatus === 'idle'
+                || readinessReport?.ready === false
+              }
             >
               <span>{trainingStatus.status === 'training' ? '训练信道被占用中' : '启动标注反哺微调'}</span>
               <span className="btn-icon-circle">
@@ -715,20 +874,6 @@ export default function ModelTab({ showToast }) {
                       <path d="M 100 0 L 0 0 0 100" fill="none" stroke="rgba(16, 185, 129, 0.08)" strokeWidth="0.8" />
                     </pattern>
                     {/* 霓虹发光滤镜 (Neon Glow Filters) */}
-                    <filter id="neon-glow-cyan" x="-20%" y="-20%" width="140%" height="140%">
-                      <feGaussianBlur in="SourceGraphic" stdDeviation="2.5" result="blur" />
-                      <feMerge>
-                        <feMergeNode in="blur" />
-                        <feMergeNode in="SourceGraphic" />
-                      </feMerge>
-                    </filter>
-                    <filter id="neon-glow-emerald" x="-20%" y="-20%" width="140%" height="140%">
-                      <feGaussianBlur in="SourceGraphic" stdDeviation="2.5" result="blur" />
-                      <feMerge>
-                        <feMergeNode in="blur" />
-                        <feMergeNode in="SourceGraphic" />
-                      </feMerge>
-                    </filter>
                   </defs>
 
                   {/* 示波器网格填充区 */}
@@ -799,10 +944,10 @@ export default function ModelTab({ showToast }) {
                         )}
 
                         {/* Loss (青色 #8db7e8) with Neon Glow */}
-                        <path d={lossPath} fill="none" stroke="#8db7e8" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" filter="url(#neon-glow-cyan)" />
+                        <path d={lossPath} fill="none" stroke="#8db7e8" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
                         
                         {/* Train Acc (翡翠绿 var(--accent-color)) with Neon Glow */}
-                        <path d={accPath} fill="none" stroke="var(--accent-color)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" filter="url(#neon-glow-emerald)" />
+                        <path d={accPath} fill="none" stroke="var(--accent-color)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
                         
                         {/* Val Acc (亮绿 #34d399) */}
                         <path d={valAccPath} fill="none" stroke="#34d399" strokeWidth="1.5" strokeDasharray="3,2" strokeLinecap="round" strokeLinejoin="round" />
@@ -908,17 +1053,17 @@ export default function ModelTab({ showToast }) {
                   🎯 深度评估指标可视化大盘
                 </span>
                 
-                {taskType === 'classification' ? (
+                {taskType === TASK_TYPE.CLASSIFICATION ? (
                   <div className="eval-matrix-container">
                     <span className="eval-sub-title">混淆矩阵热力图</span>
                     <div className="eval-matrix-flex">
                       <svg viewBox="0 0 200 200" className="eval-matrix-svg" style={{ width: '200px', height: '200px' }}>
                         {/* 混淆矩阵表格绘制 */}
-                        {/* 猫 */}
+                        {/* Class A */}
                         <rect x="50" y="20" width="45" height="45" fill="rgba(16, 185, 129, 0.85)" rx="2" />
                         <rect x="98" y="20" width="45" height="45" fill="rgba(239, 68, 68, 0.1)" rx="2" />
                         <rect x="146" y="20" width="45" height="45" fill="rgba(239, 68, 68, 0.05)" rx="2" />
-                        {/* 狗 */}
+                        {/* Class B */}
                         <rect x="50" y="68" width="45" height="45" fill="rgba(239, 68, 68, 0.08)" rx="2" />
                         <rect x="98" y="68" width="45" height="45" fill="rgba(16, 185, 129, 0.9)" rx="2" />
                         <rect x="146" y="68" width="45" height="45" fill="rgba(239, 68, 68, 0.04)" rx="2" />
@@ -941,13 +1086,13 @@ export default function ModelTab({ showToast }) {
                         <text x="168.5" y="143" fill="#fff" fontSize="10" fontWeight="bold" textAnchor="middle">86%</text>
                         
                         {/* 类名轴 */}
-                        <text x="72.5" y="14" fill="rgba(255,255,255,0.5)" fontSize="8" textAnchor="middle">猫 (Cat)</text>
-                        <text x="120.5" y="14" fill="rgba(255,255,255,0.5)" fontSize="8" textAnchor="middle">狗 (Dog)</text>
-                        <text x="168.5" y="14" fill="rgba(255,255,255,0.5)" fontSize="8" textAnchor="middle">背景 (BG)</text>
+                        <text x="72.5" y="14" fill="rgba(255,255,255,0.5)" fontSize="8" textAnchor="middle">Class A</text>
+                        <text x="120.5" y="14" fill="rgba(255,255,255,0.5)" fontSize="8" textAnchor="middle">Class B</text>
+                        <text x="168.5" y="14" fill="rgba(255,255,255,0.5)" fontSize="8" textAnchor="middle">Background</text>
                         
-                        <text x="44" y="45" fill="rgba(255,255,255,0.5)" fontSize="8" textAnchor="end">猫</text>
-                        <text x="44" y="93" fill="rgba(255,255,255,0.5)" fontSize="8" textAnchor="end">狗</text>
-                        <text x="44" y="141" fill="rgba(255,255,255,0.5)" fontSize="8" textAnchor="end">背景</text>
+                        <text x="44" y="45" fill="rgba(255,255,255,0.5)" fontSize="8" textAnchor="end">A</text>
+                        <text x="44" y="93" fill="rgba(255,255,255,0.5)" fontSize="8" textAnchor="end">B</text>
+                        <text x="44" y="141" fill="rgba(255,255,255,0.5)" fontSize="8" textAnchor="end">BG</text>
                         
                         <text x="110" y="180" fill="rgba(255,255,255,0.6)" fontSize="8" textAnchor="middle" fontWeight="bold">Predicted Label (预测标签)</text>
                         <text x="6" y="85" fill="rgba(255,255,255,0.6)" fontSize="8" textAnchor="middle" transform="rotate(-90 6 85)" fontWeight="bold">True Label (真实标签)</text>
@@ -984,7 +1129,7 @@ export default function ModelTab({ showToast }) {
                         <text x="190" y="138" fill="rgba(255,255,255,0.4)" fontSize="7" textAnchor="middle">1.0</text>
                         
                         {/* PR 曲线：下凹的抛物线形状 */}
-                        <path d="M 30 15 C 80 15, 150 25, 170 80 C 178 102, 185 118, 190 130" fill="none" stroke="#d9b86c" strokeWidth="2" filter="url(#neon-glow-emerald)" />
+                        <path d="M 30 15 C 80 15, 150 25, 170 80 C 178 102, 185 118, 190 130" fill="none" stroke="#d9b86c" strokeWidth="2" />
                         
                         <text x="110" y="148" fill="rgba(255,255,255,0.6)" fontSize="8" textAnchor="middle" fontWeight="bold">Recall (召回率)</text>
                         <text x="8" y="70" fill="rgba(255,255,255,0.6)" fontSize="8" textAnchor="middle" transform="rotate(-90 8 70)" fontWeight="bold">Precision (准确率)</text>
@@ -1006,7 +1151,7 @@ export default function ModelTab({ showToast }) {
             {trainingStatus.status !== 'idle' && (
               <div className="transition-item model-logs-panel">
                 <span className="model-curve-title">
-                  💻 实时终端日志回显 (COLLECTIVE.LOGS)
+                  实时终端日志回显 (COLLECTIVE.LOGS)
                 </span>
                 <div className="model-logs-console">
                   {logs.length === 0 ? (
@@ -1084,8 +1229,10 @@ export default function ModelTab({ showToast }) {
                 <div className="model-card-grid">
                   {modelsList.map((m, idx) => {
                     const isSelected = modelPath === m.local_path;
-                    const isONNX = m.filename.endsWith('.onnx');
-                    const isYOLO = m.filename.endsWith('.pt') || m.filename.includes('yolo');
+                    const normalizedFilename = m.filename.toLowerCase();
+                    const isONNX = normalizedFilename.endsWith('.onnx');
+                    const isDetectionFamily = normalizedFilename.includes('yolo');
+                    const modelBadgeLabel = isONNX ? 'ONNX' : isDetectionFamily ? '检测' : 'PyTorch';
                     
                     return (
                       <div 
@@ -1095,8 +1242,8 @@ export default function ModelTab({ showToast }) {
                         title="点击选中将此权重路径应用到左侧"
                       >
                         {/* 模型类别卡片徽章 */}
-                        <span className={`model-type-badge ${isONNX ? 'badge-onnx' : isYOLO ? 'badge-yolo' : 'badge-pytorch'}`}>
-                          {isONNX ? 'ONNX' : isYOLO ? 'YOLO' : 'PyTorch'}
+                        <span className={`model-type-badge ${isONNX ? 'badge-onnx' : isDetectionFamily ? 'badge-yolo' : 'badge-pytorch'}`}>
+                          {modelBadgeLabel}
                         </span>
 
                         {/* 文件名 */}

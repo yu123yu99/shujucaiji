@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { apiService } from '../services/api';
+import { DEFAULT_QUANTIZATION_MODEL_ROLE } from '../config/modelRolePresets';
 
 /**
  * 边缘端 ONNX INT8 动态量化与推理加速评估大盘 HUD
@@ -8,41 +9,44 @@ import { apiService } from '../services/api';
 export default function QuantizationDiagnosticsHUD({ showToast }) {
   const [isExpanded, setIsExpanded] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [modelPath, setModelPath] = useState("data/models/resnet50.onnx");
+  const [modelPath, setModelPath] = useState(DEFAULT_QUANTIZATION_MODEL_ROLE.modelPath);
   const [quantReport, setQuantReport] = useState(null);
+  const [quantError, setQuantError] = useState('');
   const canvasRef = useRef(null);
 
   // 1. 发起 INT8 量化压缩
   const handleQuantize = async () => {
+    const normalizedModelPath = modelPath.trim();
+    if (!normalizedModelPath) {
+      const message = '请先选择或输入需要量化的 ONNX 模型路径。';
+      setQuantReport(null);
+      setQuantError(message);
+      showToast(message, 'warning');
+      return;
+    }
+
     try {
       setLoading(true);
-      showToast("⚡ 正在启动 ONNX INT8 动态量化及精度衰减回溯审计...", "info");
+      setQuantError('');
+      showToast('正在启动 ONNX INT8 量化与精度评估...', 'info');
 
-      const res = await apiService.quantizeModel(modelPath, "detection", []);
-      if (res && res.status === 'success') {
-        showToast("✓ ONNX INT8 量化与体积压缩成功！已成功评估精度对齐偏差。", "success");
-        setQuantReport(res.report || {
-          fp32_size_mb: 95.4,
-          int8_size_mb: 24.1,
-          fp32_latency_ms: 32.5,
-          int8_latency_ms: 8.2,
-          map_fp32: 0.785,
-          map_int8: 0.768,
-          compression_ratio: 3.96
-        });
+      const res = await apiService.quantizeModel(
+        normalizedModelPath,
+        DEFAULT_QUANTIZATION_MODEL_ROLE.taskType,
+        []
+      );
+      if (res && res.status === 'success' && res.report) {
+        showToast('ONNX INT8 量化评估完成，报告已返回。', 'success');
+        setQuantReport(res.report);
+        return;
       }
+
+      throw new Error(res?.message || '后端未返回有效的量化评估报告。');
     } catch (err) {
-      // 兜底模拟（当本地测试无物理 ONNX 时提供学术级比对数据演示）
-      showToast("演示状态：本地无物理权重，已开启学术级标杆数据模拟", "warning");
-      setQuantReport({
-        fp32_size_mb: 98.2,
-        int8_size_mb: 25.4,
-        fp32_latency_ms: 36.8,
-        int8_latency_ms: 9.4,
-        map_fp32: 0.812,
-        map_int8: 0.796,
-        compression_ratio: 3.86
-      });
+      const message = err instanceof Error ? err.message : String(err);
+      setQuantReport(null);
+      setQuantError(message);
+      showToast(`量化评估失败: ${message}`, 'error');
     } finally {
       setLoading(false);
     }
@@ -229,6 +233,12 @@ export default function QuantizationDiagnosticsHUD({ showToast }) {
                   style={{ width: '100%', padding: '4px 6px', background: '#090d16', border: '1px solid rgba(255,255,255,0.15)', color: '#fff', fontSize: '9px', borderRadius: '4px', fontFamily: 'monospace' }}
                 />
               </div>
+
+              {quantError && (
+                <div style={{ fontSize: '9px', lineHeight: '1.4', color: '#fca5a5', background: 'rgba(127, 29, 29, 0.16)', border: '1px solid rgba(248, 113, 113, 0.28)', borderRadius: '6px', padding: '6px 8px' }}>
+                  {quantError}
+                </div>
+              )}
 
               <button
                 onClick={handleQuantize}

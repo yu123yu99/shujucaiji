@@ -41,6 +41,165 @@
   justify-content: center;
 }
 
+.labeler-ai-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid rgba(148, 163, 184, 0.12);
+  border-radius: var(--radius-md);
+  background:
+    linear-gradient(180deg, rgba(94, 234, 212, 0.045), transparent 54%),
+    rgba(8, 12, 17, 0.36);
+}
+
+.labeler-ai-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.labeler-ai-subtitle {
+  margin: 4px 0 0;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.labeler-ai-status-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.12);
+  border-radius: var(--radius-sm);
+  background: rgba(3, 7, 12, 0.36);
+}
+
+.labeler-ai-status-dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--text-muted);
+}
+
+.labeler-ai-status-row.is-ready .labeler-ai-status-dot {
+  background: var(--accent-color);
+}
+
+.labeler-ai-status-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.labeler-ai-status-title {
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.labeler-ai-status-detail {
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.labeler-ai-primary-btn {
+  width: 100%;
+  justify-content: space-between;
+  min-height: 42px;
+  padding-inline: 14px;
+}
+
+.labeler-ai-primary-btn:disabled {
+  opacity: 1;
+  color: var(--text-muted);
+  background: rgba(148, 163, 184, 0.055);
+  border-color: rgba(148, 163, 184, 0.12);
+}
+
+.labeler-ai-primary-btn:disabled .btn-icon-circle {
+  background: rgba(148, 163, 184, 0.08);
+  color: var(--text-muted);
+}
+
+.labeler-ai-disabled-note {
+  margin-top: -4px;
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.labeler-ai-settings-card {
+  border: 1px solid rgba(148, 163, 184, 0.12);
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.018);
+}
+
+.labeler-ai-settings-card summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 36px;
+  padding: 8px 10px;
+  cursor: pointer;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 700;
+  list-style: none;
+}
+
+.labeler-ai-settings-card summary::-webkit-details-marker {
+  display: none;
+}
+
+.labeler-ai-settings-card summary::after {
+  content: '+';
+  color: var(--accent-color);
+  font-family: "JetBrains Mono", "Fira Code", monospace;
+  font-size: 12px;
+}
+
+.labeler-ai-settings-card[open] summary {
+  border-bottom: 1px solid rgba(148, 163, 184, 0.10);
+}
+
+.labeler-ai-settings-card[open] summary::after {
+  content: '-';
+}
+
+.labeler-ai-settings-current {
+  margin-left: auto;
+  padding: 2px 6px;
+  border-radius: var(--radius-xs);
+  background: rgba(94, 234, 212, 0.08);
+  color: var(--accent-color);
+  font-family: "JetBrains Mono", "Fira Code", monospace;
+  font-size: 9px;
+}
+
+.labeler-ai-settings-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+}
+
+.labeler-filter-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
 .labeler-hr {
   border: none;
   border-top: 1px solid var(--border-color);
@@ -66,6 +225,16 @@
 
 .labeler-input-field {
   padding: 6px 8px;
+}
+
+.labeler-3d-class-panel {
+  display: grid;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.34);
 }
 
 .labeler-instruction-text {
@@ -258,6 +427,13 @@
   margin: 0;
 }
 
+.consensus-title-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
 /* Professional annotation workstation polish */
 .labeler-title-row,
 .labeler-viewport-title-row {
@@ -425,4 +601,987 @@
 .labeler-config-save-btn {
   padding: 8px 16px;
   font-size: 13px;
+}
+
+/* 3D LiDAR annotation workstation */
+.labeler-container-3d {
+  grid-template-columns: minmax(230px, 260px) minmax(0, 1fr) minmax(245px, 285px);
+  gap: 16px;
+}
+
+.labeler-container-3d > .double-bezel-outer {
+  min-width: 0;
+}
+
+.labeler-container-3d .labeler-sidebar-panel,
+.labeler-container-3d .labeler-asset-sidebar-panel {
+  padding: 18px;
+  gap: 16px;
+}
+
+.labeler-3d-workspace {
+  display: grid;
+  grid-template-rows: minmax(420px, 1fr) auto;
+  gap: 14px;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.labeler-3d-camera-panel,
+.labeler-3d-cloud-panel,
+.labeler-pointcloud-launch-card {
+  min-width: 0;
+  min-height: 0;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: var(--surface-raised);
+  border-color: rgba(148, 163, 184, 0.14);
+  box-shadow: var(--shadow-sm);
+}
+
+.labeler-3d-cloud-panel {
+  padding: 16px;
+  overflow-y: auto;
+}
+
+.labeler-pointcloud-launch-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 320px);
+  align-items: center;
+  gap: 18px;
+  padding: 18px;
+  overflow: hidden;
+  background:
+    linear-gradient(135deg, rgba(94, 234, 212, 0.055), transparent 42%),
+    var(--surface-raised);
+}
+
+.labeler-pointcloud-launch-copy {
+  min-width: 0;
+}
+
+.labeler-pointcloud-kicker,
+.pointcloud-modal-kicker {
+  display: inline-flex;
+  align-items: center;
+  min-height: 20px;
+  padding: 2px 8px;
+  border: 1px solid rgba(94, 234, 212, 0.18);
+  border-radius: var(--radius-xs);
+  background: rgba(94, 234, 212, 0.055);
+  color: var(--accent-color);
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.labeler-pointcloud-launch-copy h3,
+.pointcloud-modal-header h3 {
+  margin: 10px 0 0;
+  color: var(--text-primary);
+  font-size: 17px;
+  line-height: 1.2;
+}
+
+.labeler-pointcloud-launch-copy p,
+.pointcloud-modal-header p {
+  margin: 8px 0 0;
+  max-width: 62ch;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.labeler-pointcloud-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  min-width: 0;
+}
+
+.labeler-pointcloud-summary-grid div {
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.10);
+  border-radius: var(--radius-sm);
+  background: rgba(8, 12, 17, 0.44);
+}
+
+.labeler-pointcloud-summary-grid span,
+.labeler-pointcloud-note {
+  display: block;
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.labeler-pointcloud-summary-grid strong {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-primary);
+  font-family: "JetBrains Mono", "Fira Code", monospace;
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.labeler-pointcloud-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-top: 2px;
+}
+
+.labeler-pointcloud-open-btn {
+  min-height: 40px;
+  padding: 0 18px;
+  white-space: nowrap;
+}
+
+.labeler-pointcloud-note {
+  max-width: 520px;
+}
+
+.pointcloud-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10020;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(2, 6, 12, 0.82);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  overscroll-behavior: contain;
+}
+
+.pointcloud-modal-shell {
+  width: min(1480px, calc(100vw - 48px));
+  max-height: calc(100dvh - 48px);
+  min-height: min(860px, calc(100dvh - 48px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  overscroll-behavior: contain;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: var(--radius-lg);
+  background:
+    linear-gradient(180deg, rgba(148, 163, 184, 0.055), transparent 36%),
+    var(--bg-card);
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.56);
+}
+
+.pointcloud-modal-header {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 20px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+  background: rgba(8, 12, 17, 0.68);
+}
+
+.pointcloud-modal-close {
+  min-height: 32px;
+  padding: 0 14px;
+  white-space: nowrap;
+}
+
+.pointcloud-modal-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.pointcloud-modal-body .lidar-workbench {
+  flex: 0 0 auto;
+  min-height: 0;
+}
+
+.pointcloud-modal-body .lidar-workbench-body {
+  min-height: min(620px, calc(100dvh - 300px));
+}
+
+.pointcloud-modal-body .lidar-point-cloud-stage {
+  min-height: min(620px, calc(100dvh - 300px));
+}
+
+.pointcloud-modal-aux {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 0.7fr);
+  gap: 14px;
+  min-width: 0;
+}
+
+.labeler-3d-panel-header,
+.lidar-workbench-header,
+.lidar-bbox-tuning-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.10);
+}
+
+.labeler-3d-panel-title,
+.lidar-workbench-title,
+.lidar-inspector-title {
+  display: block;
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.labeler-3d-panel-hint,
+.lidar-workbench-subtitle,
+.lidar-bbox-tuning-header p,
+.lidar-inspector-note {
+  display: block;
+  margin: 3px 0 0;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.labeler-3d-compact-btn,
+.lidar-reset-view-btn {
+  min-height: 28px;
+  padding: 4px 10px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.labeler-3d-camera-panel .double-bezel-outer {
+  min-height: 0;
+  flex: 1;
+}
+
+.labeler-3d-camera-panel .main-display-panel {
+  padding: 12px;
+}
+
+.labeler-3d-camera-panel .labeler-header {
+  padding: 8px 10px;
+}
+
+.labeler-3d-camera-panel .canvas-wrapper {
+  min-height: 150px;
+}
+
+.labeler-3d-camera-panel .labeler-bottom-bar {
+  margin-top: 10px;
+}
+
+.labeler-sidebar-shell.is-3d,
+.labeler-asset-sidebar-shell.is-3d {
+  background: rgba(10, 14, 23, 0.24);
+  box-shadow: var(--shadow-sm);
+}
+
+.labeler-sidebar-shell.is-3d:hover,
+.labeler-asset-sidebar-shell.is-3d:hover {
+  transform: none;
+}
+
+.labeler-sidebar-shell.is-3d .labeler-title,
+.labeler-asset-sidebar-shell.is-3d .labeler-title,
+.labeler-asset-sidebar-shell.is-3d .labeler-export-title {
+  font-size: 15px;
+}
+
+.labeler-sidebar-shell.is-3d .labeler-instruction-text {
+  padding: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.10);
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.015);
+}
+
+.labeler-3d-help-copy {
+  margin-top: 14px;
+}
+
+.labeler-3d-help-copy span {
+  color: var(--text-primary);
+  font-weight: 700;
+}
+
+.labeler-3d-help-copy p {
+  margin: 8px 0 0;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.labeler-asset-sidebar-shell.is-3d .labeler-assets-box {
+  min-height: 150px;
+}
+
+.labeler-asset-sidebar-shell.is-3d .labeler-export-btn {
+  min-height: 40px;
+  justify-content: space-between;
+}
+
+.lidar-workbench {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  gap: 14px;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.lidar-workbench-heading {
+  min-width: 0;
+}
+
+.lidar-workbench-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.lidar-ground-snap-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  background: rgba(8, 12, 17, 0.42);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.lidar-ground-snap-toggle input {
+  cursor: pointer;
+}
+
+.lidar-ground-snap-toggle .is-active {
+  color: var(--accent-color);
+}
+
+.lidar-workbench-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(250px, 280px);
+  gap: 14px;
+  min-height: 380px;
+  min-width: 0;
+}
+
+.lidar-point-cloud-stage {
+  position: relative;
+  min-width: 0;
+  min-height: 380px;
+  border: 1px solid rgba(148, 163, 184, 0.12);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: none;
+}
+
+.lidar-point-cloud-stage canvas {
+  overscroll-behavior: none;
+  touch-action: none;
+}
+
+.lidar-smooth-mode-badge,
+.lidar-orientation-readout {
+  position: absolute;
+  z-index: 9;
+  pointer-events: none;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(148, 163, 184, 0.12);
+  background: rgba(8, 12, 17, 0.68);
+  color: var(--text-secondary);
+  font-size: 10px;
+  font-family: "JetBrains Mono", "Fira Code", monospace;
+}
+
+.lidar-smooth-mode-badge {
+  top: 14px;
+  right: 14px;
+  padding: 4px 8px;
+  color: var(--cyber-gold);
+}
+
+.lidar-orientation-readout {
+  right: 14px;
+  bottom: 14px;
+  padding: 6px 9px;
+  line-height: 1.45;
+}
+
+.lidar-processing-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: var(--accent-color);
+  font-size: 12px;
+  background: rgba(11, 15, 23, 0.76);
+  backdrop-filter: blur(3px);
+}
+
+.lidar-triple-monitor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(196px, calc(100% - 28px));
+  padding: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  background: rgba(8, 12, 17, 0.74);
+  box-shadow: var(--shadow-sm);
+  backdrop-filter: blur(8px);
+}
+
+.lidar-triple-monitor.is-expanded {
+  width: min(292px, calc(100% - 28px));
+}
+
+.lidar-triple-monitor-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding-bottom: 0;
+  border-bottom: 0;
+  cursor: pointer;
+  user-select: none;
+}
+
+.lidar-triple-monitor.is-expanded .lidar-triple-monitor-header {
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+}
+
+.lidar-triple-monitor-title {
+  color: var(--accent-color);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.lidar-triple-monitor-toggle {
+  min-height: 20px;
+  padding: 2px 8px;
+  border: 1px solid rgba(94, 234, 212, 0.24);
+  border-radius: var(--radius-xs);
+  background: rgba(94, 234, 212, 0.06);
+  color: var(--accent-color);
+  cursor: pointer;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.lidar-triple-monitor-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  overflow: hidden;
+  transition: all 0.28s ease;
+}
+
+.lidar-triple-monitor-view {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+}
+
+.lidar-triple-monitor-view canvas {
+  width: 100%;
+  max-width: 82px;
+  height: auto;
+  aspect-ratio: 1;
+}
+
+.lidar-triple-monitor-view span {
+  margin-top: 3px;
+  color: var(--text-muted);
+  font-family: "JetBrains Mono", "Fira Code", monospace;
+  font-size: 8px;
+}
+
+.lidar-bbox-tuning-panel {
+  padding: 12px;
+  border: 1px solid rgba(217, 184, 108, 0.18);
+  border-radius: var(--radius-md);
+  background: rgba(8, 12, 17, 0.42);
+}
+
+.lidar-bbox-tuning-header h4 {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.lidar-bbox-position-readout {
+  flex: 0 0 auto;
+  color: var(--text-muted);
+  font-family: "JetBrains Mono", "Fira Code", monospace;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.lidar-bbox-tuning-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.lidar-bbox-tuning-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lidar-bbox-group-title {
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.lidar-bbox-range {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.lidar-bbox-range-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.lidar-bbox-range-value {
+  font-family: "JetBrains Mono", "Fira Code", monospace;
+  font-weight: 700;
+}
+
+.lidar-bbox-range-value.is-amber {
+  color: var(--cyber-gold);
+}
+
+.lidar-bbox-range-value.is-teal {
+  color: var(--accent-color);
+}
+
+.lidar-bbox-range-value.is-blue {
+  color: var(--info);
+}
+
+.lidar-range-tone-amber {
+  accent-color: var(--cyber-gold);
+}
+
+.lidar-range-tone-teal {
+  accent-color: var(--accent-color);
+}
+
+.lidar-range-tone-blue {
+  accent-color: var(--info);
+}
+
+.lidar-bbox-tuning-note {
+  margin: 8px 0 0;
+  padding: 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(217, 184, 108, 0.12);
+  background: rgba(217, 184, 108, 0.04);
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 1.45;
+}
+
+.lidar-inspector-panel {
+  width: 100%;
+  min-width: 0;
+  max-width: 280px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  z-index: 6;
+  border-color: rgba(148, 163, 184, 0.14);
+  box-shadow: var(--shadow-sm);
+  background:
+    linear-gradient(180deg, rgba(148, 163, 184, 0.045), transparent 42%),
+    var(--surface-raised);
+}
+
+.lidar-inspector-title {
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.10);
+}
+
+.lidar-inspector-note {
+  margin: 0;
+  padding: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.10);
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.015);
+}
+
+.lidar-inspector-panel .input-field {
+  min-height: 26px;
+  border-color: rgba(148, 163, 184, 0.14);
+  border-radius: var(--radius-sm);
+  background: rgba(8, 12, 17, 0.58);
+  color: var(--text-primary);
+  box-shadow: none;
+}
+
+.lidar-inspector-panel .tab-select-container {
+  background: rgba(8, 12, 17, 0.44);
+  border-color: rgba(148, 163, 184, 0.12);
+}
+
+.lidar-inspector-panel .tab-select-btn {
+  border-radius: var(--radius-xs);
+  line-height: 1.05;
+}
+
+.lidar-inspector-section {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(148, 163, 184, 0.10);
+}
+
+.lidar-inspector-section-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--cyber-gold);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.lidar-inspector-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--cyber-gold);
+  display: inline-block;
+}
+
+.lidar-downstream-panel {
+  width: 100%;
+  margin-top: 14px;
+  padding: 12px;
+  border: 1px solid rgba(239, 68, 68, 0.20);
+  border-radius: var(--radius-md);
+  background: rgba(239, 68, 68, 0.045);
+}
+
+.lidar-downstream-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding-bottom: 8px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.10);
+  color: #fca5a5;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.lidar-downstream-model-tag {
+  flex: 0 0 auto;
+  padding: 2px 6px;
+  border-radius: var(--radius-xs);
+  background: rgba(239, 68, 68, 0.12);
+  color: #fecaca;
+  font-family: "JetBrains Mono", "Fira Code", monospace;
+  font-size: 9px;
+  font-weight: 600;
+}
+
+.lidar-downstream-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  color: var(--text-secondary);
+  font-family: "JetBrains Mono", "Fira Code", monospace;
+  font-size: 10px;
+}
+
+.lidar-downstream-label {
+  color: var(--text-muted);
+}
+
+.lidar-downstream-value.is-teal {
+  color: var(--accent-color);
+}
+
+.lidar-downstream-value.is-danger {
+  color: #f87171;
+}
+
+.lidar-iou-card {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+  padding: 9px 10px;
+  border: 1px solid rgba(148, 163, 184, 0.10);
+  border-radius: var(--radius-sm);
+  background: rgba(8, 12, 17, 0.46);
+}
+
+.lidar-iou-label {
+  color: var(--text-muted);
+  font-size: 9px;
+}
+
+.lidar-iou-value {
+  font-family: "JetBrains Mono", "Fira Code", monospace;
+  font-size: 18px;
+  font-weight: 800;
+}
+
+.lidar-iou-value.is-good,
+.lidar-iou-status.is-good {
+  color: var(--accent-color);
+}
+
+.lidar-iou-value.is-warn,
+.lidar-iou-status.is-warn {
+  color: #f59e0b;
+}
+
+.lidar-iou-status {
+  text-align: right;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.labeler-export-readiness-panel {
+  margin: 12px 0;
+  padding: 12px;
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  border-radius: var(--radius-md);
+  background: rgba(15, 23, 32, 0.68);
+}
+
+.labeler-export-readiness-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.labeler-export-readiness-refresh {
+  min-height: 28px;
+  padding: 4px 8px;
+  font-size: 10px;
+}
+
+.labeler-export-readiness-message {
+  margin: 0 0 10px;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.labeler-export-readiness-message.is-error {
+  color: #fca5a5;
+}
+
+.labeler-export-readiness-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.labeler-export-readiness-item {
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.12);
+  border-radius: var(--radius-sm);
+  background: rgba(8, 12, 17, 0.42);
+}
+
+.labeler-export-readiness-item span,
+.labeler-export-readiness-item small {
+  display: block;
+  color: var(--text-muted);
+  font-size: 9px;
+}
+
+.labeler-export-readiness-item strong {
+  display: block;
+  margin: 3px 0;
+  color: #f59e0b;
+  font-size: 11px;
+}
+
+.labeler-export-readiness-item.is-ready strong {
+  color: var(--accent-color);
+}
+
+.labeler-export-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.62;
+  filter: saturate(0.7);
+}
+
+@media screen and (max-width: 1360px) {
+  .labeler-container-3d {
+    grid-template-columns: minmax(220px, 245px) minmax(0, 1fr);
+  }
+
+  .labeler-container-3d .labeler-asset-sidebar-shell.is-3d {
+    grid-column: 1 / -1;
+  }
+}
+
+@media screen and (max-width: 1200px) {
+  .labeler-container-3d {
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+  }
+
+  .labeler-3d-workspace {
+    grid-template-rows: auto auto;
+    overflow: visible;
+  }
+
+  .labeler-pointcloud-launch-card {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .labeler-pointcloud-actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .labeler-pointcloud-open-btn {
+    width: 100%;
+  }
+
+  .lidar-workbench-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .lidar-inspector-panel {
+    max-width: none;
+  }
+
+  .pointcloud-modal-shell {
+    min-height: calc(100dvh - 32px);
+  }
+
+  .pointcloud-modal-aux {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media screen and (max-width: 768px) {
+  .labeler-container-3d .labeler-sidebar-panel,
+  .labeler-container-3d .labeler-asset-sidebar-panel {
+    padding: 14px;
+  }
+
+  .labeler-3d-camera-panel,
+  .labeler-3d-cloud-panel,
+  .labeler-pointcloud-launch-card {
+    padding: 12px;
+  }
+
+  .labeler-3d-panel-header,
+  .lidar-workbench-header,
+  .lidar-bbox-tuning-header {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .lidar-bbox-tuning-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .lidar-workbench-body,
+  .lidar-point-cloud-stage {
+    min-height: 320px;
+  }
+
+  .labeler-pointcloud-summary-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .labeler-export-readiness-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .labeler-pointcloud-summary-grid strong {
+    white-space: normal;
+  }
+
+  .pointcloud-modal-backdrop {
+    align-items: stretch;
+    padding: 0;
+  }
+
+  .pointcloud-modal-shell {
+    width: 100vw;
+    max-height: 100dvh;
+    min-height: 100dvh;
+    border-width: 0;
+    border-radius: 0;
+  }
+
+  .pointcloud-modal-header {
+    align-items: stretch;
+    flex-direction: column;
+    padding: 14px;
+  }
+
+  .pointcloud-modal-close {
+    width: 100%;
+  }
+
+  .pointcloud-modal-body {
+    padding: 12px;
+  }
+
+  .pointcloud-modal-body .lidar-workbench-body,
+  .pointcloud-modal-body .lidar-point-cloud-stage {
+    min-height: 360px;
+  }
 }

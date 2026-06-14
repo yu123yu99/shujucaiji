@@ -17,6 +17,33 @@ class CrawlVideoRequest(BaseModel):
 # --- 辅助方法 ---
 # --- 接口实现 ---
 
+def _run_crawler_with_diagnostics(crawler, url: str) -> dict:
+    if hasattr(crawler, "crawl_with_diagnostics"):
+        return crawler.crawl_with_diagnostics(url)
+    saved_paths = crawler.crawl(url)
+    return {
+        "saved_paths": saved_paths,
+        "diagnostics": {
+            "status": "success" if saved_paths else "empty",
+            "stage": "download" if saved_paths else "extract",
+            "message": f"Downloaded {len(saved_paths)} asset(s)." if saved_paths else "No downloadable assets were found.",
+            "saved_count": len(saved_paths),
+        },
+    }
+
+
+def _raise_for_blocked_crawl(result: dict) -> None:
+    diagnostics = result.get("diagnostics", {})
+    if diagnostics.get("status") == "blocked":
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "message": diagnostics.get("message") or "Crawler request was blocked by policy.",
+                "diagnostics": diagnostics,
+            },
+        )
+
+
 @router.post("/crawl")
 async def crawl_images(req: CrawlRequest, request: Request):
     """
@@ -28,7 +55,9 @@ async def crawl_images(req: CrawlRequest, request: Request):
     crawler = GeneralImageCrawler(config)
     try:
         # 爬取并保存
-        saved_paths = crawler.crawl(req.url)
+        crawl_result = _run_crawler_with_diagnostics(crawler, req.url)
+        _raise_for_blocked_crawl(crawl_result)
+        saved_paths = crawl_result["saved_paths"]
 
         # 入库
         imported_count = 0
@@ -55,7 +84,14 @@ async def crawl_images(req: CrawlRequest, request: Request):
             except Exception as ws_err:
                 print(f"Warning: Failed to broadcast crawl import: {ws_err}")
 
-        return {"status": "success", "crawled_count": len(saved_paths), "imported_count": imported_count}
+        return {
+            "status": "success",
+            "crawled_count": len(saved_paths),
+            "imported_count": imported_count,
+            "diagnostics": crawl_result.get("diagnostics", {}),
+        }
+    except HTTPException:
+        raise
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
     except Exception as e:
@@ -71,7 +107,9 @@ async def crawl_videos(req: CrawlVideoRequest, request: Request):
     db = get_db(request)
     crawler = GeneralVideoCrawler(config)
     try:
-        saved_paths = crawler.crawl(req.url)
+        crawl_result = _run_crawler_with_diagnostics(crawler, req.url)
+        _raise_for_blocked_crawl(crawl_result)
+        saved_paths = crawl_result["saved_paths"]
 
         # 将已成功爬取下载的视频持久化至数据库中
         imported_count = 0
@@ -101,7 +139,15 @@ async def crawl_videos(req: CrawlVideoRequest, request: Request):
             finally:
                 db.Session.remove()
 
-        return {"status": "success", "crawled_count": len(saved_paths), "imported_count": imported_count, "saved_paths": saved_paths}
+        return {
+            "status": "success",
+            "crawled_count": len(saved_paths),
+            "imported_count": imported_count,
+            "saved_paths": saved_paths,
+            "diagnostics": crawl_result.get("diagnostics", {}),
+        }
+    except HTTPException:
+        raise
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
     except Exception as e:

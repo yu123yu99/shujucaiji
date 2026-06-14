@@ -1,4 +1,5 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { apiFetch, apiService } from '../services/api';
 import { checkSelfIntersection } from '../utils/geometry';
 import LabelerCanvas from './LabelerCanvas';
@@ -9,7 +10,7 @@ import { projectLidarToCamera, projectCameraToLidar } from './calibration';
 
 // 引入高内聚解耦的子组件，满足 SOLID 设计模式
 import LabelerSidebar from './LabelerSidebar';
-import { CalibrationControlPanel, BBoxTuningPanel, ExtrapolationHUD, SeqLockDiagnosticsHUD } from './Lidar3DControlPanel';
+import { CalibrationControlPanel, ExtrapolationHUD, SeqLockDiagnosticsHUD } from './Lidar3DControlPanel';
 import KeyboardHelperHUD from './KeyboardHelperHUD';
 import ProcessorTuningHUD from './ProcessorTuningHUD';
 import ActiveLearningHUD from './ActiveLearningHUD';
@@ -28,6 +29,9 @@ import {
   getImageFitTransform,
   normalizedToCanvasPoint
 } from './labeler/canvasTransforms';
+import { ANNOTATION_PROMPT_COPY, DEFAULT_ANNOTATION_LABEL, TASK_TYPE } from '../config/annotationTasks';
+
+const EXPORT_READINESS_FORMATS = ['coco', 'yolo', 'imagenet'];
 
 /**
  * 智能标定主标签页 Container 组件
@@ -44,7 +48,7 @@ export default function LabelerTab({
   showPrompt,
   performanceMode
 }) {
-  const [taskType, setTaskType] = useState('classification'); // 'classification' or 'detection' or 'segmentation' or '3d_lidar'
+  const [taskType, setTaskType] = useState(TASK_TYPE.CLASSIFICATION);
   const [classLabel, setClassLabel] = useState('');          // 图像分类标签
 
   // 在轨衍生算子调试参数与滤镜类型状态
@@ -76,6 +80,11 @@ export default function LabelerTab({
   const [boxSize, setBoxSize] = useState({ w: 1.2, h: 2.2, d: 1.5 });
   const [boxYaw, setBoxYaw] = useState(0.3);
   const [dragged3DVertexIndex, setDragged3DVertexIndex] = useState(-1);
+  const [showPointCloudModal, setShowPointCloudModal] = useState(false);
+  const [activeBoxLabel, setActiveBoxLabel] = useState('');
+  const [exportReadinessMap, setExportReadinessMap] = useState({});
+  const [exportReadinessLoading, setExportReadinessLoading] = useState(false);
+  const [exportReadinessError, setExportReadinessError] = useState('');
 
   // 标定配置状态与估计 (由 Hook 接管)
   const {
@@ -125,6 +134,7 @@ export default function LabelerTab({
     boxPos,
     boxSize,
     boxYaw,
+    annotationLabel: activeBoxLabel,
     showToast
   });
 
@@ -157,11 +167,10 @@ export default function LabelerTab({
     return tileImg;
   };
 
-  // 目标检测/实例分割标注列表: [{ label: 'dog', box: [ymin, xmin, ymax, xmax], polygon: [[x, y], ...], is_ai: false, confidence: 1.0 }]
+  // 目标检测/实例分割标注列表: [{ label, box, polygon, is_ai, confidence }]
   const [bboxes, setBboxes] = useState([]);
   const [minConfidence, setMinConfidence] = useState(0.0); // AI 预标注最小置信度过滤门限
   const [showKeyboardHelp, setShowKeyboardHelp] = useState(false); // 快捷键速查面板折叠控制
-  const [activeBoxLabel, setActiveBoxLabel] = useState('');   // 当前画好的框填写的标签
   const [polygonPoints, setPolygonPoints] = useState([]);     // 实例分割绘制中的多边形顶点 [{x, y}]
   const [isSemiAuto, setIsSemiAuto] = useState(false);
   const [semiAutoMode, setSemiAutoMode] = useState('bbox');   // 'bbox' or 'clicks'
@@ -1122,7 +1131,7 @@ export default function LabelerTab({
     const maxY = Math.max(...ys);
     const box = [minY, minX, maxY, maxX];
 
-    showPrompt("输入标注类别", "请输入多边形区域的目标标签 (例如: dog, face):", activeBoxLabel || "target", (labelInput) => {
+    showPrompt("输入标注类别", ANNOTATION_PROMPT_COPY[TASK_TYPE.SEGMENTATION], activeBoxLabel || DEFAULT_ANNOTATION_LABEL, (labelInput) => {
       if (labelInput) {
         const cleanLabel = labelInput.trim();
         setActiveBoxLabel(cleanLabel);
@@ -1177,8 +1186,28 @@ export default function LabelerTab({
     };
   }, [polygonPoints, bboxes, taskType, showToast]);
 
+  useEffect(() => {
+    if (!showPointCloudModal) return undefined;
+
+    const previousOverflow = document.body.style.overflow;
+    const handleModalKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setShowPointCloudModal(false);
+      }
+    };
+
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', handleModalKeyDown);
+
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener('keydown', handleModalKeyDown);
+    };
+  }, [showPointCloudModal]);
+
   const handleWheel = (e) => {
-    if (taskType === 'classification') return;
+    if (taskType === TASK_TYPE.CLASSIFICATION) return;
     e.preventDefault();
 
     const canvas = canvasRef.current;
@@ -1221,7 +1250,7 @@ export default function LabelerTab({
   };
 
   const handleMouseDown = (e) => {
-    if (taskType === 'classification') return;
+    if (taskType === TASK_TYPE.CLASSIFICATION) return;
 
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -1507,7 +1536,7 @@ export default function LabelerTab({
     const transform = getImageFitTransform(canvas, img);
     const [ymin, xmin, ymax, xmax] = canvasRectToNormalizedBox(startPos, { x: tx, y: ty }, transform);
 
-    showPrompt("输入标注类别", "请输入该框的标注标签名称 (例如: car, person):", activeBoxLabel || "target", (labelInput) => {
+    showPrompt("输入标注类别", ANNOTATION_PROMPT_COPY[TASK_TYPE.DETECTION], activeBoxLabel || DEFAULT_ANNOTATION_LABEL, (labelInput) => {
       if (labelInput) {
         const cleanLabel = labelInput.trim();
         setActiveBoxLabel(cleanLabel);
@@ -1537,6 +1566,28 @@ export default function LabelerTab({
   };
 
   // 保存标注结果
+  const refreshExportReadiness = useCallback(async () => {
+    setExportReadinessLoading(true);
+    setExportReadinessError('');
+    try {
+      const reports = await Promise.all(
+        EXPORT_READINESS_FORMATS.map(async (format) => [
+          format,
+          await apiService.getExportReadiness(format)
+        ])
+      );
+      setExportReadinessMap(Object.fromEntries(reports));
+    } catch (err) {
+      setExportReadinessError(err.message || 'Failed to check export readiness');
+    } finally {
+      setExportReadinessLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshExportReadiness();
+  }, [refreshExportReadiness, images.length]);
+
   const handleSave = async () => {
     if (!selectedImage) return;
 
@@ -1559,6 +1610,7 @@ export default function LabelerTab({
       await apiService.saveAnnotations(selectedImage.id, taskType, annotations, username);
       showToast("当前图像的标注数据已持久化录入数据库", "success");
       if (onLabelSaved) onLabelSaved();
+      refreshExportReadiness();
     } catch (err) {
       showToast(`保存失败: ${err.message}`, "error");
     }
@@ -1566,12 +1618,22 @@ export default function LabelerTab({
 
   const handleExport = async (format) => {
     try {
-      showToast(`正在后台为您拉起 ${format.toUpperCase()} 格式的数据集打包任务...`, "info");
-      const response = await apiFetch(`/api/export-dataset?format=${format}`);
-      if (!response.ok) {
-        throw new Error(`HTTP 异常! 状态码: ${response.status}`);
+      setExportReadinessLoading(true);
+      setExportReadinessError('');
+      let readiness;
+      try {
+        readiness = await apiService.getExportReadiness(format);
+        setExportReadinessMap(prev => ({ ...prev, [format]: readiness }));
+      } finally {
+        setExportReadinessLoading(false);
       }
-      const data = await response.json();
+      if (readiness && !readiness.ready) {
+        const blocker = readiness.blockers?.[0] || `No usable samples for ${format.toUpperCase()} export.`;
+        showToast(`瀵煎嚭棰勬鏈€氳繃: ${blocker}`, "error");
+        return;
+      }
+      showToast(`正在后台为您拉起 ${format.toUpperCase()} 格式的数据集打包任务...`, "info");
+      const data = await apiService.startExportDataset(format);
       if (data.status !== "success" || !data.task_id) {
         throw new Error(data.message || "无法拉起导出任务");
       }
@@ -1604,7 +1666,7 @@ export default function LabelerTab({
             clearInterval(pollInterval);
             showToast(`打包任务执行失败: ${statusData.message}`, "error");
           } else {
-            showToast(`📦 数据集压缩打包中 (${statusData.progress}%): ${statusData.message}`, "info");
+            showToast(`数据集压缩打包中 (${statusData.progress}%): ${statusData.message}`, "info");
           }
         } catch (pollErr) {
           clearInterval(pollInterval);
@@ -1639,7 +1701,7 @@ export default function LabelerTab({
   handleClosePolygonRef.current = handleClosePolygon;
 
   return (
-    <div className="labeler-container">
+    <div className={`labeler-container ${taskType === '3d_lidar' ? 'labeler-container-3d' : ''}`}>
 
       {/* 左侧控制：AI 预标注配置 (已抽取高解耦子组件) */}
       <LabelerSidebar
@@ -1666,6 +1728,10 @@ export default function LabelerTab({
         setSemiAutoClicks={setSemiAutoClicks}
         classLabel={classLabel}
         setClassLabel={setClassLabel}
+        activeBoxLabel={activeBoxLabel}
+        setActiveBoxLabel={setActiveBoxLabel}
+        boxSize={boxSize}
+        setBoxSize={setBoxSize}
         polygonPoints={polygonPoints}
         isReadOnly={isReadOnly}
         setShowConfigModal={setShowConfigModal}
@@ -1687,25 +1753,20 @@ export default function LabelerTab({
 
       {/* 中间 Canvas 标注视口 */}
       {taskType === '3d_lidar' ? (
-        <div className="flex-row gap-20" style={{ flex: 1, minHeight: '500px', width: '100%' }}>
+        <div className="labeler-3d-workspace">
           {/* 左侧：2D 监控图片视口，用于辅助标定，并在其上绘制 3D 投影框 */}
-          <div className="glass-panel" style={{
-            flex: 1,
-            display: 'flex',
-            flexDirection: 'column',
-            padding: '15px',
-            border: '1px solid var(--border-color)',
-            boxShadow: 'var(--shadow-sm)'
-          }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-              <span style={{ fontSize: '13px', color: '#f3f4f6' }}>📸 2D 监控相机投投影视口 (Camera Proj) - Alt+左键点击可重定位 3D BBox</span>
+          <div className="glass-panel labeler-3d-camera-panel">
+            <div className="labeler-3d-panel-header">
+              <div>
+                <span className="labeler-3d-panel-title">相机投影视图</span>
+                <span className="labeler-3d-panel-hint">Alt + 左键可将 3D BBox 反投影到目标中心</span>
+              </div>
               <button
                 type="button"
-                className="btn-premium-action"
-                style={{ padding: '3px 10px', fontSize: '11px', height: '24px' }}
+                className="btn-secondary labeler-3d-compact-btn"
                 onClick={() => setShowCalibPanel(p => !p)}
               >
-                <span>{showCalibPanel ? '隐藏标定面板' : '🛠️ 标定微调面板'}</span>
+                <span>{showCalibPanel ? '隐藏标定' : '标定微调'}</span>
               </button>
             </div>
 
@@ -1714,17 +1775,6 @@ export default function LabelerTab({
                 calibration={calibration}
                 setCalibration={setCalibration}
                 handleSaveCalibration={handleSaveCalibration}
-              />
-            )}
-
-            {taskType === '3d_lidar' && (
-              <BBoxTuningPanel
-                boxPos={boxPos}
-                setBoxPos={setBoxPos}
-                boxSize={boxSize}
-                setBoxSize={setBoxSize}
-                boxYaw={boxYaw}
-                setBoxYaw={setBoxYaw}
               />
             )}
 
@@ -1756,50 +1806,47 @@ export default function LabelerTab({
           </div>
 
           {/* 右侧：3D 激光点云交互视口 (已抽取高解耦子组件) */}
-          <div className="glass-panel" style={{
-            flex: 1.2,
-            display: 'flex',
-            flexDirection: 'column',
-            padding: '15px',
-            border: '1px solid var(--border-color)',
-            boxShadow: 'var(--shadow-sm)'
-          }}>
-            <LidarPoint3DViewer
-              showToast={showToast}
-              boxPos={boxPos}
-              setBoxPos={setBoxPos}
-              boxSize={boxSize}
-              setBoxSize={setBoxSize}
-              boxYaw={boxYaw}
-              setBoxYaw={setBoxYaw}
-              imageId={selectedImage?.id}
-              calibration={calibration}
-              setCalibration={setCalibration}
-              performanceMode={performanceMode}
-            />
+          <div className="glass-panel labeler-pointcloud-launch-card">
+            <div className="labeler-pointcloud-launch-copy">
+              <span className="labeler-pointcloud-kicker">点云精修</span>
+              <h3>点云标注工作台</h3>
+              <p>
+                WebGL 点云、3D BBox 参数、轨迹外推和诊断面板已移入独立工作台，
+                使用时打开，避免主标注页被参数面板挤压。
+              </p>
+            </div>
 
-            <ExtrapolationHUD
-              extrapolateFrames={extrapolateFrames}
-              setExtrapolateFrames={setExtrapolateFrames}
-              extrapolateVLong={extrapolateVLong}
-              setExtrapolateVLong={setExtrapolateVLong}
-              extrapolateVLat={extrapolateVLat}
-              setExtrapolateVLat={setExtrapolateVLat}
-              handleTemporalExtrapolate={handleTemporalExtrapolate}
-              isExtrapolating={isExtrapolating}
-              modelType={modelType}
-              setModelType={setModelType}
-              qNoise={qNoise}
-              setQNoise={setQNoise}
-              rNoise={rNoise}
-              setRNoise={setRNoise}
-              extrapolateALong={extrapolateALong}
-              setExtrapolateALong={setExtrapolateALong}
-              extrapolateALat={extrapolateALat}
-              setExtrapolateALat={setExtrapolateALat}
-            />
+            <div className="labeler-pointcloud-summary-grid" aria-label="当前 3D BBox 参数摘要">
+              <div>
+                <span>中心 X/Y/Z</span>
+                <strong>{boxPos.x.toFixed(2)} / {boxPos.y.toFixed(2)} / {boxPos.z.toFixed(2)}</strong>
+              </div>
+              <div>
+                <span>尺寸 宽/长/高</span>
+                <strong>{boxSize.w.toFixed(1)} / {boxSize.h.toFixed(1)} / {boxSize.d.toFixed(1)}</strong>
+              </div>
+              <div>
+                <span>车辆主偏航角</span>
+                <strong>{Math.round(boxYaw * (180 / Math.PI))}°</strong>
+              </div>
+              <div>
+                <span>地面吸附</span>
+                <strong>工作台内可调</strong>
+              </div>
+            </div>
 
-            <SeqLockDiagnosticsHUD shmDiag={shmDiag} />
+            <div className="labeler-pointcloud-actions">
+              <button
+                type="button"
+                className="btn-primary labeler-pointcloud-open-btn"
+                onClick={() => setShowPointCloudModal(true)}
+              >
+                打开点云标注工作台
+              </button>
+              <span className="labeler-pointcloud-note">
+                打开后可继续保存 3D 标注，不会改变当前图片或锁状态。
+              </span>
+            </div>
           </div>
         </div>
       ) : (
@@ -1839,6 +1886,10 @@ export default function LabelerTab({
         setBboxes={setBboxes}
         showToast={showToast}
         handleExport={handleExport}
+        exportReadinessMap={exportReadinessMap}
+        exportReadinessLoading={exportReadinessLoading}
+        exportReadinessError={exportReadinessError}
+        onRefreshExportReadiness={refreshExportReadiness}
         minConfidence={minConfidence}
         setMinConfidence={setMinConfidence}
         onClearLowConfAI={handleClearLowConfAI}
@@ -1861,6 +1912,83 @@ export default function LabelerTab({
         saveConfigLoading={saveConfigLoading}
         handleSaveApiSettings={handleSaveApiSettings}
       />
+
+      {showPointCloudModal && createPortal((
+        <div
+          className="pointcloud-modal-backdrop"
+          role="presentation"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) {
+              setShowPointCloudModal(false);
+            }
+          }}
+        >
+          <section
+            className="pointcloud-modal-shell"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="pointcloud-modal-title"
+          >
+            <div className="pointcloud-modal-header">
+              <div>
+                <span className="pointcloud-modal-kicker">3D LIDAR</span>
+                <h3 id="pointcloud-modal-title">点云标注工作台</h3>
+                <p>拖拽旋转、滚轮缩放，使用右侧参数面板完成 3D BBox 精修。</p>
+              </div>
+              <button
+                type="button"
+                className="btn-secondary pointcloud-modal-close"
+                onClick={() => setShowPointCloudModal(false)}
+                aria-label="关闭点云标注工作台"
+              >
+                关闭
+              </button>
+            </div>
+
+            <div className="pointcloud-modal-body">
+              <LidarPoint3DViewer
+                showToast={showToast}
+                boxPos={boxPos}
+                setBoxPos={setBoxPos}
+                boxSize={boxSize}
+                setBoxSize={setBoxSize}
+                boxYaw={boxYaw}
+                setBoxYaw={setBoxYaw}
+                imageId={selectedImage?.id}
+                annotationLabel={activeBoxLabel}
+                calibration={calibration}
+                setCalibration={setCalibration}
+                performanceMode={performanceMode}
+              />
+
+              <div className="pointcloud-modal-aux">
+                <ExtrapolationHUD
+                  extrapolateFrames={extrapolateFrames}
+                  setExtrapolateFrames={setExtrapolateFrames}
+                  extrapolateVLong={extrapolateVLong}
+                  setExtrapolateVLong={setExtrapolateVLong}
+                  extrapolateVLat={extrapolateVLat}
+                  setExtrapolateVLat={setExtrapolateVLat}
+                  handleTemporalExtrapolate={handleTemporalExtrapolate}
+                  isExtrapolating={isExtrapolating}
+                  modelType={modelType}
+                  setModelType={setModelType}
+                  qNoise={qNoise}
+                  setQNoise={setQNoise}
+                  rNoise={rNoise}
+                  setRNoise={setRNoise}
+                  extrapolateALong={extrapolateALong}
+                  setExtrapolateALong={setExtrapolateALong}
+                  extrapolateALat={extrapolateALat}
+                  setExtrapolateALat={setExtrapolateALat}
+                />
+
+                <SeqLockDiagnosticsHUD shmDiag={shmDiag} />
+              </div>
+            </div>
+          </section>
+        </div>
+      ), document.body)}
 
       {/* 快捷键全局 HUD 指示大盘 */}
       <KeyboardHelperHUD

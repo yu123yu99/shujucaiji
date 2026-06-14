@@ -63,6 +63,9 @@ crawler:
   proxies: []
   retry_backoff_factor: 2.0
   retry_initial_delay: 1.0
+  respect_robots_txt: true
+  robots_fail_closed: false
+  robots_user_agent: '*'
   security:
     allow_private_networks: false
     allowed_ports:
@@ -84,6 +87,12 @@ crawler:
   - Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko)
     Chrome/120.0.0.0 Safari/537.36 Edg/120.0.0.0
   video_download_chunk_size: 1048576
+  browser_fallback:
+    enabled: false
+    scroll_pause_ms: 250
+    scroll_steps: 3
+    timeout_ms: 15000
+    wait_until: networkidle
 data_augmentation:
   blur_kernel_choices:
   - 3
@@ -103,6 +112,7 @@ database:
   export_status_prefix: export_status_
   host: 127.0.0.1
   journal_mode: WAL
+  sqlite_journal_fallback_mode: OFF
   lock_timeout_seconds: 900.0
   max_overflow: 20
   max_retries: 5
@@ -125,12 +135,65 @@ database:
   user: postgres
 lidar_predictor:
   classes:
-  - car
-  - pedestrian
-  - cyclist
+  - object
+  - upright_object
+  - compact_object
   conf_threshold: 0.35
+  default_label: object
+  geometric_profiles:
+  - label: object
+    match:
+      min_volume: 3.5
+    size_limits:
+      d:
+      - 1.2
+      - 1.8
+      h:
+      - 2.0
+      - 4.5
+      w:
+      - 1.4
+      - 2.0
+  - label: upright_object
+    match:
+      height_ratio_min: 1.5
+    size_limits:
+      d:
+      - 1.7
+      - 1.7
+      h:
+      - 0.6
+      - 0.6
+      w:
+      - 0.6
+      - 0.6
+  - label: compact_object
+    match:
+      default: true
+    size_limits:
+      d:
+      - 1.4
+      - 1.4
+      h:
+      - 1.4
+      - 1.4
+      w:
+      - 0.8
+      - 0.8
   model_path: data/models/pointpillars.onnx
   nms_iou_threshold: 0.25
+  static_template:
+    box_pos:
+      x: 0.0
+      y: 3.0
+      z: -0.5
+    box_size:
+      d: 1.5
+      h: 2.5
+      w: 1.6
+    box_yaw: 0.0
+    confidence: 0.5
+    label: object
 lidar_storage:
   point_format: bin
   raw_pc_dir: data/raw
@@ -161,11 +224,46 @@ models:
       max_retries: 4
       request_delay_seconds: 0.8
   local:
+    roles:
+      classification_finetune_base:
+        backbone: resnet50
+        model_path: data/models/resnet50.pth
+        model_source: pytorch
+        task_type: classification
+      detection_finetune_base:
+        backbone: yolov8
+        model_path: data/models/yolov8n.pt
+        model_source: pytorch
+        task_type: detection
+      segmentation_finetune_base:
+        backbone: yolov8-seg
+        model_path: data/models/yolov8n-seg.pt
+        model_source: pytorch
+        task_type: segmentation
+      video_frame_prelabel:
+        confidence_threshold: 0.25
+        model_path: data/models/yolov8n.onnx
+        model_source: onnx
+        task_type: detection
     yolo:
       download_url: https://mirror.ghproxy.com/https://github.com/ultralytics/assets/releases/download/v8.2.0/yolov8n.onnx
       fallback_download_url: https://github.com/ultralytics/assets/releases/download/v8.2.0/yolov8n.onnx
       model_name: yolov8n.pt
       onnx_model_name: yolov8n.onnx
+    fallback:
+      static_template:
+        classification:
+          confidence: 0.5
+          label: target
+        detection:
+          box:
+          - 0.1
+          - 0.1
+          - 0.9
+          - 0.9
+          confidence: 0.5
+          label: object
+      timeout_seconds: 5.0
     onnx:
       class_names:
       - person
@@ -393,6 +491,7 @@ storage:
     reports_to_keep: 3
     temp_upload_max_age_seconds: 86400
   export_dir: data/exports
+  export_temp_dir: data/temp_exports
   integrity:
     report_limit: 200
   logs_dir: data/logs

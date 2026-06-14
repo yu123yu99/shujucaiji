@@ -52,7 +52,7 @@ def test_lidar_predictor_fallback_clustering(config):
     assert len(predictions) > 0
     pred_box = predictions[0]
     assert "label" in pred_box
-    assert pred_box["label"] in ["car", "pedestrian", "cyclist"]
+    assert pred_box["label"] in config.get("lidar_predictor.classes")
     
     # 校验 box_pos 物理中心是否大致落在 1.0, 3.0, -0.5 附近
     assert abs(pred_box["box_pos"]["x"] - 1.0) < 0.6

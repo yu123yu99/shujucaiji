@@ -4,6 +4,7 @@ from pydantic import BaseModel
 from typing import Optional
 
 from src.api.dependencies import get_config, get_db
+from src.config.model_roles import get_public_model_roles
 from src.security.auth import require_admin_access
 
 router = APIRouter()
@@ -60,6 +61,17 @@ class StorageIntegrityCleanupRequest(BaseModel):
     confirm: bool = False
 
 # --- 接口实现 ---
+
+@router.get("/config/model-roles")
+async def get_model_roles(request: Request):
+    """
+    Return safe, read-only model role metadata for frontend defaults.
+    """
+    try:
+        return get_public_model_roles(get_config(request))
+    except ValueError as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
 
 @router.get("/config/api-settings", dependencies=[Depends(require_admin_access)])
 async def get_api_settings(request: Request):

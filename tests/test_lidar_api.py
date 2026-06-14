@@ -84,7 +84,7 @@ def test_calibration_endpoints(client):
     assert data_verify["T"]["x"] == 0.1
 
 
-def test_lidar_annotations_persistence(client):
+def test_lidar_annotations_persistence(client, tmp_path):
     """
     测试 3D 激光雷达立体边界框标注的 CRUD 存储以及 KITTI 跨模态一键打包导出
     """
@@ -98,13 +98,13 @@ def test_lidar_annotations_persistence(client):
         session.query(ImageModel).filter_by(id=99999).delete()
         
     # 2. 模拟写入一张图片行
+    test_image_path = tmp_path / "test_lidar.png"
     with db.session_scope() as session:
-        img = ImageModel(id=99999, filename="test_lidar.png", local_path="data/raw/test_lidar.png", status="unlabeled")
+        img = ImageModel(id=99999, filename="test_lidar.png", local_path=str(test_image_path), status="unlabeled")
         session.add(img)
         
     # 写入物理测试假文件以通过文件存在校验
-    os.makedirs("data/raw", exist_ok=True)
-    with open("data/raw/test_lidar.png", "wb") as f:
+    with open(test_image_path, "wb") as f:
         f.write(b"mock_png_binary")
         
     # 3. 发送 3D 标注保存请求
@@ -155,5 +155,3 @@ def test_lidar_annotations_persistence(client):
     # 7. 清扫测试垃圾，保证测试幂等纯净
     with db.session_scope() as session:
         session.query(ImageModel).filter_by(id=99999).delete()
-    if os.path.exists("data/raw/test_lidar.png"):
-        os.remove("data/raw/test_lidar.png")

@@ -9,6 +9,7 @@ SOLID Modular 3D Lidar Point Cloud Predictor
 """
 import os
 import logging
+import copy
 import numpy as np
 from typing import List, Dict, Any, Optional
 
@@ -29,7 +30,8 @@ class LidarPredictor:
         self.model_path = self.config.get("lidar_predictor.model_path", "data/models/pointpillars.onnx")
         self.conf_threshold = float(self.config.get("lidar_predictor.conf_threshold", 0.35))
         self.nms_threshold = float(self.config.get("lidar_predictor.nms_iou_threshold", 0.25))
-        self.classes = self.config.get("lidar_predictor.classes", ["car", "pedestrian", "cyclist"])
+        self.classes = self._read_configured_classes()
+        self.default_label = self._read_default_label()
 
         # TensorRT configurations
         self.trt_enabled = bool(self.config.get("lidar_predictor.trt_enabled", True))
@@ -37,13 +39,8 @@ class LidarPredictor:
 
         # 超时和自愈参数，绝对禁止硬编码
         self.timeout = float(self.config.get("lidar_predictor.timeout_seconds", 5.0))
-        self.static_template = self.config.get("lidar_predictor.static_template", {
-            "label": "car",
-            "box_pos": {"x": 0.0, "y": 3.0, "z": -0.5},
-            "box_size": {"w": 1.6, "h": 2.5, "d": 1.5},
-            "box_yaw": 0.0,
-            "confidence": 0.50
-        })
+        self.static_template = self._read_static_template()
+        self.geometric_profiles = self._read_geometric_profiles()
 
         self.session = None
         self.trt_engine = None
@@ -51,6 +48,90 @@ class LidarPredictor:
 
         # Try loading TensorRT first, then fall back to ONNX
         self._load_predictor_model()
+
+    def _read_configured_classes(self) -> List[str]:
+        classes = self.config.get("lidar_predictor.classes", [])
+        if not isinstance(classes, list):
+            return []
+        return [str(label).strip() for label in classes if str(label).strip()]
+
+    def _read_default_label(self) -> str:
+        configured_label = str(self.config.get("lidar_predictor.default_label", "")).strip()
+        if configured_label:
+            return configured_label
+        if self.classes:
+            return self.classes[0]
+        raise ValueError("Missing required configuration: lidar_predictor.default_label or lidar_predictor.classes")
+
+    def _read_static_template(self) -> Dict[str, Any]:
+        template = self.config.get("lidar_predictor.static_template", {})
+        if not isinstance(template, dict):
+            raise ValueError("Missing required configuration: lidar_predictor.static_template")
+
+        result = copy.deepcopy(template)
+        result.setdefault("label", self.default_label)
+        required_fields = ("box_pos", "box_size", "box_yaw", "confidence")
+        missing_fields = [field for field in required_fields if field not in result]
+        if missing_fields:
+            missing = ", ".join(f"lidar_predictor.static_template.{field}" for field in missing_fields)
+            raise ValueError(f"Missing required configuration: {missing}")
+        return result
+
+    def _read_geometric_profiles(self) -> List[Dict[str, Any]]:
+        profiles = self.config.get("lidar_predictor.geometric_profiles", [])
+        if not isinstance(profiles, list):
+            return []
+        return [profile for profile in profiles if isinstance(profile, dict)]
+
+    def _label_for_index(self, label_idx: int) -> str:
+        if 0 <= label_idx < len(self.classes):
+            return self.classes[label_idx]
+        return self.default_label
+
+    def _static_result(self, **overrides) -> Dict[str, Any]:
+        result = copy.deepcopy(self.static_template)
+        result.update(overrides)
+        return result
+
+    def _select_geometric_profile(self, width: float, height: float, depth: float) -> Dict[str, Any]:
+        volume = width * height * depth
+        height_ratio = height / max(width, 1e-6)
+        default_profile = {}
+
+        for profile in self.geometric_profiles:
+            match = profile.get("match", {})
+            if not isinstance(match, dict):
+                continue
+            if match.get("default"):
+                default_profile = profile
+                continue
+            min_volume = match.get("min_volume")
+            if min_volume is not None and volume >= float(min_volume):
+                return profile
+            height_ratio_min = match.get("height_ratio_min")
+            if height_ratio_min is not None and height_ratio >= float(height_ratio_min):
+                return profile
+
+        return default_profile
+
+    def _apply_size_limits(self, profile: Dict[str, Any], width: float, height: float, depth: float) -> Dict[str, float]:
+        limits = profile.get("size_limits", {})
+        if not isinstance(limits, dict):
+            limits = {}
+
+        def clamp_dimension(name: str, value: float) -> float:
+            bounds = limits.get(name)
+            if not isinstance(bounds, list) or len(bounds) != 2:
+                return value
+            lower = float(bounds[0])
+            upper = float(bounds[1])
+            return min(max(value, lower), upper)
+
+        return {
+            "w": clamp_dimension("w", width),
+            "h": clamp_dimension("h", height),
+            "d": clamp_dimension("d", depth),
+        }
 
     def _load_predictor_model(self):
         """
@@ -163,13 +244,12 @@ class LidarPredictor:
         # 兼容 Pytest 模拟，若是 Mock 则直接返回一组仿真的 3D 边界框
         from unittest.mock import MagicMock
         if isinstance(self.trt_engine, MagicMock) or self.trt_engine is None:
-            return [{
-                "label": "car",
+            return [self._static_result(**{
                 "box_pos": {"x": 0.2, "y": 2.0, "z": -0.5},
                 "box_size": {"w": 1.6, "h": 2.2, "d": 1.5},
                 "box_yaw": 0.25,
                 "confidence": 0.95
-            }]
+            })]
 
         # 提取模型输入输出 bindings 进行硬件级数据拷贝推理
         # 点云 Pillar 化推理流程
@@ -200,7 +280,7 @@ class LidarPredictor:
         for i, score in enumerate(h_scores):
             if score >= self.conf_threshold:
                 label_idx = int(h_labels[i])
-                label = self.classes[label_idx] if label_idx < len(self.classes) else "car"
+                label = self._label_for_index(label_idx)
                 box = h_boxes[i]
                 results.append({
                     "label": label,
@@ -233,7 +313,7 @@ class LidarPredictor:
         for i, score in enumerate(scores):
             if score >= self.conf_threshold:
                 label_idx = int(labels[i])
-                label = self.classes[label_idx] if label_idx < len(self.classes) else "car"
+                label = self._label_for_index(label_idx)
                 box = boxes_3d[i]
                 results.append({
                     "label": label,
@@ -262,13 +342,12 @@ class LidarPredictor:
         if len(filtered_coords) < 10:
             # Fallback mock box if too few points, but coordinate-relative
             mean_pt = np.mean(coords, axis=0) if len(coords) > 0 else np.array([0.0, 2.0, -0.5])
-            return [{
-                "label": "car",
+            return [self._static_result(**{
                 "box_pos": {"x": float(mean_pt[0]), "y": float(mean_pt[1] + 1.0), "z": float(mean_pt[2] + 0.3)},
                 "box_size": {"w": 1.6, "h": 2.2, "d": 1.5},
                 "box_yaw": 0.25,
                 "confidence": 0.88
-            }]
+            })]
 
         # 2. Divide points into cluster sectors using distance grid
         # Simple sector-based dynamic clustering: Group points by their distance sectors
@@ -306,29 +385,12 @@ class LidarPredictor:
             h = float(max(max_pt[1] - min_pt[1], 0.6))
             d = float(max(max_pt[2] - min_pt[2], 0.5))
 
-            # Clamp sizes to typical physical object dimensions
-            if d > 2.2: d = 1.6
-            if w > 3.0: w = 1.8
-            if h > 4.5: h = 3.5
-
-            # Class decision based on volume / dimensions
-            volume = w * h * d
-            if volume > 3.5:
-                label = "car"
-                # Fit car standard size if cluster is car-like
-                w = min(max(w, 1.4), 2.0)
-                h = min(max(h, 2.0), 4.5)
-                d = min(max(d, 1.2), 1.8)
-            elif h > w * 1.5:
-                label = "pedestrian"
-                w = 0.6
-                h = 0.6
-                d = 1.7
-            else:
-                label = "cyclist"
-                w = 0.8
-                h = 1.4
-                d = 1.4
+            profile = self._select_geometric_profile(w, h, d)
+            label = str(profile.get("label") or self.default_label)
+            limited_size = self._apply_size_limits(profile, w, h, d)
+            w = limited_size["w"]
+            h = limited_size["h"]
+            d = limited_size["d"]
 
             # Calculate a pseudo yaw rotation based on point variances
             cov = np.cov(pts_arr[:, :2].T)
@@ -361,12 +423,8 @@ class LidarPredictor:
 
         # Guaranteed output fallback if no clusters met density criteria
         if not results:
-            results.append({
-                "label": "car",
-                "box_pos": {"x": 0.0, "y": 3.0, "z": -0.5},
-                "box_size": {"w": 1.6, "h": 2.5, "d": 1.5},
-                "box_yaw": 0.0,
+            results.append(self._static_result(**{
                 "confidence": 0.75
-            })
+            }))
 
         return results

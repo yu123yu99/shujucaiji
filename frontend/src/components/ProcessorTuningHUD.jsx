@@ -136,7 +136,7 @@ export default function ProcessorTuningHUD({
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={colorAccent} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ filter: 'drop-shadow(0 0 4px var(--accent-color))' }}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={colorAccent} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ filter: 'none' }}>
             <line x1="4" y1="21" x2="4" y2="14" />
             <line x1="4" y1="10" x2="4" y2="3" />
             <line x1="12" y1="21" x2="12" y2="12" />
@@ -177,7 +177,7 @@ export default function ProcessorTuningHUD({
 
           {/* OpenCV 真实滤波直通渲染开关 */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', background: isDark ? 'rgba(34, 211, 238, 0.05)' : 'rgba(8, 145, 178, 0.05)', padding: '6px 8px', borderRadius: '6px', border: `1px solid ${isDark ? 'rgba(34, 211, 238, 0.2)' : 'rgba(8, 145, 178, 0.2)'}` }}>
-            <span style={{ fontSize: '10px', color: colorText, fontWeight: 'bold' }}>⚡ OpenCV 云端真实滤波</span>
+            <span style={{ fontSize: '10px', color: colorText, fontWeight: 'bold' }}>OpenCV 云端真实滤波</span>
             <label className="switch-container" style={{ display: 'flex', alignItems: 'center', cursor: 'pointer' }}>
               <input
                 type="checkbox"
@@ -186,7 +186,7 @@ export default function ProcessorTuningHUD({
                   if (onFilterChange) {
                     onFilterChange(activeFilter, params, e.target.checked);
                   }
-                  showToast(e.target.checked ? "⚡ 已开启云端 OpenCV 物理级真实去雾与直方均衡算子链！" : "💻 已回退为前端 GPU 模拟滤镜预览", "success");
+                  showToast(e.target.checked ? "已开启云端 OpenCV 物理级真实去雾与直方均衡算子链" : "已回退为前端 GPU 模拟滤镜预览", "success");
                 }}
                 style={{ cursor: 'pointer' }}
               />

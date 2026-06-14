@@ -136,8 +136,16 @@ export default function App() {
     showToast(`当前选定多媒体: ${video.filename}，已挂载视频算子`, 'info');
   };
 
-  const handleImageProcessed = () => {
+  const handleImageProcessed = (processedAsset) => {
     triggerImageRefresh();
+    if (processedAsset?.processed_image_id) {
+      setSelectedImage({
+        id: processedAsset.processed_image_id,
+        filename: processedAsset.processed_filename,
+        local_path: processedAsset.processed_image_path,
+        status: 'unlabeled'
+      });
+    }
   };
 
   const handleLabelSaved = () => {

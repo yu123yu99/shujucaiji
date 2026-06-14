@@ -36,21 +36,12 @@ export function LidarBBoxManualTuningPanel({
   sendBBoxMovement
 }) {
   return (
-    <div className="glass-panel" style={{
-      width: '240px',
-      padding: '15px',
-      display: 'flex',
-      flexDirection: 'column',
-      gap: '15px',
-      zIndex: 6,
-      border: '1px solid var(--border-color)',
-      boxShadow: 'var(--shadow-md)'
-    }}>
-      <span style={{ fontSize: '12px', fontWeight: 'bold', color: 'var(--text-primary)', borderBottom: '1px solid var(--border-color)', paddingBottom: '8px' }}>
-        立体边界框三维微调
+    <div className="glass-panel lidar-inspector-panel">
+      <span className="lidar-inspector-title">
+        3D BBox 参数
       </span>
-      <div style={{ fontSize: '9px', color: 'var(--text-muted)', background: 'rgba(255,255,255,0.01)', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--border-color)', lineHeight: '1.3' }}>
-        💡 <b>系统架构演进</b>：目前依靠 Canvas 2D/3D 混合投影。未来将平滑迁移至 Three.js / React Three Fiber 3D 渲染器，以支持完整的三维空间 Raycasting 鼠标碰撞拉伸。
+      <div className="lidar-inspector-note">
+        当前参数会实时驱动相机投影与点云框体。保存前可用地面吸附和 ORT 拟合微调结果。
       </div>
 
       {/* 中心位置 XYZ */}
@@ -136,15 +127,9 @@ export function LidarBBoxManualTuningPanel({
       </div>
 
       {/* CTRV 状态预测与时序外推轨迹控制器 */}
-      <div style={{
-        borderTop: '1px dashed rgba(255,255,255,0.08)',
-        paddingTop: '12px',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '12px'
-      }}>
-        <span style={{ fontSize: '11px', fontWeight: 'bold', color: '#d9b86c', display: 'flex', alignItems: 'center', gap: '6px' }}>
-          <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#d9b86c', display: 'inline-block', boxShadow: '0 0 6px #d9b86c' }} />
+      <div className="lidar-inspector-section">
+        <span className="lidar-inspector-section-title">
+          <span className="lidar-inspector-status-dot" />
           CTRV 卡尔曼状态轨迹控制器
         </span>
 
@@ -297,7 +282,7 @@ export function LidarBBoxManualTuningPanel({
             gap: '6px'
           }}
         >
-          {ortLoading ? "⏳ ORT-Web 加载中..." : "⚡ ORT-Web 端侧极速拟合"}
+          {ortLoading ? "ORT-Web 加载中..." : "ORT-Web 端侧拟合"}
         </button>
 
         <button
@@ -306,7 +291,7 @@ export function LidarBBoxManualTuningPanel({
           className="btn-secondary"
           style={{ padding: '8px 12px', fontSize: '12px', width: '100%', borderColor: 'rgba(239, 68, 68, 0.4)', color: '#ef4444', background: 'rgba(239, 68, 68, 0.05)', cursor: modelLoading ? 'not-allowed' : 'pointer' }}
         >
-          {modelLoading ? "⚡ AI 推理计算中..." : "⚡ 下游模型推理比对"}
+          {modelLoading ? "AI 推理计算中..." : "下游模型推理比对"}
         </button>
 
         <button
@@ -314,54 +299,46 @@ export function LidarBBoxManualTuningPanel({
           className="btn-secondary"
           style={{ padding: '8px 12px', fontSize: '12px', width: '100%' }}
         >
-          {showCalibPanel ? "收起标定参数" : "🎯 相机标定调节"}
+          {showCalibPanel ? "收起标定参数" : "相机标定调节"}
         </button>
       </div>
 
-      {/* 🚀 DOWNSTREAM MODEL 3D EVALUATION 比对面板 */}
+      {/* 下游模型三维评估与对比面板 */}
       {showDownstreamPanel && predBox && (
-        <div style={{
-          width: '100%',
-          backgroundColor: 'rgba(239, 68, 68, 0.05)',
-          border: '1.5px solid rgba(239, 68, 68, 0.3)',
-          borderRadius: '12px',
-          padding: '12px 15px',
-          marginTop: '15px'
-        }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '11px', color: '#ef4444', fontWeight: 'bold', borderBottom: '1px solid rgba(255,255,255,0.06)', paddingBottom: '5px', marginBottom: '8px', fontFamily: 'Orbitron, monospace' }}>
-            <span>🚀 下游感知模型三维评估与对比</span>
-            <span style={{ fontSize: '9px', background: 'rgba(239, 68, 68, 0.2)', padding: '1px 5px', borderRadius: '3px' }}>PointPillars / ONNX</span>
+        <div className="lidar-downstream-panel">
+          <div className="lidar-downstream-header">
+            <span>下游感知模型三维评估与对比</span>
+            <span className="lidar-downstream-model-tag">PointPillars / ONNX</span>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '10px', fontSize: '10px', color: 'rgba(255,255,255,0.7)', fontFamily: 'monospace' }}>
+          <div className="lidar-downstream-grid">
             <div>
-              <span style={{ color: 'rgba(255,255,255,0.4)' }}>真值 (标定框): </span>
-              <span style={{ color: '#5eead4' }}>[{boxPos.x.toFixed(2)}, {boxPos.y.toFixed(2)}, {boxPos.z.toFixed(2)}]</span>
+              <span className="lidar-downstream-label">真值 (标定框): </span>
+              <span className="lidar-downstream-value is-teal">[{boxPos.x.toFixed(2)}, {boxPos.y.toFixed(2)}, {boxPos.z.toFixed(2)}]</span>
             </div>
             <div>
-              <span style={{ color: 'rgba(255,255,255,0.4)' }}>模型预测 (预测框): </span>
-              <span style={{ color: '#ef4444' }}>[{predBox.box_pos.x.toFixed(2)}, {predBox.box_pos.y.toFixed(2)}, {predBox.box_pos.z.toFixed(2)}]</span>
+              <span className="lidar-downstream-label">模型预测 (预测框): </span>
+              <span className="lidar-downstream-value is-danger">[{predBox.box_pos.x.toFixed(2)}, {predBox.box_pos.y.toFixed(2)}, {predBox.box_pos.z.toFixed(2)}]</span>
             </div>
             <div>
-              <span style={{ color: 'rgba(255,255,255,0.4)' }}>预测尺寸 (宽/长/高): </span>
+              <span className="lidar-downstream-label">预测尺寸 (宽/长/高): </span>
               <span>{predBox.box_size.w.toFixed(2)}x{predBox.box_size.h.toFixed(2)}x{predBox.box_size.d.toFixed(2)}</span>
             </div>
             <div>
-              <span style={{ color: 'rgba(255,255,255,0.4)' }}>偏航预测 (Yaw): </span>
+              <span className="lidar-downstream-label">偏航预测 (Yaw): </span>
               <span>{(predBox.box_yaw * 180 / Math.PI).toFixed(0)}°</span>
             </div>
           </div>
 
-          {/* 3D IoU 发光大盘 */}
-          <div style={{ marginTop: '10px', background: 'rgba(0, 0, 0, 0.4)', padding: '8px 10px', borderRadius: '6px', border: '1px solid rgba(255,255,255,0.04)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div className="lidar-iou-card">
             <div>
-              <div style={{ fontSize: '9px', color: 'rgba(255,255,255,0.4)' }}>三维重合度 (3D IoU)</div>
-              <div style={{ fontSize: '18px', fontWeight: 'bold', color: iou3D >= 0.5 ? 'var(--accent-color)' : '#f59e0b', fontFamily: 'Orbitron, monospace', textShadow: iou3D >= 0.5 ? '0 0 10px rgba(16, 185, 129, 0.4)' : '0 0 10px rgba(245, 158, 11, 0.4)' }}>
+              <div className="lidar-iou-label">三维重合度 (3D IoU)</div>
+              <div className={`lidar-iou-value ${iou3D >= 0.5 ? 'is-good' : 'is-warn'}`}>
                 {(iou3D * 100).toFixed(1)}%
               </div>
             </div>
-            <div style={{ fontSize: '10px', color: iou3D >= 0.5 ? 'var(--accent-color)' : '#f59e0b', textAlign: 'right' }}>
-              {iou3D >= 0.7 ? "💎 契合度极佳" : iou3D >= 0.5 ? "✓ 正常重叠" : "⚠️ 重合度偏低"}
+            <div className={`lidar-iou-status ${iou3D >= 0.5 ? 'is-good' : 'is-warn'}`}>
+              {iou3D >= 0.7 ? "契合度高" : iou3D >= 0.5 ? "正常重叠" : "重合度偏低"}
             </div>
           </div>
         </div>

@@ -5,6 +5,12 @@ import time
 from urllib.parse import urlparse
 from typing import Any
 from src.config.config_manager import ConfigManager
+from src.config.annotation_tasks import (
+    FINETUNE_TRAINER_CLASSIFICATION,
+    FINETUNE_TRAINER_DETECTION,
+    get_finetune_trainer_mode,
+)
+from src.config.model_roles import resolve_finetune_model_defaults
 
 def is_redis_available(broker_url: str) -> bool:
     """自动检测 Redis MQ 是否可用"""
@@ -129,6 +135,15 @@ class TrainingTaskDispatcher:
         Returns:
             str: "celery" 代表通过 Celery 分布式队列派发，"local" 代表本地降级线程派发
         """
+        model_path, backbone = resolve_finetune_model_defaults(
+            self.config,
+            getattr(req, "task_type", None) or "classification",
+            getattr(req, "model_path", None),
+            getattr(req, "backbone", None),
+        )
+        req.model_path = model_path
+        req.backbone = backbone
+
         # 动态多 GPU 调度分配，避免硬编码
         if not getattr(req, "device", None):
             req.device = self.select_optimal_gpu(self.config)
@@ -325,13 +340,16 @@ class TrainingTaskDispatcher:
                     "device": getattr(req, "device", "cpu")
                 }, task_id=task_id)
 
-            if req.task_type in ["detection", "segmentation"]:
+            trainer_mode = get_finetune_trainer_mode(req.task_type)
+            if trainer_mode == FINETUNE_TRAINER_DETECTION:
                 tuner = DetectionFineTuner(self.config, device=getattr(req, "device", None))
                 save_path = tuner.tune_from_db(db_manager, req, on_epoch_end=on_epoch_end)
-            else:
+            elif trainer_mode == FINETUNE_TRAINER_CLASSIFICATION:
                 adapter = PyTorchModelAdapter(self.config, model_path=req.model_path, backbone=req.backbone, model_type="classification")
                 tuner = ClassificationFineTuner(self.config, model=adapter.model, device=getattr(req, "device", None))
                 save_path = tuner.tune_from_db(db_manager, req, on_epoch_end=on_epoch_end)
+            else:
+                raise ValueError(f"Unknown or unsupported fine-tuning task type: {req.task_type}")
 
             status_data = {
                 "status": "completed",

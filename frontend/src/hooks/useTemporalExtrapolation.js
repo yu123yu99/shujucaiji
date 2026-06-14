@@ -10,6 +10,7 @@ export function useTemporalExtrapolation({
   boxPos,
   boxSize,
   boxYaw,
+  annotationLabel = 'object',
   showToast
 }) {
   const [extrapolateFrames, setExtrapolateFrames] = useState(5);
@@ -21,6 +22,7 @@ export function useTemporalExtrapolation({
   const [rNoise, setRNoise] = useState(0.20);                           // 卡尔曼测量噪声协方差 R
   const [extrapolateALong, setExtrapolateALong] = useState(0.0);       // 纵向加速度 a_long
   const [extrapolateALat, setExtrapolateALat] = useState(0.0);         // 侧向加速度 a_lat
+  const resolvedAnnotationLabel = String(annotationLabel || 'object').trim() || 'object';
 
   const handleTemporalExtrapolate = async () => {
     if (!selectedImage) {
@@ -66,7 +68,7 @@ export function useTemporalExtrapolation({
           // 写入并持久化至对应的后续时序序列帧中
           await apiService.saveLidarAnnotation(
             targetImg.id,
-            "car",
+            resolvedAnnotationLabel,
             extResult.pos,
             extResult.size,
             extResult.yaw

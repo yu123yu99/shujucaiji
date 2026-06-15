@@ -799,6 +799,67 @@ export default function LidarPoint3DViewer({
 
     return () => {
       resizeObserver.disconnect();
+      
+      // 1. 深度清除 threeRef.current 中可能挂载的 GPU 动态网格体几何体与材质，彻底阻断内存泄露
+      const t = threeRef.current;
+      if (t) {
+        if (t.points) {
+          scene.remove(t.points);
+          if (t.points.geometry) t.points.geometry.dispose();
+          if (t.points.material) t.points.material.dispose();
+          t.points = null;
+        }
+        if (t.bbox) {
+          scene.remove(t.bbox);
+          if (t.bbox.geometry) t.bbox.geometry.dispose();
+          if (t.bbox.material) t.bbox.material.dispose();
+          t.bbox = null;
+        }
+        if (t.predictBox) {
+          scene.remove(t.predictBox);
+          if (t.predictBox.geometry) t.predictBox.geometry.dispose();
+          if (t.predictBox.material) {
+            if (Array.isArray(t.predictBox.material)) {
+              t.predictBox.material.forEach(m => m.dispose());
+            } else {
+              t.predictBox.material.dispose();
+            }
+          }
+          t.predictBox = null;
+        }
+        if (t.predictPathLine) {
+          scene.remove(t.predictPathLine);
+          if (t.predictPathLine.geometry) t.predictPathLine.geometry.dispose();
+          if (t.predictPathLine.material) t.predictPathLine.material.dispose();
+          t.predictPathLine = null;
+        }
+        if (t.predSpheres && Array.isArray(t.predSpheres)) {
+          t.predSpheres.forEach(mesh => {
+            scene.remove(mesh);
+            if (mesh.geometry) mesh.geometry.dispose();
+            if (mesh.material) mesh.material.dispose();
+          });
+          t.predSpheres = null;
+        }
+        if (t.cameraIndicator) {
+          scene.remove(t.cameraIndicator);
+          if (t.cameraIndicator.geometry) t.cameraIndicator.geometry.dispose();
+          if (t.cameraIndicator.material) t.cameraIndicator.material.dispose();
+          t.cameraIndicator = null;
+        }
+        if (t.gizmo) {
+          scene.remove(t.gizmo);
+          t.gizmo.traverse(child => {
+            if (child.isMesh || child.isLine) {
+              if (child.geometry) child.geometry.dispose();
+              if (child.material) child.material.dispose();
+            }
+          });
+          t.gizmo = null;
+        }
+      }
+
+      // 2. 清理场景、渲染器及原有的基础资源
       scene.clear();
       renderer.dispose();
       if (bevRenderer) bevRenderer.dispose();
@@ -830,6 +891,7 @@ export default function LidarPoint3DViewer({
       gridMaterial.dispose();
       radarGrid.children.forEach(child => {
         if (child.geometry) child.geometry.dispose();
+        if (child.material) child.material.dispose();
       });
     };
   }, []);

@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 from src.crawler.image_crawler import GeneralImageCrawler
 from src.crawler.video_crawler import GeneralVideoCrawler
 
@@ -26,10 +28,306 @@ class DummyConfig:
             "crawler.browser_fallback.wait_until": "networkidle",
             "crawler.browser_fallback.scroll_steps": 2,
             "crawler.browser_fallback.scroll_pause_ms": 100,
+            "crawler.content_hash_dedup.enabled": False,
+            "crawler.content_hash_dedup.chunk_size_bytes": 1024,
+            "crawler.content_hash_index_path": "",
+            "crawler.pagination.enabled": False,
+            "crawler.pagination.max_pages": 3,
+            "crawler.pagination.max_allowed_pages": 10,
         }
 
     def get(self, key, default=None):
         return self.values.get(key, default)
+
+
+def test_crawl_manifest_writer_never_overwrites_same_second_runs(tmp_path, monkeypatch):
+    from src.crawler import manifest as manifest_module
+
+    class FixedDateTime:
+        @staticmethod
+        def now(_timezone):
+            return datetime(2026, 6, 15, 8, 30, 0, tzinfo=timezone.utc)
+
+    class ManifestConfig:
+        def get(self, key, default=None):
+            values = {
+                "storage.reports_dir": str(tmp_path),
+                "crawler.provenance_manifest_subdir": "crawl_manifests",
+            }
+            return values.get(key, default)
+
+    monkeypatch.setattr(manifest_module, "datetime", FixedDateTime)
+    writer = manifest_module.CrawlManifestWriter(ManifestConfig())
+    write_options = {
+        "media_type": "image",
+        "source_page_url": "https://example.com/gallery",
+        "request_options": {"browser_fallback": {}},
+        "assets": [],
+        "diagnostics": {"status": "empty"},
+    }
+
+    first_path = writer.write(**write_options)
+    second_path = writer.write(**write_options)
+
+    assert first_path != second_path
+    assert tmp_path.joinpath("crawl_manifests").exists()
+    assert len(list(tmp_path.joinpath("crawl_manifests").glob("*.json"))) == 2
+
+
+def test_content_hash_index_reuses_canonical_file_for_duplicate_content(tmp_path):
+    from src.crawler.content_hash_index import ContentHashIndex
+
+    config = DummyConfig()
+    config.values["crawler.content_hash_dedup.enabled"] = True
+    config.values["crawler.content_hash_index_path"] = str(tmp_path / "index" / "content_hashes.json")
+    first_path = tmp_path / "first.mp4"
+    second_path = tmp_path / "second.mp4"
+    first_path.write_bytes(b"same video payload")
+    second_path.write_bytes(b"same video payload")
+
+    index = ContentHashIndex(config)
+    first_result = index.register_download(str(first_path), media_type="video")
+    second_result = index.register_download(str(second_path), media_type="video")
+
+    assert first_result["duplicate_content"] is False
+    assert second_result["duplicate_content"] is True
+    assert second_result["local_path"] == str(first_path.resolve())
+    assert second_result["duplicate_of"] == str(first_path.resolve())
+    assert len(second_result["content_hash"]) == 64
+    assert first_path.exists()
+    assert not second_path.exists()
+
+
+def test_video_crawler_records_content_hash_deduplication_in_assets(tmp_path):
+    config = DummyConfig()
+    config.values["storage.raw_data_dir"] = str(tmp_path)
+    config.values["crawler.content_hash_dedup.enabled"] = True
+    config.values["crawler.content_hash_index_path"] = str(tmp_path / "index" / "content_hashes.json")
+    crawler = GeneralVideoCrawler(config)
+    first_url = "https://cdn.example.test/first.mp4"
+    second_url = "https://cdn.example.test/second.mp4"
+
+    class FakeResponse:
+        status_code = 200
+
+        def __init__(self):
+            self.headers = {"content-length": "18"}
+
+        def iter_content(self, chunk_size):
+            del chunk_size
+            yield b"same video payload"
+
+        def close(self):
+            return None
+
+    crawler.http_client.get = lambda *_args, **_kwargs: FakeResponse()
+    first_path = crawler._download_video(first_url, str(tmp_path))
+    second_path = crawler._download_video(second_url, str(tmp_path))
+
+    assert first_path == second_path
+    assert crawler._download_metadata_by_url[first_url]["duplicate_content"] is False
+    assert crawler._download_metadata_by_url[second_url]["duplicate_content"] is True
+    assert crawler._download_metadata_by_url[second_url]["duplicate_of"] == first_path
+    assert len(crawler._download_metadata_by_url[second_url]["content_hash"]) == 64
+
+
+def test_video_crawler_keeps_duplicate_sources_but_counts_unique_files(tmp_path):
+    config = DummyConfig()
+    config.values["storage.raw_data_dir"] = str(tmp_path)
+    config.values["crawler.content_hash_dedup.enabled"] = True
+    config.values["crawler.content_hash_index_path"] = str(tmp_path / "index" / "content_hashes.json")
+    crawler = GeneralVideoCrawler(config)
+
+    class AllowingRobotsChecker:
+        def evaluate(self, _url):
+            return {"allowed": True, "robots_allowed": True, "stage": "robots"}
+
+    class FakeResponse:
+        status_code = 200
+
+        def __init__(self):
+            self.headers = {"content-length": "18"}
+
+        def iter_content(self, chunk_size):
+            del chunk_size
+            yield b"same video payload"
+
+        def close(self):
+            return None
+
+    crawler.robots_checker = AllowingRobotsChecker()
+    crawler._fetch_html = lambda _url: "<html></html>"
+    crawler._extract_video_urls = lambda *_args: [
+        "https://cdn.example.test/first.mp4",
+        "https://cdn.example.test/second.mp4",
+    ]
+    crawler.http_client.get = lambda *_args, **_kwargs: FakeResponse()
+
+    result = crawler.crawl_with_diagnostics("https://example.test/watch")
+
+    assert len(result["saved_paths"]) == 1
+    assert len(result["assets"]) == 2
+    assert result["assets"][0]["duplicate_content"] is False
+    assert result["assets"][1]["duplicate_content"] is True
+    assert result["diagnostics"]["saved_count"] == 1
+    assert result["diagnostics"]["source_count"] == 2
+    assert result["diagnostics"]["duplicate_content_count"] == 1
+
+
+def test_video_crawler_reuses_existing_url_file_with_content_hash_metadata(tmp_path):
+    config = DummyConfig()
+    config.values["storage.raw_data_dir"] = str(tmp_path)
+    config.values["crawler.content_hash_dedup.enabled"] = True
+    config.values["crawler.content_hash_index_path"] = str(tmp_path / "index" / "content_hashes.json")
+    crawler = GeneralVideoCrawler(config)
+    video_url = "https://cdn.example.test/reused.mp4"
+
+    class FakeResponse:
+        status_code = 200
+
+        def __init__(self):
+            self.headers = {"content-length": "13"}
+
+        def iter_content(self, chunk_size):
+            del chunk_size
+            yield b"video payload"
+
+        def close(self):
+            return None
+
+    crawler.http_client.get = lambda *_args, **_kwargs: FakeResponse()
+    first_path = crawler._download_video(video_url, str(tmp_path))
+    crawler._download_metadata_by_url = {}
+
+    second_path = crawler._download_video(video_url, str(tmp_path))
+
+    assert second_path == first_path
+    assert len(crawler._download_metadata_by_url[video_url]["content_hash"]) == 64
+    assert crawler._download_metadata_by_url[video_url]["duplicate_content"] is False
+
+
+def test_pagination_planner_discovers_only_same_origin_page_links():
+    from src.crawler.pagination import PaginationPlanner
+
+    html = """
+    <html><body>
+      <nav class="pagination">
+        <a href="/gallery?page=2" rel="next">下一页</a>
+        <a href="/gallery?page=3">3</a>
+        <a href="https://other.example/gallery?page=4">4</a>
+        <a href="/account/login">登录</a>
+        <a href="/gallery?page=2#items">重复链接</a>
+      </nav>
+    </body></html>
+    """
+
+    links = PaginationPlanner().discover(
+        "https://example.test/gallery?page=1",
+        html,
+    )
+
+    assert links == [
+        "https://example.test/gallery?page=2",
+        "https://example.test/gallery?page=3",
+    ]
+
+
+def test_image_crawler_follows_same_origin_pagination_up_to_max_pages(tmp_path):
+    config = DummyConfig()
+    config.values["storage.raw_data_dir"] = str(tmp_path)
+    config.values["crawler.pagination.enabled"] = True
+    config.values["crawler.pagination.max_pages"] = 2
+    crawler = GeneralImageCrawler(config)
+    fetched_pages = []
+
+    class AllowingRobotsChecker:
+        def evaluate(self, _url):
+            return {"allowed": True, "robots_allowed": True, "stage": "robots"}
+
+    pages = {
+        "https://example.test/gallery?page=1": """
+            <img src="/media/one.jpg">
+            <a rel="next" href="/gallery?page=2">下一页</a>
+        """,
+        "https://example.test/gallery?page=2": """
+            <img src="/media/two.jpg">
+            <a rel="next" href="/gallery?page=3">下一页</a>
+        """,
+        "https://example.test/gallery?page=3": "<img src='/media/three.jpg'>",
+    }
+
+    def fake_fetch(page_url):
+        fetched_pages.append(page_url)
+        return pages[page_url]
+
+    def fake_download(media_url, _save_dir):
+        target = tmp_path / f"{len(list(tmp_path.glob('*.jpg'))) + 1}.jpg"
+        target.write_bytes(media_url.encode("utf-8"))
+        return str(target)
+
+    crawler.robots_checker = AllowingRobotsChecker()
+    crawler._fetch_html = fake_fetch
+    crawler._download_image = fake_download
+
+    result = crawler.crawl_with_diagnostics("https://example.test/gallery?page=1")
+
+    assert fetched_pages == [
+        "https://example.test/gallery?page=1",
+        "https://example.test/gallery?page=2",
+    ]
+    assert len(result["saved_paths"]) == 2
+    assert [asset["source_page_url"] for asset in result["assets"]] == fetched_pages
+    assert result["diagnostics"]["pagination_enabled"] is True
+    assert result["diagnostics"]["pages_visited"] == 2
+
+
+def test_video_crawler_pagination_keeps_unique_files_and_all_sources(tmp_path):
+    config = DummyConfig()
+    config.values["storage.raw_data_dir"] = str(tmp_path)
+    config.values["crawler.pagination.enabled"] = True
+    config.values["crawler.pagination.max_pages"] = 2
+    config.values["crawler.content_hash_dedup.enabled"] = True
+    config.values["crawler.content_hash_index_path"] = str(tmp_path / "index" / "content_hashes.json")
+    crawler = GeneralVideoCrawler(config)
+
+    class AllowingRobotsChecker:
+        def evaluate(self, _url):
+            return {"allowed": True, "robots_allowed": True, "stage": "robots"}
+
+    class FakeResponse:
+        status_code = 200
+
+        def __init__(self):
+            self.headers = {"content-length": "18"}
+
+        def iter_content(self, chunk_size):
+            del chunk_size
+            yield b"same video payload"
+
+        def close(self):
+            return None
+
+    pages = {
+        "https://example.test/videos?page=1": """
+            <video src="https://cdn.example.test/first.mp4"></video>
+            <a rel="next" href="/videos?page=2">下一页</a>
+        """,
+        "https://example.test/videos?page=2": """
+            <video src="https://cdn.example.test/second.mp4"></video>
+        """,
+    }
+    crawler.robots_checker = AllowingRobotsChecker()
+    crawler._fetch_html = lambda page_url: pages[page_url]
+    crawler.http_client.get = lambda *_args, **_kwargs: FakeResponse()
+
+    result = crawler.crawl_with_diagnostics("https://example.test/videos?page=1")
+
+    assert len(result["saved_paths"]) == 1
+    assert len(result["assets"]) == 2
+    assert result["assets"][0]["source_page_url"].endswith("page=1")
+    assert result["assets"][1]["source_page_url"].endswith("page=2")
+    assert result["diagnostics"]["pages_visited"] == 2
+    assert result["diagnostics"]["duplicate_content_count"] == 1
 
 
 def test_image_crawler_extracts_modern_static_image_candidates():
@@ -149,6 +447,23 @@ def test_image_crawler_uses_browser_fallback_when_static_page_has_no_media(tmp_p
     assert result["diagnostics"]["status"] == "success"
     assert result["diagnostics"]["stage"] == "browser"
     assert result["diagnostics"]["browser_fallback_used"] is True
+    assert result["diagnostics"]["source_count"] == 2
+    assert result["assets"] == [
+        {
+            "media_type": "image",
+            "source_page_url": "https://example.test/dynamic-gallery",
+            "source_url": "https://example.test/rendered-dom.jpg",
+            "local_path": str(tmp_path / "1.jpg"),
+            "discovery_stage": "browser",
+        },
+        {
+            "media_type": "image",
+            "source_page_url": "https://example.test/dynamic-gallery",
+            "source_url": "https://cdn.example.test/rendered-network.webp",
+            "local_path": str(tmp_path / "2.jpg"),
+            "discovery_stage": "browser",
+        },
+    ]
     assert "https://example.test/rendered-dom.jpg" in downloaded
     assert "https://cdn.example.test/rendered-network.webp" in downloaded
 
@@ -186,5 +501,22 @@ def test_video_crawler_uses_browser_fallback_when_static_page_has_no_media(tmp_p
     assert result["diagnostics"]["status"] == "success"
     assert result["diagnostics"]["stage"] == "browser"
     assert result["diagnostics"]["browser_fallback_used"] is True
+    assert result["diagnostics"]["source_count"] == 2
+    assert result["assets"] == [
+        {
+            "media_type": "video",
+            "source_page_url": "https://example.test/dynamic-video",
+            "source_url": "https://example.test/rendered-dom.mp4",
+            "local_path": str(tmp_path / "1.mp4"),
+            "discovery_stage": "browser",
+        },
+        {
+            "media_type": "video",
+            "source_page_url": "https://example.test/dynamic-video",
+            "source_url": "https://cdn.example.test/rendered-stream.m3u8",
+            "local_path": str(tmp_path / "2.mp4"),
+            "discovery_stage": "browser",
+        },
+    ]
     assert "https://example.test/rendered-dom.mp4" in downloaded
     assert "https://cdn.example.test/rendered-stream.m3u8" in downloaded

@@ -396,6 +396,27 @@ def _execute_cleanup_transaction(config: ConfigManager, db: Any, lock: Any) -> i
 
     cleaned_files_count += quarantine.purge_expired(now=now)
 
+    # 12. 调用自愈组件执行多人协作僵尸独占锁的强杀与数据库清理
+    try:
+        from src.checker.healer import SystemAutoHealer
+        healer = SystemAutoHealer(config)
+
+        # 12a. 多人协作僵尸锁清理
+        healer_results = healer.heal_zombie_locks()
+        _log_cleanup_event("[Cleanup Worker] 自动多人协作僵尸锁清理: 成功释放 %s 个过期锁记录。", healer_results.get("healed_count", 0))
+
+        # 12b. 3D BBox 细粒度实体协作锁清理
+        entity_lock_results = healer.heal_zombie_entity_locks()
+        _log_cleanup_event("[Cleanup Worker] 自动 3D BBox 协作锁清理: 成功释放 %s 个过期锁记录。", entity_lock_results.get("healed_count", 0))
+
+        # 12c. 物理清理过期模型版本大权重
+        archive_results = healer.heal_expired_model_archives()
+        if archive_results.get("status") == "SUCCESS" and archive_results.get("cleaned_count", 0) > 0:
+            _log_cleanup_event("[Cleanup Worker] 定时模型版本清理完成。清理大权重和元数据 %s 项，当前最大保留版本: %s",
+                               archive_results.get("cleaned_count", 0), archive_results.get("max_keep_versions", 3))
+    except Exception as healer_err:
+        _log_cleanup_event("[Cleanup Worker] 执行 SystemAutoHealer 自愈任务失败: %s", healer_err)
+
     if cleaned_files_count:
         logger.info("Storage cleanup completed; cleaned %s artifact(s).", cleaned_files_count)
     else:

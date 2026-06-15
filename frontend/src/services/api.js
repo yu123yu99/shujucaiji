@@ -148,11 +148,11 @@ export const apiService = {
   /**
    * 即时爬取图片
    */
-  async crawlImages(url) {
+  async crawlImages(url, crawlOptions = {}) {
     const response = await fetch(`${BASE_URL}/crawl`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url })
+      body: JSON.stringify({ url, ...crawlOptions })
     });
     if (!response.ok) throw await createApiError(response, 'Crawl failed');
     return response.json();
@@ -398,11 +398,11 @@ export const apiService = {
   /**
    * 爬取视频接口
    */
-  async crawlVideos(url) {
+  async crawlVideos(url, crawlOptions = {}) {
     const response = await fetch(`${BASE_URL}/crawl-video`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url })
+      body: JSON.stringify({ url, ...crawlOptions })
     });
     if (!response.ok) {
       throw await createApiError(response, 'Crawl video failed');

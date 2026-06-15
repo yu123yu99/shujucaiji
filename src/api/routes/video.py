@@ -518,9 +518,10 @@ def get_process_pool(max_workers: int) -> concurrent.futures.ProcessPoolExecutor
 class FrameImportRequest(BaseModel):
     video_path: str
     sample_rate: float = 1.0       # 每秒抽样几帧
-    method: str = "fps"            # fps or motion
+    method: str = "fps"            # fps, motion, or scene
     motion_threshold: float = 5.0  # 动能突变百分比阈值
     auto_prelabel: bool = True     # 是否启用配置的检测模型自动预标注
+    scene_threshold: float = 0.5   # 场景直方图判定阈值
 
 @router.post("/import-frames")
 async def import_frames(req: FrameImportRequest, request: Request):
@@ -548,7 +549,8 @@ async def import_frames(req: FrameImportRequest, request: Request):
         motion_threshold=req.motion_threshold,
         raw_dir=raw_dir,
         max_extract_limit=max_extract_limit,
-        auto_prelabel=req.auto_prelabel
+        auto_prelabel=req.auto_prelabel,
+        scene_threshold=req.scene_threshold
     )
 
     return {

@@ -249,6 +249,7 @@ class VideoTaskDispatcher:
     """
     _executor = None
     _executor_lock = threading.Lock()
+    _local_task_semaphore = None
 
     def __init__(self, config_manager: ConfigManager):
         self.config = config_manager
@@ -280,6 +281,8 @@ class VideoTaskDispatcher:
         Returns:
             str: "celery" 代表使用外置 Celery worker 执行，"local" 代表本地常驻后台守护线程执行
         """
+        from fastapi import HTTPException
+
         # 1. 物理写入数据库记录，做长生命周期持久化
         try:
             db = DBManager(self.config)
@@ -309,13 +312,48 @@ class VideoTaskDispatcher:
             except Exception as e:
                 print(f"Warning: Failed to dispatch video task to Celery ({e}). Falling back to local thread...")
 
+        # 本地降级运行模式下，引入物理限流防爆机制
+        cls = self.__class__
+        if cls._local_task_semaphore is None:
+            with cls._executor_lock:
+                if cls._local_task_semaphore is None:
+                    max_workers = int(self.config.get("processors.video_processing.max_workers", 4))
+                    max_local_queue = int(self.config.get("processors.video_processing.max_local_queue", max_workers + 4))
+                    cls._local_task_semaphore = threading.Semaphore(max_local_queue)
+
+        # 尝试非阻塞获取信号量，防止本地任务过度堆积
+        acquired = cls._local_task_semaphore.acquire(blocking=False)
+        if not acquired:
+            write_video_status(task_id, {
+                "status": "failed",
+                "progress": 0.0,
+                "processed_frames": 0,
+                "total_frames": 0,
+                "message": "Local task queue is full. Request rate-limited.",
+                "processed_video_path": ""
+            })
+            raise HTTPException(
+                status_code=429,
+                detail="Local task queue is full. Please try again later or spawn Celery workers."
+            )
+
         # 降级分发，以线程池本地拉起异步视频预处理
         executor = self.get_executor(self.config)
-        executor.submit(
-            run_video_processing_logic,
-            video_path,
-            pipeline_configs,
-            task_id
-        )
+        
+        def on_task_complete(future):
+            cls._local_task_semaphore.release()
+            
+        try:
+            future = executor.submit(
+                run_video_processing_logic,
+                video_path,
+                pipeline_configs,
+                task_id
+            )
+            future.add_done_callback(on_task_complete)
+        except Exception as submit_err:
+            cls._local_task_semaphore.release()
+            raise submit_err
+
         print(f"Video task {task_id} dispatched to local backend thread pool.")
         return "local"

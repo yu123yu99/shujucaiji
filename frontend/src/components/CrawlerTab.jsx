@@ -8,6 +8,15 @@ import AssetGallery from './AssetGallery';
 import { queryAnimationTargets } from '../utils/animationTargets';
 import './CrawlerTab.css';
 
+function buildCrawlDiagnostics(response) {
+  if (!response?.diagnostics) return null;
+  return {
+    ...response.diagnostics,
+    assets: response?.assets || [],
+    manifest_path: response?.manifest_path
+  };
+}
+
 /**
  * 即时数据爬取与离线批量自动标注 Container 主组件
  * 遵循 SOLID 规范之单一职责原则，将原本大文件拆解，专注于轮询状态更新、数据通信和视图拼装
@@ -26,6 +35,8 @@ export default function CrawlerTab({
   const [url, setUrl] = useState('');
   const [loading, setLoading] = useState(false);
   const [crawlDiagnostics, setCrawlDiagnostics] = useState(null);
+  const [crawlBrowserFallbackEnabled, setCrawlBrowserFallbackEnabled] = useState(false);
+  const [crawlBrowserScrollSteps, setCrawlBrowserScrollSteps] = useState(3);
   const [crawlMode, setCrawlMode] = useState('image'); // image, video
   const [videos, setVideos] = useState([]);
   const [uploadLoading, setUploadLoading] = useState(false);
@@ -241,20 +252,26 @@ export default function CrawlerTab({
     if (!url) return;
     setLoading(true);
     setCrawlDiagnostics(null);
+    const crawlOptions = {
+      browser_fallback: {
+        enabled: crawlBrowserFallbackEnabled,
+        scroll_steps: crawlBrowserScrollSteps
+      }
+    };
     showToast(crawlMode === 'image' ? '正在采集网页图片资源，请稍候...' : '正在下载归档视频文件，请稍候...', 'info');
 
     try {
       if (crawlMode === 'image') {
-        const res = await apiService.crawlImages(url);
-        setCrawlDiagnostics(res.diagnostics || null);
+        const res = await apiService.crawlImages(url, crawlOptions);
+        setCrawlDiagnostics(buildCrawlDiagnostics(res));
         showAlert(
           "采集任务完成",
           `爬取成功！共找到并下载了 ${res.crawled_count} 张图片，其中导入数据库 ${res.imported_count} 张。`
         );
         loadImages();
       } else {
-        const res = await apiService.crawlVideos(url);
-        setCrawlDiagnostics(res.diagnostics || null);
+        const res = await apiService.crawlVideos(url, crawlOptions);
+        setCrawlDiagnostics(buildCrawlDiagnostics(res));
         showAlert(
           "采集任务完成",
           `爬取成功！已自动嗅探、下载并保存了 ${res.crawled_count} 个高质量视频文件。`
@@ -327,6 +344,10 @@ export default function CrawlerTab({
         uploadLoading={uploadLoading}
         uploadProgress={uploadProgress}
         handleImageUpload={handleImageUpload}
+        crawlBrowserFallbackEnabled={crawlBrowserFallbackEnabled}
+        setCrawlBrowserFallbackEnabled={setCrawlBrowserFallbackEnabled}
+        crawlBrowserScrollSteps={crawlBrowserScrollSteps}
+        setCrawlBrowserScrollSteps={setCrawlBrowserScrollSteps}
       />
 
       <CrawlerDiagnosticsPanel diagnostics={crawlDiagnostics} />

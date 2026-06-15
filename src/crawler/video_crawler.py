@@ -8,8 +8,11 @@ from typing import List
 from src.config.config_manager import ConfigManager
 from src.crawler.base_crawler import BaseCrawler
 from src.crawler.browser_renderer import BrowserRendererUnavailable, PlaywrightBrowserRenderer
+from src.crawler.content_hash_index import ContentHashIndex
 from src.crawler.m3u8_downloader import M3U8Downloader
 from src.crawler.media_url_extractor import collect_attr_urls, filter_urls_by_extensions, to_http_url, unique_preserving_order
+from src.crawler.pagination import PaginationNavigator
+from src.crawler.provenance import build_crawl_asset, summarize_crawl_assets
 from src.crawler.robots_policy import RobotsComplianceChecker
 from src.security.http_client import SafeHttpClient, iter_content_limited, read_text_limited
 
@@ -32,6 +35,8 @@ class GeneralVideoCrawler(BaseCrawler):
         self.http_client = SafeHttpClient(self.config)
         self.robots_checker = RobotsComplianceChecker(self.config, self.http_client)
         self.browser_renderer = PlaywrightBrowserRenderer(self.config)
+        self.content_hash_index = ContentHashIndex(self.config)
+        self._download_metadata_by_url = {}
         self.max_html_bytes = int(self.config.get("crawler.security.max_html_bytes"))
         self.max_video_bytes = int(self.config.get("crawler.security.max_video_bytes"))
 
@@ -69,29 +74,45 @@ class GeneralVideoCrawler(BaseCrawler):
             save_dir = self.config.get("storage.raw_data_dir", "data/raw")
 
         os.makedirs(save_dir, exist_ok=True)
+        self._last_crawl_assets = []
+        self._download_metadata_by_url = {}
         saved_paths = []
-
-        # 1. 获取网页内容
-        html_content = self._fetch_html(url)
-        if not html_content:
-            return saved_paths
-
-        # 2. 解析网页中的视频链接
-        video_urls = self._extract_video_urls(url, html_content)
-
-        # 为了防止下载过多超大视频造成阻塞，限制每次爬取视频文件数，参数从全局配置读取，消除硬编码
         max_videos_to_download = int(self.config.get("crawler.max_videos_to_download", 5))
-        video_urls = video_urls[:max_videos_to_download]
+        seen_media_urls = set()
+        navigator = PaginationNavigator(
+            self.config,
+            self._fetch_html,
+            self.robots_checker,
+            self._delay_with_jitter,
+        )
 
-        # 3. 下载并保存视频
-        for i, video_url in enumerate(video_urls):
-            if i > 0:
-                self._delay_with_jitter()
+        for page_url, html_content in navigator.iter_pages(url):
+            for video_url in self._extract_video_urls(page_url, html_content):
+                if video_url in seen_media_urls:
+                    continue
+                if len(seen_media_urls) >= max_videos_to_download:
+                    break
+                if seen_media_urls:
+                    self._delay_with_jitter()
+                seen_media_urls.add(video_url)
 
-            local_path = self._download_video(video_url, save_dir)
-            if local_path:
-                saved_paths.append(local_path)
+                local_path = self._download_video(video_url, save_dir)
+                if local_path:
+                    if local_path not in saved_paths:
+                        saved_paths.append(local_path)
+                    asset = build_crawl_asset(
+                        media_type="video",
+                        source_page_url=page_url,
+                        source_url=video_url,
+                        local_path=local_path,
+                        discovery_stage="static",
+                    )
+                    asset.update(self._download_metadata_by_url.get(video_url, {}))
+                    self._last_crawl_assets.append(asset)
+            if len(seen_media_urls) >= max_videos_to_download:
+                break
 
+        self._last_pagination_diagnostics = navigator.diagnostics()
         return saved_paths
 
     def _browser_fallback_enabled(self) -> bool:
@@ -112,12 +133,24 @@ class GeneralVideoCrawler(BaseCrawler):
         ))
 
         saved_paths = []
+        self._last_crawl_assets = []
+        self._download_metadata_by_url = {}
         for index, video_url in enumerate(unique_preserving_order(candidates)):
             if index > 0:
                 self._delay_with_jitter()
             local_path = self._download_video(video_url, save_dir)
             if local_path:
-                saved_paths.append(local_path)
+                if local_path not in saved_paths:
+                    saved_paths.append(local_path)
+                asset = build_crawl_asset(
+                    media_type="video",
+                    source_page_url=url,
+                    source_url=video_url,
+                    local_path=local_path,
+                    discovery_stage="browser",
+                )
+                asset.update(self._download_metadata_by_url.get(video_url, {}))
+                self._last_crawl_assets.append(asset)
         return saved_paths
 
     def crawl_with_diagnostics(self, url: str, save_dir: str = None) -> dict:
@@ -125,6 +158,7 @@ class GeneralVideoCrawler(BaseCrawler):
         if not robots_result.get("allowed"):
             return {
                 "saved_paths": [],
+                "assets": [],
                 "diagnostics": {
                     "status": "blocked",
                     "stage": robots_result.get("stage", "robots"),
@@ -152,8 +186,20 @@ class GeneralVideoCrawler(BaseCrawler):
             message = browser_error or "No downloadable video assets were found in the static page response."
             stage = "browser" if browser_error else "extract"
 
+        assets = list(getattr(self, "_last_crawl_assets", []))
+        pagination_diagnostics = getattr(
+            self,
+            "_last_pagination_diagnostics",
+            {
+                "pagination_enabled": False,
+                "pages_visited": 0,
+                "page_urls": [],
+                "pagination_blocked_count": 0,
+            },
+        )
         return {
             "saved_paths": saved_paths,
+            "assets": assets,
             "diagnostics": {
                 "status": status,
                 "stage": stage,
@@ -162,14 +208,99 @@ class GeneralVideoCrawler(BaseCrawler):
                 "robots_url": robots_result.get("robots_url"),
                 "saved_count": len(saved_paths),
                 "browser_fallback_used": browser_fallback_used,
+                "duplicate_content_count": sum(
+                    1 for asset in assets if asset.get("duplicate_content")
+                ),
+                **pagination_diagnostics,
+                **summarize_crawl_assets(assets),
             },
         }
+
+    def _register_downloaded_video(self, video_url: str, local_path: str) -> str:
+        result = self.content_hash_index.register_download(local_path, media_type="video")
+        self._download_metadata_by_url[video_url] = {
+            "content_hash": result.get("content_hash"),
+            "duplicate_content": bool(result.get("duplicate_content")),
+            "duplicate_of": result.get("duplicate_of"),
+            "size_bytes": result.get("size_bytes"),
+        }
+        return result["local_path"]
+
+    def _inject_cookies_into_headers(self, url: str, headers: dict):
+        cookies_list = []
+        parsed_url = urlparse(url)
+        domain = parsed_url.netloc
+
+        req_cookies = self.config.get("crawler.request_cookies")
+        if req_cookies:
+            if isinstance(req_cookies, dict):
+                for k, v in req_cookies.items():
+                    cookies_list.append(f"{k}={v}")
+            elif isinstance(req_cookies, list):
+                for c in req_cookies:
+                    if isinstance(c, dict) and "name" in c and "value" in c:
+                        cookies_list.append(f"{c['name']}={c['value']}")
+        else:
+            global_cookies = self.config.get("crawler.cookies", {})
+            matched_rules = []
+            for conf_domain, rules in global_cookies.items():
+                if domain == conf_domain or domain.endswith("." + conf_domain):
+                    matched_rules = rules
+                    break
+
+            if matched_rules and isinstance(matched_rules, list):
+                for c in matched_rules:
+                    if isinstance(c, dict) and "name" in c and "value" in c:
+                        cookies_list.append(f"{c['name']}={c['value']}")
+
+        if cookies_list:
+            headers["Cookie"] = "; ".join(cookies_list)
+
+    def _get_dom_filtered_soup_nodes(self, base_url: str, html: str, media_type: str) -> list:
+        soup = BeautifulSoup(html, 'html.parser')
+        parsed_url = urlparse(base_url)
+        domain = parsed_url.netloc
+
+        req_selectors = self.config.get("crawler.request_dom_selectors")
+        if req_selectors is not None:
+            selectors = req_selectors
+        else:
+            global_dom_filters = self.config.get("crawler.dom_filters", {})
+            matched_config = None
+            for conf_domain, rules in global_dom_filters.items():
+                if domain == conf_domain or domain.endswith("." + conf_domain):
+                    matched_config = rules
+                    break
+
+            if not matched_config:
+                matched_config = global_dom_filters.get("default", {})
+
+            if media_type == "image":
+                selectors = matched_config.get("image_selectors", [])
+            elif media_type == "video":
+                selectors = matched_config.get("video_selectors", [])
+
+        if not selectors:
+            return [soup]
+
+        matched_nodes = []
+        for selector in selectors:
+            elements = soup.select(selector)
+            if elements:
+                matched_nodes.extend(elements)
+
+        if not matched_nodes:
+            print(f"Warning: CSS Selectors {selectors} did not match any elements on {base_url}. Falling back to full page extraction.")
+            return [soup]
+
+        return matched_nodes
 
     def _fetch_html(self, url: str) -> str:
         import random
         for attempt in range(self.max_retries):
             try:
                 headers = self._get_random_headers()
+                self._inject_cookies_into_headers(url, headers)
                 proxies = self._get_random_proxy()
                 response = self.http_client.get(
                     url,
@@ -198,47 +329,29 @@ class GeneralVideoCrawler(BaseCrawler):
         return ""
 
     def _extract_video_urls(self, base_url: str, html: str) -> List[str]:
-        soup = BeautifulSoup(html, 'html.parser')
+        nodes = self._get_dom_filtered_soup_nodes(base_url, html, "video")
         video_urls = set()
 
-        # 1) 解析 <video> 标签的 src
-        for video in soup.find_all('video'):
+        def process_video_node(video):
             src = video.get('src')
             if src:
                 full_url = urljoin(base_url, src)
                 parsed = urlparse(full_url)
                 if parsed.scheme in ('http', 'https'):
                     video_urls.add(full_url)
+            for url in collect_attr_urls(base_url, video, ("data-src", "data-original-src")):
+                video_urls.add(url)
 
-        # 2) 解析 <source> 标签的 src
-        for source in soup.find_all('source'):
+        def process_source_node(source):
             src = source.get('src')
             if src:
                 full_url = urljoin(base_url, src)
                 parsed = urlparse(full_url)
                 if parsed.scheme in ('http', 'https'):
-                    # 检查扩展名是否合适，或者 type 是否为 video/*
                     _, ext = os.path.splitext(parsed.path)
                     type_attr = source.get('type', '')
                     if ext.lower() in self.allowed_extensions or 'video' in type_attr.lower():
                         video_urls.add(full_url)
-
-        # 3) 解析 <a> 标签中直接指向视频文件的链接
-        for a in soup.find_all('a'):
-            href = a.get('href')
-            if href:
-                full_url = urljoin(base_url, href)
-                parsed = urlparse(full_url)
-                if parsed.scheme in ('http', 'https'):
-                    _, ext = os.path.splitext(parsed.path)
-                    if ext.lower() in self.allowed_extensions:
-                        video_urls.add(full_url)
-
-        for video in soup.find_all('video'):
-            for url in collect_attr_urls(base_url, video, ("data-src", "data-original-src")):
-                video_urls.add(url)
-
-        for source in soup.find_all('source'):
             for url in collect_attr_urls(base_url, source, ("data-src", "data-original-src")):
                 parsed = urlparse(url)
                 _, ext = os.path.splitext(parsed.path)
@@ -250,21 +363,45 @@ class GeneralVideoCrawler(BaseCrawler):
                 ):
                     video_urls.add(url)
 
-        for meta in soup.find_all('meta'):
-            key = (meta.get("property") or meta.get("name") or "").lower()
-            if key in {
-                "og:video",
-                "og:video:url",
-                "og:video:secure_url",
-                "twitter:player:stream",
-            }:
-                url = to_http_url(base_url, meta.get("content"))
-                if not url:
-                    continue
-                parsed = urlparse(url)
-                _, ext = os.path.splitext(parsed.path)
-                if ext.lower() in self.allowed_extensions:
-                    video_urls.add(url)
+        def process_a_node(a):
+            href = a.get('href')
+            if href:
+                full_url = urljoin(base_url, href)
+                parsed = urlparse(full_url)
+                if parsed.scheme in ('http', 'https'):
+                    _, ext = os.path.splitext(parsed.path)
+                    if ext.lower() in self.allowed_extensions:
+                        video_urls.add(full_url)
+
+        for node in nodes:
+            # 1. 节点自身是 video 标签
+            if node.name == 'video':
+                process_video_node(node)
+            # 2. 节点自身是 source 标签
+            elif node.name == 'source':
+                process_source_node(node)
+            # 3. 节点自身是 a 标签
+            elif node.name == 'a':
+                process_a_node(node)
+            # 4. 否则，在后代中查找
+            else:
+                for video in node.find_all('video'):
+                    process_video_node(video)
+                for source in node.find_all('source'):
+                    process_source_node(source)
+                for a in node.find_all('a'):
+                    process_a_node(a)
+                for meta in node.find_all('meta'):
+                    key = (meta.get("property") or meta.get("name") or "").lower()
+                    if key in {
+                        "og:video",
+                        "og:video:url",
+                        "og:video:secure_url",
+                        "twitter:player:stream",
+                    }:
+                        url = to_http_url(base_url, meta.get("content"))
+                        if url:
+                            video_urls.add(url)
 
         return unique_preserving_order(video_urls)
 
@@ -287,7 +424,7 @@ class GeneralVideoCrawler(BaseCrawler):
         local_path = os.path.join(save_dir, filename)
 
         if os.path.exists(local_path):
-            return local_path
+            return self._register_downloaded_video(video_url, local_path)
 
         # 引入 DBManager，根据视频的哈希文件名，检索是否在视频表中登记过以防无谓下载
         from src.db.db_manager import DBManager
@@ -298,7 +435,10 @@ class GeneralVideoCrawler(BaseCrawler):
                 # 模糊检索文件名是否在路径中已经存在
                 if filename in (task.get("video_path") or "") or filename in (task.get("processed_video_path") or ""):
                     print(f"[Crawler Deduplicate] 数据库检测到视频文件名已在任务中登记，熔断跳过视频下载: {video_url}")
-                    return task.get("video_path") or task.get("processed_video_path")
+                    existing_path = task.get("video_path") or task.get("processed_video_path")
+                    if existing_path and os.path.isfile(existing_path):
+                        return self._register_downloaded_video(video_url, existing_path)
+                    return existing_path
         except Exception as e:
             print(f"Warning: Failed to verify video presence in database: {e}")
 
@@ -306,7 +446,10 @@ class GeneralVideoCrawler(BaseCrawler):
         if is_m3u8:
             print(f"[Crawler] 检测到流媒体 M3U8 格式。即将使用多线程分片下载器: {video_url}")
             downloader = M3U8Downloader(self.config)
-            return downloader.download(video_url, save_dir)
+            downloaded_path = downloader.download(video_url, save_dir)
+            if not downloaded_path:
+                return ""
+            return self._register_downloaded_video(video_url, downloaded_path)
 
         # 下载普通整视频文件，引入临时 .tmp 文件与 HTTP Range 断点续传机制
         tmp_path = local_path + ".tmp"
@@ -363,7 +506,7 @@ class GeneralVideoCrawler(BaseCrawler):
                             import shutil
                             try:
                                 shutil.move(tmp_path, local_path)
-                                return local_path
+                                return self._register_downloaded_video(video_url, local_path)
                             except Exception:
                                 pass
                     print(f"[Video Crawler] HTTP 错误代码 {response.status_code}，重试中...")
@@ -374,7 +517,7 @@ class GeneralVideoCrawler(BaseCrawler):
                     import shutil
                     shutil.move(tmp_path, local_path)
                     response.close()
-                    return local_path
+                    return self._register_downloaded_video(video_url, local_path)
             except (requests.RequestException, ValueError) as e:
                 print(f"Attempt {attempt + 1} failed download for {video_url}: {e}")
                 if attempt < self.max_retries - 1:

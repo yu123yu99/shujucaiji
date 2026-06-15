@@ -10,7 +10,8 @@ def extract_video_frames_task(
     method: str,
     motion_threshold: float,
     raw_dir: str,
-    max_extract_limit: int
+    max_extract_limit: int,
+    scene_threshold: float = 0.5
 ) -> List[Dict[str, Any]]:
     """
     运行在独立子进程中的 CPU 密集型视频抽帧与算子计算任务。
@@ -37,6 +38,7 @@ def extract_video_frames_task(
     frame_idx = 0
     saved_count = 0
     prev_gray = None
+    prev_hist = None
 
     while True:
         ret, frame = cap.read()
@@ -63,6 +65,17 @@ def extract_video_frames_task(
                 if motion_ratio > motion_threshold:
                     should_save = True
             prev_gray = gray
+        elif method == "scene":
+            small_frame = cv2.resize(frame, (160, 120)) if (width > 160 or height > 120) else frame
+            hsv = cv2.cvtColor(small_frame, cv2.COLOR_BGR2HSV)
+            hist = cv2.calcHist([hsv], [0, 1], None, [30, 32], [0, 180, 0, 256])
+            cv2.normalize(hist, hist, 0, 1, cv2.NORM_MINMAX)
+
+            if prev_hist is not None:
+                score = cv2.compareHist(prev_hist, hist, cv2.HISTCMP_CORREL)
+                if score < scene_threshold:
+                    should_save = True
+            prev_hist = hist
 
         if should_save:
             filename = f"{video_basename}_frame_{frame_idx}_{uuid.uuid4().hex[:6]}.jpg"

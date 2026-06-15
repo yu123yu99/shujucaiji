@@ -30,6 +30,12 @@ function formatBrowserFallback(browserFallbackUsed) {
   return browserFallbackUsed ? '已启用兜底' : '未使用';
 }
 
+function resolveSourcePreview(diagnostics) {
+  return diagnostics.source_url_preview
+    || diagnostics.assets?.map((asset) => asset.source_url).filter(Boolean).slice(0, 3)
+    || [];
+}
+
 export default function CrawlerDiagnosticsPanel({ diagnostics }) {
   if (!diagnostics) return null;
 
@@ -39,6 +45,13 @@ export default function CrawlerDiagnosticsPanel({ diagnostics }) {
   const savedCount = Number.isFinite(Number(diagnostics.saved_count))
     ? Number(diagnostics.saved_count)
     : 0;
+  const sourceCount = Number.isFinite(Number(diagnostics.source_count))
+    ? Number(diagnostics.source_count)
+    : diagnostics.assets?.length || 0;
+  const duplicateContentCount = Number.isFinite(Number(diagnostics.duplicate_content_count))
+    ? Number(diagnostics.duplicate_content_count)
+    : diagnostics.assets?.filter((asset) => asset.duplicate_content).length || 0;
+  const sourcePreview = resolveSourcePreview(diagnostics);
 
   return (
     <section className={`crawler-diagnostics-panel ${statusClass}`} aria-live="polite">
@@ -67,7 +80,31 @@ export default function CrawlerDiagnosticsPanel({ diagnostics }) {
           <span>已保存资源</span>
           <strong>{savedCount}</strong>
         </div>
+        <div>
+          <span>来源记录</span>
+          <strong>{sourceCount}</strong>
+        </div>
+        <div>
+          <span>内容重复</span>
+          <strong>{duplicateContentCount}</strong>
+        </div>
       </div>
+
+      {sourcePreview.length > 0 && (
+        <div className="crawler-source-preview">
+          <span>来源预览</span>
+          {sourcePreview.map((sourceUrl) => (
+            <code key={sourceUrl}>{sourceUrl}</code>
+          ))}
+        </div>
+      )}
+
+      {diagnostics.manifest_path && (
+        <div className="crawler-manifest-path">
+          <span>来源清单</span>
+          <code>{diagnostics.manifest_path}</code>
+        </div>
+      )}
 
       {diagnostics.browser_error && (
         <p className="crawler-diagnostics-note">

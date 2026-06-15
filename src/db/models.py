@@ -26,6 +26,7 @@ class ImageModel(Base):
     annotations = relationship("AnnotationModel", back_populates="image", cascade="all, delete-orphan", passive_deletes=True)
     annotation_locks = relationship("AnnotationLockModel", back_populates="image", cascade="all, delete-orphan", passive_deletes=True)
     lidar_annotations = relationship("LidarAnnotationModel", back_populates="image", cascade="all, delete-orphan", passive_deletes=True)
+    entity_locks = relationship("EntityLockModel", back_populates="image", cascade="all, delete-orphan", passive_deletes=True)
 
 class AnnotationModel(Base):
     __tablename__ = 'annotations'
@@ -119,3 +120,28 @@ class LidarAnnotationModel(Base):
     updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow)
 
     image = relationship("ImageModel", back_populates="lidar_annotations")
+
+
+class EntityLockModel(Base):
+    """
+    3D 点云 BBox 实体级高可用锁定模型。
+    在分布式场景下，若 Redis 分布式锁宕机，降级为本表记录实现跨机协同行级悲观锁。
+    以 image_id + box_id 为联合唯一锁。
+    """
+    __tablename__ = 'entity_locks'
+    __table_args__ = (
+        Index(
+            "uq_entity_locks_image_box",
+            "image_id",
+            "box_id",
+            unique=True,
+        ),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    image_id = Column(Integer, ForeignKey('images.id', ondelete='CASCADE'), nullable=False)
+    box_id = Column(String(100), nullable=False)
+    locked_by = Column(String(100), nullable=False)
+    locked_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+    image = relationship("ImageModel", back_populates="entity_locks")

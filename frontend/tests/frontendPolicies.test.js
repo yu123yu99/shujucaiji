@@ -40,15 +40,62 @@ test('crawler surfaces backend diagnostics to operators', async () => {
   assert.match(apiService, /throw await createApiError\(response, 'Crawl video failed'\)/);
 
   assert.match(crawlerTab, /const \[crawlDiagnostics, setCrawlDiagnostics\] = useState\(null\);/);
-  assert.match(crawlerTab, /setCrawlDiagnostics\(res\.diagnostics \|\| null\)/);
+  assert.match(crawlerTab, /function buildCrawlDiagnostics\(response\)/);
+  assert.match(crawlerTab, /assets:\s*response\?\.assets \|\| \[\]/);
+  assert.match(crawlerTab, /manifest_path:\s*response\?\.manifest_path/);
+  assert.match(crawlerTab, /setCrawlDiagnostics\(buildCrawlDiagnostics\(res\)\)/);
   assert.match(crawlerTab, /err\.diagnostics \|\| err\.detail\?\.diagnostics/);
   assert.match(crawlerTab, /<CrawlerDiagnosticsPanel diagnostics=\{crawlDiagnostics\} \/>/);
 
   assert.match(diagnosticsPanel, /crawler-diagnostics-panel/);
   assert.match(diagnosticsPanel, /robots_allowed/);
   assert.match(diagnosticsPanel, /browser_fallback_used/);
+  assert.match(diagnosticsPanel, /source_count/);
+  assert.match(diagnosticsPanel, /source_url_preview/);
+  assert.match(diagnosticsPanel, /duplicate_content_count/);
+  assert.match(diagnosticsPanel, /内容重复/);
+  assert.match(diagnosticsPanel, /pages_visited/);
+  assert.match(diagnosticsPanel, /访问页面/);
+  assert.match(diagnosticsPanel, /diagnostics\.manifest_path/);
   assert.match(crawlerStyles, /\.crawler-diagnostics-panel/);
   assert.match(crawlerStyles, /\.crawler-diagnostics-grid/);
+  assert.match(crawlerStyles, /\.crawler-manifest-path/);
+});
+
+test('crawler exposes request-level browser rendering options', async () => {
+  const [apiService, crawlerTab, crawlerForm, crawlerStyles] = await Promise.all([
+    readSource('src/services/api.js'),
+    readSource('src/components/CrawlerTab.jsx'),
+    readSource('src/components/CrawlerForm.jsx'),
+    readSource('src/components/CrawlerTab.css')
+  ]);
+
+  assert.match(apiService, /async crawlImages\(url, crawlOptions = \{\}\)/);
+  assert.match(apiService, /async crawlVideos\(url, crawlOptions = \{\}\)/);
+  assert.match(apiService, /JSON\.stringify\(\{ url, \.\.\.crawlOptions \}\)/);
+
+  assert.match(crawlerTab, /const \[crawlBrowserFallbackEnabled, setCrawlBrowserFallbackEnabled\] = useState\(false\);/);
+  assert.match(crawlerTab, /const \[crawlBrowserScrollSteps, setCrawlBrowserScrollSteps\] = useState\(3\);/);
+  assert.match(crawlerTab, /const \[crawlPaginationEnabled, setCrawlPaginationEnabled\] = useState\(false\);/);
+  assert.match(crawlerTab, /const \[crawlPaginationMaxPages, setCrawlPaginationMaxPages\] = useState\(3\);/);
+  assert.match(crawlerTab, /browser_fallback:\s*\{/);
+  assert.match(crawlerTab, /enabled:\s*crawlBrowserFallbackEnabled/);
+  assert.match(crawlerTab, /scroll_steps:\s*crawlBrowserScrollSteps/);
+  assert.match(crawlerTab, /pagination:\s*\{/);
+  assert.match(crawlerTab, /enabled:\s*crawlPaginationEnabled/);
+  assert.match(crawlerTab, /max_pages:\s*crawlPaginationMaxPages/);
+  assert.match(crawlerTab, /apiService\.crawlImages\(url, crawlOptions\)/);
+  assert.match(crawlerTab, /apiService\.crawlVideos\(url, crawlOptions\)/);
+
+  assert.match(crawlerForm, /crawler-advanced-crawl-card/);
+  assert.match(crawlerForm, /crawlBrowserFallbackEnabled/);
+  assert.match(crawlerForm, /setCrawlBrowserFallbackEnabled/);
+  assert.match(crawlerForm, /crawlBrowserScrollSteps/);
+  assert.match(crawlerForm, /crawlPaginationEnabled/);
+  assert.match(crawlerForm, /crawlPaginationMaxPages/);
+  assert.match(crawlerForm, /crawler-pagination-options/);
+  assert.match(crawlerStyles, /\.crawler-advanced-crawl-card/);
+  assert.match(crawlerStyles, /\.crawler-pagination-options/);
 });
 
 test('components do not bypass the shared API client', async () => {

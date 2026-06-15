@@ -6,10 +6,13 @@ DeduplicationService (去重服务核心模块)
 支持自适应的高性能分布式向量检索排重（Faiss / NumPy 矩阵广播加速 fallback）与传统 BK-Tree 的双轨无缝过渡外观模式。
 """
 import os
+import logging
 import time
 import threading
 import numpy as np
 from typing import List, Dict, Any, Optional
+
+logger = logging.getLogger(__name__)
 
 try:
     from src.processor.data_cleaner import BKTree
@@ -275,7 +278,7 @@ class LocalVectorIndex:
                     pass
                 return True
             except Exception as e:
-                print(f"Warning: Failed to migrate legacy npy LocalVectorIndex: {e}")
+                logger.warning(f"Failed to migrate legacy npy LocalVectorIndex: {e}")
 
         if not os.path.exists(full_path):
             return False
@@ -300,7 +303,7 @@ class LocalVectorIndex:
                     self.buckets[k] = v
             return True
         except Exception as e:
-            print(f"Warning: Failed to load LocalVectorIndex cache from {path}: {e}")
+            logger.warning(f"Failed to load LocalVectorIndex cache from {path}: {e}")
             return False
 
 
@@ -394,7 +397,7 @@ class FaissVectorIndex:
                     pass
                 return True
             except Exception as e:
-                print(f"Warning: Failed to migrate legacy Faiss meta from {old_meta_path}: {e}")
+                logger.warning(f"Failed to migrate legacy Faiss meta from {old_meta_path}: {e}")
 
         if not os.path.exists(path + ".meta_json"):
             return False
@@ -414,7 +417,7 @@ class FaissVectorIndex:
                 )
             return True
         except Exception as e:
-            print(f"Warning: Failed to load FaissVectorIndex cache from {path}: {e}")
+            logger.warning(f"Failed to load FaissVectorIndex cache from {path}: {e}")
             return False
 
 
@@ -447,16 +450,16 @@ class DeduplicationService:
                 try:
                     import faiss
                     self.bk_tree = FaissVectorIndex(64)
-                    print("[DeduplicationService] Successfully initialized high-performance Faiss Vector Index.")
+                    logger.info("[DeduplicationService] Successfully initialized high-performance Faiss Vector Index.")
                 except ImportError:
-                    print("[DeduplicationService] faiss library not installed. Falling back to NumPy Vectorized Index...")
+                    logger.warning("[DeduplicationService] faiss library not installed. Falling back to NumPy Vectorized Index...")
                     self.bk_tree = LocalVectorIndex()
             else:
                 self.bk_tree = LocalVectorIndex()
-                print("[DeduplicationService] Successfully initialized local high-performance NumPy Vector Index.")
+                logger.info("[DeduplicationService] Successfully initialized local high-performance NumPy Vector Index.")
         else:
             if BKTree is None:
-                print("Warning: BKTree class not found, skipping global BK-Tree initialization.")
+                logger.warning("BKTree class not found, skipping global BK-Tree initialization.")
                 return
 
             def hamming_distance(hash1: str, hash2: str) -> int:
@@ -472,7 +475,7 @@ class DeduplicationService:
         loaded_from_cache = False
         if self.vector_enabled and hasattr(self.bk_tree, "load") and self.bk_tree.load(self.index_save_path):
             loaded_from_cache = True
-            print(f"[DeduplicationService] Successfully loaded cached index from {self.index_save_path}")
+            logger.info(f"[DeduplicationService] Successfully loaded cached index from {self.index_save_path}")
 
         if loaded_from_cache:
             if self.bk_tree.ids:
@@ -481,7 +484,7 @@ class DeduplicationService:
                 self._last_max_hash_id = 0
             # 增量刷新：同步冷启动后新追加的哈希指纹即可，无需重建
             self.sync_bk_tree(force=True)
-            print(f"[DeduplicationService] Warm start completed successfully. Max ID: {self._last_max_hash_id}")
+            logger.info(f"[DeduplicationService] Warm start completed successfully. Max ID: {self._last_max_hash_id}")
         else:
             try:
                 # 调用底层的 DBManager 进行基础数据查询 (解耦实体获取)
@@ -496,12 +499,12 @@ class DeduplicationService:
                             pass
                     if rec_id and rec_id > self._last_max_hash_id:
                         self._last_max_hash_id = rec_id
-                print(f"[DeduplicationService] Index/Tree initialized globally with {len(active_hashes)} active hashes. Max ID: {self._last_max_hash_id}")
+                logger.info(f"[DeduplicationService] Index/Tree initialized globally with {len(active_hashes)} active hashes. Max ID: {self._last_max_hash_id}")
 
                 # 初始化完成后直接保存物理缓存
                 self.save_index()
             except Exception as e:
-                print(f"Warning: Failed to load global hashes for DeduplicationService: {e}")
+                logger.warning(f"Failed to load global hashes for DeduplicationService: {e}")
 
     def sync_bk_tree(self, force: bool = False) -> None:
         """
@@ -525,7 +528,7 @@ class DeduplicationService:
                     total_shm = int.from_bytes(self.db.shm_syncer.shm.buf[0:4], byteorder='big')
                     self._synced_shm_count = total_shm
             except Exception as shm_err:
-                print(f"Warning: SharedMemory sync in sync_bk_tree failed: {shm_err}")
+                logger.warning(f"SharedMemory sync in sync_bk_tree failed: {shm_err}")
 
         # 2. 冷却时间判定，防止瞬间高吞吐下高频访问 SQLite 数据库
         now = time.time()
@@ -559,7 +562,7 @@ class DeduplicationService:
             if has_new:
                 self.save_index()
         except Exception as e:
-            print(f"Warning: Failed to sync DB in DeduplicationService: {e}")
+            logger.warning(f"Failed to sync DB in DeduplicationService: {e}")
 
     def insert(self, hash_val: str, image_id: int) -> None:
         """向特征库中追加新的指纹节点并增量存盘"""
@@ -577,4 +580,4 @@ class DeduplicationService:
                 os.makedirs(os.path.dirname(self.index_save_path), exist_ok=True)
                 self.bk_tree.save(self.index_save_path)
             except Exception as e:
-                print(f"Warning: Failed to save DeduplicationService index cache: {e}")
+                logger.warning(f"Failed to save DeduplicationService index cache: {e}")

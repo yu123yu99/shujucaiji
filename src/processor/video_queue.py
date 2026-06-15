@@ -60,7 +60,8 @@ class VideoImportQueueManager:
         motion_threshold: float,
         raw_dir: str,
         max_extract_limit: int,
-        auto_prelabel: bool = True
+        auto_prelabel: bool = True,
+        scene_threshold: float = 0.5
     ) -> str:
         task_id = str(uuid.uuid4())
         import_tasks_status[task_id] = {
@@ -78,7 +79,8 @@ class VideoImportQueueManager:
             "motion_threshold": motion_threshold,
             "raw_dir": raw_dir,
             "max_extract_limit": max_extract_limit,
-            "auto_prelabel": auto_prelabel
+            "auto_prelabel": auto_prelabel,
+            "scene_threshold": scene_threshold
         })
         return task_id
 
@@ -101,6 +103,7 @@ class VideoImportQueueManager:
         raw_dir = task["raw_dir"]
         max_extract_limit = task["max_extract_limit"]
         auto_prelabel = task["auto_prelabel"]
+        scene_threshold = task.get("scene_threshold", 0.5)
 
         import_tasks_status[task_id]["status"] = "processing"
         import_tasks_status[task_id]["message"] = "正在打开视频并读取帧结构..."
@@ -186,10 +189,11 @@ class VideoImportQueueManager:
             frame_idx = 0
             saved_count = 0
             prev_gray = None
+            prev_hist = None
             pending_slice_frames = []
 
             import_tasks_status[task_id]["progress"] = 10.0
-            import_tasks_status[task_id]["message"] = "开始提取视频帧并计算运动差分..."
+            import_tasks_status[task_id]["message"] = "开始提取视频帧并进行特征比对..."
 
             while True:
                 ret, frame = cap.read()
@@ -216,6 +220,17 @@ class VideoImportQueueManager:
                         if motion_ratio > motion_threshold:
                             should_save = True
                     prev_gray = gray
+                elif method == "scene":
+                    small_frame = cv2.resize(frame, (160, 120)) if (width > 160 or height > 120) else frame
+                    hsv = cv2.cvtColor(small_frame, cv2.COLOR_BGR2HSV)
+                    hist = cv2.calcHist([hsv], [0, 1], None, [30, 32], [0, 180, 0, 256])
+                    cv2.normalize(hist, hist, 0, 1, cv2.NORM_MINMAX)
+
+                    if prev_hist is not None:
+                        score = cv2.compareHist(prev_hist, hist, cv2.HISTCMP_CORREL)
+                        if score < scene_threshold:
+                            should_save = True
+                    prev_hist = hist
 
                 if should_save:
                     filename = f"{video_basename}_frame_{frame_idx}_{uuid.uuid4().hex[:6]}.jpg"

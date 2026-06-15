@@ -31,7 +31,11 @@ export default function CrawlerForm({
   apiProvidersConfig = { openai: true, claude: true, domestic: true },
   uploadLoading = false,
   uploadProgress = null,
-  handleImageUpload
+  handleImageUpload,
+  crawlBrowserFallbackEnabled = false,
+  setCrawlBrowserFallbackEnabled = () => {},
+  crawlBrowserScrollSteps = 3,
+  setCrawlBrowserScrollSteps = () => {}
 }) {
   const currentProviderKey = prelabelApiProvider === 'anthropic' ? 'claude' : prelabelApiProvider;
   const isApiMissing = prelabelModelSource === 'api' && !apiProvidersConfig[currentProviderKey];
@@ -92,6 +96,45 @@ export default function CrawlerForm({
             </span>
           </button>
         </form>
+
+        <div className="crawler-advanced-crawl-card">
+          <div className="crawler-advanced-crawl-header">
+            <div>
+              <span className="crawler-advanced-kicker">高级采集</span>
+              <strong>动态网页渲染</strong>
+            </div>
+            <label className="crawler-advanced-toggle">
+              <input
+                type="checkbox"
+                checked={crawlBrowserFallbackEnabled}
+                onChange={(e) => setCrawlBrowserFallbackEnabled(e.target.checked)}
+                disabled={loading}
+              />
+              <span>{crawlBrowserFallbackEnabled ? '已启用' : '静态优先'}</span>
+            </label>
+          </div>
+          <p className="crawler-desc-sm">
+            页面需要 JavaScript 加载、滚动后才出现图片或视频时再启用；普通静态页面保持关闭更快。
+          </p>
+          {crawlBrowserFallbackEnabled && (
+            <div className="crawler-browser-options">
+              <label className="crawler-label-text">页面滚动步数</label>
+              <div className="crawler-browser-scroll-row">
+                <input
+                  type="range"
+                  min="1"
+                  max="8"
+                  step="1"
+                  value={crawlBrowserScrollSteps}
+                  onChange={(e) => setCrawlBrowserScrollSteps(Number(e.target.value))}
+                  disabled={loading}
+                  className="crawler-range-input"
+                />
+                <span>{crawlBrowserScrollSteps}</span>
+              </div>
+            </div>
+          )}
+        </div>
 
         {crawlMode === 'image' && (
           <div className="crawler-local-upload">

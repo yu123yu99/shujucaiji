@@ -51,28 +51,13 @@ async def list_images(request: Request, response: Response, include_missing: boo
     """
     获取全部图片及标注状态，引入自适应 ETag 缓存协商与 304 快速返回，彻底消除高频轮询的数据库负担。
     """
+    config = get_config(request)
     db = get_db(request)
+    from src.processor.image_service import ImageService
+    image_service = ImageService(config, db)
 
-    # 极速轻量级比对指纹生成
     try:
-        session = db.Session()
-        from src.db.models import ImageModel, AnnotationModel
-        from sqlalchemy import func
-        # 1. 瞬间抓取图片和标注的数据总盘指纹，SQLite 对主键 Max 和 Count 耗时微秒级，几乎无开销
-        max_img_id = session.query(func.max(ImageModel.id)).scalar() or 0
-        img_count = session.query(func.count(ImageModel.id)).scalar() or 0
-        ann_count = session.query(func.count(AnnotationModel.id)).scalar() or 0
-        locked_count = session.query(func.count(ImageModel.id)).filter(ImageModel.locked_by.isnot(None)).scalar() or 0
-        image_paths = session.query(ImageModel.local_path).all()
-        available_count = sum(
-            1
-            for (local_path,) in image_paths
-            if local_path and os.path.exists(local_path)
-        )
-
-        fingerprint = f"{max_img_id}_{img_count}_{available_count}_{ann_count}_{locked_count}_{include_missing}"
-        etag = f'W/"{hashlib.md5(fingerprint.encode()).hexdigest()}"'
-
+        etag = image_service.generate_images_etag(include_missing=include_missing)
         # 比对客户端传入的 If-None-Match 头部
         if_none_match = request.headers.get("if-none-match")
         if if_none_match and if_none_match == etag:
@@ -82,8 +67,6 @@ async def list_images(request: Request, response: Response, include_missing: boo
         response.headers["ETag"] = etag
     except Exception as fingerprint_err:
         print(f"Warning: Failed to generate fast ETag fingerprint: {fingerprint_err}")
-    finally:
-        db.Session.remove()
 
     return db.get_all_images(include_missing=include_missing)
 
@@ -156,53 +139,25 @@ async def process_image(req: ProcessRequest, request: Request):
     """
     config = get_config(request)
     db = get_db(request)
-
-    image_info = db.get_image_by_id(req.image_id)
-    if not image_info:
-        raise HTTPException(status_code=404, detail="Image not found")
-
-    local_path = image_info["local_path"]
+    from src.processor.image_service import ImageService
+    image_service = ImageService(config, db)
 
     try:
-        # 1. 加载图片
-        img = cv2.imread(local_path)
-        if img is None:
-            raise ValueError("Failed to read image file.")
-
-        # 2. 构建并执行预处理管道
-        pipeline = ImageProcessingPipeline.from_config_list(config, req.pipeline_configs, db=db)
-        processed_img = pipeline.execute(img)
-
-        # 物理过滤检测
-        if processed_img is None:
-            db.update_image_status(req.image_id, "discarded")
-            return {"status": "filtered", "message": "Image was filtered and moved to trash.", "processed_image_path": None}
-
-        # 3. 将处理后的图像存入输出目录
-        processed_dir = config.get("storage.processed_data_dir", "data/processed")
-        os.makedirs(processed_dir, exist_ok=True)
-
-        processed_filename = _processed_asset_filename(image_info)
-        processed_path = os.path.join(processed_dir, processed_filename)
-        cv2.imwrite(processed_path, processed_img)
-        processed_image_id = _register_processed_image_asset(db, processed_filename, processed_path)
-
-        # 4. 自动计算特征指纹并更新至数据库，完成去重资产沉淀
-        try:
-            from src.processor.data_cleaner import DuplicateDetectionProcessor
-            cleaner = DuplicateDetectionProcessor(config)
-            h_val = cleaner.compute_ahash(processed_img)
-            db.update_image_hash(req.image_id, h_val)
-            db.update_image_hash(processed_image_id, h_val)
-        except Exception as ex:
-            print(f"Error updating image hash fingerprint: {ex}")
-
+        res = image_service.process_image(req.image_id, req.pipeline_configs)
+        if res["status"] == "filtered":
+            return {
+                "status": "filtered",
+                "message": res["message"],
+                "processed_image_path": None,
+            }
         return {
             "status": "success",
-            "processed_image_path": processed_path,
-            "processed_image_id": processed_image_id,
-            "processed_filename": processed_filename,
+            "processed_image_path": res["processed_image_path"],
+            "processed_image_id": res["processed_image_id"],
+            "processed_filename": res["processed_filename"],
         }
+    except ValueError as val_err:
+        raise HTTPException(status_code=400, detail=str(val_err))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Image processing failed: {str(e)}")
 
@@ -406,81 +361,17 @@ async def get_image_tile(image_id: int, z: int, x: int, y: int, request: Request
     z: 缩放级别 (Zoom Level)。0 表示原图尺寸裁剪，1 表示原图缩小为 1/2 裁剪，2 表示缩小为 1/4...
     x, y: 瓦片的横纵格子索引。
     """
-    db = get_db(request)
-    image_info = db.get_image_by_id(image_id)
-    if not image_info or not os.path.exists(image_info["local_path"]):
-        raise HTTPException(status_code=404, detail="Image not found")
-
-    local_path = image_info["local_path"]
     config = get_config(request)
-    tile_size = int(config.get("processors.tile_pyramid.tile_size", 256))
-    max_size = int(config.get("processors.tile_cache.max_size", 1000))
-
-    from PIL import Image
-    import io
-    from src.processor.tile_cache import tile_cache_manager
-
-    cache_key = f"tile_{image_id}_{z}_{x}_{y}"
-    cached_data = tile_cache_manager.get(cache_key)
-    if cached_data is not None:
-        return StreamingResponse(io.BytesIO(cached_data), media_type="image/png")
+    db = get_db(request)
+    from src.processor.image_service import ImageService
+    image_service = ImageService(config, db)
 
     try:
-        # 惰性打开图像，Pillow 不会瞬间全量解码，降低内存尖峰
-        with Image.open(local_path) as img:
-            W, H = img.size
-
-            # 计算当前缩放级别 z 对应的原图像素区域坐标
-            scale = 2 ** z
-            src_x1 = x * tile_size * scale
-            src_y1 = y * tile_size * scale
-            src_x2 = (x + 1) * tile_size * scale
-            src_y2 = (y + 1) * tile_size * scale
-
-            # 边界过滤：如果不重叠，返回全透明瓦片
-            if src_x1 >= W or src_y1 >= H or src_x2 <= 0 or src_y2 <= 0:
-                empty_tile = Image.new("RGBA", (tile_size, tile_size), (0, 0, 0, 0))
-                buf = io.BytesIO()
-                empty_tile.save(buf, format="PNG")
-                tile_bytes = buf.getvalue()
-                tile_cache_manager.set(cache_key, tile_bytes, max_size)
-                buf.seek(0)
-                return StreamingResponse(buf, media_type="image/png")
-
-            crop_x1 = max(0, src_x1)
-            crop_y1 = max(0, src_y1)
-            crop_x2 = min(W, src_x2)
-            crop_y2 = min(H, src_y2)
-
-            cropped = img.crop((crop_x1, crop_y1, crop_x2, crop_y2))
-
-            # 计算裁剪图在瓦片中的缩放后大小
-            dest_w = int((crop_x2 - crop_x1) / scale)
-            dest_h = int((crop_y2 - crop_y1) / scale)
-
-            if dest_w <= 0 or dest_h <= 0:
-                empty_tile = Image.new("RGBA", (tile_size, tile_size), (0, 0, 0, 0))
-                buf = io.BytesIO()
-                empty_tile.save(buf, format="PNG")
-                tile_bytes = buf.getvalue()
-                tile_cache_manager.set(cache_key, tile_bytes, max_size)
-                buf.seek(0)
-                return StreamingResponse(buf, media_type="image/png")
-
-            resized = cropped.resize((dest_w, dest_h), Image.Resampling.BILINEAR)
-
-            # 创建完整瓦片，粘贴缩放后的图片，周围填充透明
-            tile = Image.new("RGBA", (tile_size, tile_size), (0, 0, 0, 0))
-            paste_x = int((crop_x1 - src_x1) / scale)
-            paste_y = int((crop_y1 - src_y1) / scale)
-            tile.paste(resized, (paste_x, paste_y))
-
-            buf = io.BytesIO()
-            tile.save(buf, format="PNG")
-            tile_bytes = buf.getvalue()
-            tile_cache_manager.set(cache_key, tile_bytes, max_size)
-            buf.seek(0)
-            return StreamingResponse(buf, media_type="image/png")
+        tile_bytes = image_service.get_image_tile(image_id, z, x, y)
+        import io
+        return StreamingResponse(io.BytesIO(tile_bytes), media_type="image/png")
+    except ValueError as val_err:
+        raise HTTPException(status_code=404, detail=str(val_err))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to generate image tile: {str(e)}")
 
@@ -499,38 +390,14 @@ async def process_image_step(req: ProcessStepRequest, request: Request):
     """
     config = get_config(request)
     db = get_db(request)
-
-    image_info = db.get_image_by_id(req.image_id)
-    if not image_info:
-        raise HTTPException(status_code=404, detail="Image not found")
-
-    local_path = image_info["local_path"]
+    from src.processor.image_service import ImageService
+    image_service = ImageService(config, db)
 
     try:
-        # 1. 加载图片
-        img = cv2.imread(local_path)
-        if img is None:
-            raise ValueError("Failed to read image file.")
-
-        # 2. 截断 pipeline 逻辑，只组装执行前 step_index + 1 个算子
-        truncated_configs = req.pipeline_configs[:req.step_index + 1]
-
-        # 3. 构建并执行预处理管道
-        pipeline = ImageProcessingPipeline.from_config_list(config, truncated_configs, db=db)
-        processed_img = pipeline.execute(img)
-
-        if processed_img is None:
-            return {"status": "filtered", "message": f"Image was filtered at step {req.step_index}.", "processed_image_path": None}
-
-        # 4. 存入临时调试输出目录，返回图像文件路径
-        processed_dir = config.get("storage.processed_data_dir", "data/processed")
-        os.makedirs(processed_dir, exist_ok=True)
-
-        step_filename = f"step_{req.step_index}_{image_info['filename']}"
-        processed_path = os.path.join(processed_dir, step_filename)
-        cv2.imwrite(processed_path, processed_img)
-
-        return {"status": "success", "processed_image_path": processed_path}
+        res = image_service.process_image_step(req.image_id, req.pipeline_configs, req.step_index)
+        return res
+    except ValueError as val_err:
+        raise HTTPException(status_code=404, detail=str(val_err))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Step processing failed: {str(e)}")
 

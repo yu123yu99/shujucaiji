@@ -536,9 +536,51 @@ if celery_app is not None:
             else:
                 raise ValueError(f"Unknown or unsupported fine-tuning task type: {task_type}")
 
+            # --- 自动模型归档与 Model Card 生成 ---
+            archive_enabled = bool(config.get("training.model_archive.enabled", True))
+            if archive_enabled and save_path and os.path.exists(save_path):
+                import shutil
+                archive_dir = os.path.abspath(config.get("training.model_archive.archive_dir", "data/models/archive"))
+                os.makedirs(archive_dir, exist_ok=True)
+
+                orig_onnx_path = None
+                onnx_suffix = None
+                for suffix in ("_quant.onnx", ".onnx"):
+                    candidate = save_path.replace(".pth", suffix)
+                    if os.path.exists(candidate):
+                        orig_onnx_path = candidate
+                        onnx_suffix = suffix
+                        break
+
+                dest_pth_path = os.path.join(archive_dir, f"finetuned_model_{task_id}.pth")
+                shutil.move(save_path, dest_pth_path)
+                save_path = dest_pth_path
+
+                dest_onnx_path = ""
+                if orig_onnx_path and onnx_suffix:
+                    dest_onnx_path = os.path.join(archive_dir, f"finetuned_model_{task_id}{onnx_suffix}")
+                    shutil.move(orig_onnx_path, dest_onnx_path)
+
+                model_card_path = os.path.join(archive_dir, f"model_card_{task_id}.json")
+                model_card_data = {
+                    "task_id": task_id,
+                    "task_type": task_type,
+                    "backbone": backbone,
+                    "metrics": {
+                        "val_accuracy": metrics_history[-1]["val_accuracy"] if metrics_history else 0.0,
+                        "loss": metrics_history[-1]["loss"] if metrics_history else 0.0
+                    },
+                    "save_path": dest_pth_path,
+                    "onnx_path": dest_onnx_path,
+                    "timestamp": time.time(),
+                    "created_at": time.strftime('%Y-%m-%d %H:%M:%S', time.localtime())
+                }
+                with open(model_card_path, "w", encoding="utf-8") as mcf:
+                    json.dump(model_card_data, mcf, ensure_ascii=False, indent=4)
+
             write_training_status({
                 "status": "completed",
-                "message": f"Celery training ({task_type}) completed successfully.",
+                "message": f"Celery training ({task_type}) completed successfully. Archived model version.",
                 "save_path": save_path,
                 "metrics_history": list(metrics_history)
             }, task_id=task_id)
@@ -550,7 +592,7 @@ if celery_app is not None:
                 "task_type": task_type,
                 "backbone": backbone,
                 "metrics_history": list(metrics_history),
-                "message": f"Celery 微调训练顺利完成。权重保存在: {save_path}",
+                "message": f"Celery 微调训练顺利完成。权重已归档保存在: {save_path}",
                 "save_path": save_path,
                 "completed_at": time.strftime('%Y-%m-%d %H:%M:%S', time.localtime())
             }

@@ -183,20 +183,137 @@ class SystemAutoHealer:
             return {"status": "SUCCESS", "message": "Successfully truncated SQLite WAL file"}
         except Exception as e:
             return {"status": "ERROR", "message": str(e)}
+    def heal_zombie_entity_locks(self) -> dict:
+        """强杀并释放数据库中超期的细粒度 3D BBox 协作标定锁"""
+        from src.db.models import EntityLockModel
+        lock_timeout = 35.0
+
+        healed_count = 0
+        try:
+            with self.db.session_scope() as session:
+                now = datetime.datetime.utcnow()
+                cutoff_time = now - datetime.timedelta(seconds=lock_timeout)
+
+                zombie_locks = session.query(EntityLockModel).filter(
+                    EntityLockModel.locked_at < cutoff_time
+                ).all()
+
+                healed_count = len(zombie_locks)
+                for lock_record in zombie_locks:
+                    session.delete(lock_record)
+
+            return {
+                "healed_count": healed_count,
+                "lock_timeout_seconds": lock_timeout,
+                "status": "SUCCESS"
+            }
+        except Exception as e:
+            return {
+                "healed_count": 0,
+                "lock_timeout_seconds": lock_timeout,
+                "status": f"ERROR: {str(e)}"
+            }
+
+    def heal_expired_model_archives(self) -> dict:
+        """根据版本控制策略物理清理超期的旧微调模型权重及 ONNX 导出包，防止磁盘撑爆"""
+        archive_enabled = bool(self.config.get("training.model_archive.enabled", True))
+        max_keep = int(self.config.get("training.model_archive.max_keep_versions", 3))
+        archive_dir = os.path.abspath(self.config.get("training.model_archive.archive_dir", "data/models/archive"))
+
+        if not archive_enabled or not os.path.exists(archive_dir):
+            return {"status": "DISABLED", "cleaned_count": 0}
+
+        cleaned_count = 0
+        deleted_versions = []
+        try:
+            import json
+            import glob
+            card_pattern = os.path.join(archive_dir, "model_card_*.json")
+            cards = []
+            for card_path in glob.glob(card_pattern):
+                try:
+                    with open(card_path, "r", encoding="utf-8") as f:
+                        meta = json.load(f)
+                        timestamp = float(meta.get("timestamp", 0.0) or os.path.getmtime(card_path))
+                        cards.append({
+                            "card_path": card_path,
+                            "timestamp": timestamp,
+                            "save_path": meta.get("save_path"),
+                            "onnx_path": meta.get("onnx_path"),
+                            "task_id": meta.get("task_id", "unknown")
+                        })
+                except Exception:
+                    pass
+
+            cards.sort(key=lambda x: x["timestamp"], reverse=True)
+
+            if len(cards) > max_keep:
+                expired_cards = cards[max_keep:]
+                for card in expired_cards:
+                    s_path = card["save_path"]
+                    if s_path:
+                        abs_s_path = os.path.abspath(s_path)
+                        if os.path.exists(abs_s_path):
+                            try:
+                                os.remove(abs_s_path)
+                                cleaned_count += 1
+                            except Exception:
+                                pass
+                    o_path = card["onnx_path"]
+                    if o_path:
+                        abs_o_path = os.path.abspath(o_path)
+                        if os.path.exists(abs_o_path):
+                            try:
+                                os.remove(abs_o_path)
+                                cleaned_count += 1
+                            except Exception:
+                                pass
+                    if os.path.exists(card["card_path"]):
+                        try:
+                            os.remove(card["card_path"])
+                            cleaned_count += 1
+                        except Exception:
+                            pass
+                    deleted_versions.append(card["task_id"])
+
+            return {
+                "status": "SUCCESS",
+                "cleaned_count": cleaned_count,
+                "deleted_versions": deleted_versions,
+                "total_versions_found": len(cards),
+                "max_keep_versions": max_keep
+            }
+        except Exception as e:
+            return {
+                "status": f"ERROR: {str(e)}",
+                "cleaned_count": 0,
+                "deleted_versions": []
+            }
 
     def run_all(self) -> dict:
         """运行完整的一键物理自愈并回收系统垃圾资源"""
         preview_results = self.heal_preview_cache()
         lock_results = self.heal_zombie_locks()
+        entity_lock_results = self.heal_zombie_entity_locks()
+        model_archive_results = self.heal_expired_model_archives()
         test_results = self.heal_test_residues()
         artifact_results = self.heal_developer_artifacts()
         wal_results = self.heal_sqlite_wal()
 
+        status_success = (
+            "ERROR" not in lock_results["status"]
+            and "ERROR" not in entity_lock_results["status"]
+            and "ERROR" not in model_archive_results["status"]
+            and "ERROR" not in wal_results["status"]
+        )
+
         return {
             "preview_cache": preview_results,
             "zombie_locks": lock_results,
+            "zombie_entity_locks": entity_lock_results,
+            "model_archives": model_archive_results,
             "test_residues": test_results,
             "developer_artifacts": artifact_results,
             "sqlite_wal": wal_results,
-            "status": "SUCCESS" if "ERROR" not in lock_results["status"] and "ERROR" not in wal_results["status"] else "PARTIAL_ERROR"
+            "status": "SUCCESS" if status_success else "PARTIAL_ERROR"
         }

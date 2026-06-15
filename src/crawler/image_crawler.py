@@ -16,6 +16,8 @@ from src.crawler.media_url_extractor import (
     unique_preserving_order,
 )
 from src.crawler.robots_policy import RobotsComplianceChecker
+from src.crawler.provenance import build_crawl_asset, summarize_crawl_assets
+from src.crawler.pagination import PaginationNavigator
 from src.security.http_client import SafeHttpClient, iter_content_limited, read_text_limited
 
 class GeneralImageCrawler(BaseCrawler):
@@ -39,6 +41,8 @@ class GeneralImageCrawler(BaseCrawler):
         self.browser_renderer = PlaywrightBrowserRenderer(self.config)
         self.max_html_bytes = int(self.config.get("crawler.security.max_html_bytes"))
         self.max_image_bytes = int(self.config.get("crawler.security.max_image_bytes"))
+        self._download_metadata_by_url = {}
+        self.max_images_to_download = int(self.config.get("crawler.max_images_to_download", 50))
         
         # 允许的图片扩展名，从全局配置动态读取，消除硬编码
         self.allowed_extensions = set(self.config.get("crawler.allowed_image_extensions", ['.jpg', '.jpeg', '.png', '.webp', '.bmp']))
@@ -74,26 +78,44 @@ class GeneralImageCrawler(BaseCrawler):
             save_dir = self.config.get("storage.raw_data_dir", "data/raw")
             
         os.makedirs(save_dir, exist_ok=True)
+        self._last_crawl_assets = []
         saved_paths = []
+        seen_media_urls = set()
         
-        # 1. 获取网页内容
-        html_content = self._fetch_html(url)
-        if not html_content:
-            return saved_paths
+        navigator = PaginationNavigator(
+            self.config,
+            self._fetch_html,
+            self.robots_checker,
+            self._delay_with_jitter,
+        )
 
-        # 2. 解析网页中的图片链接
-        img_urls = self._extract_image_urls(url, html_content)
-        
-        # 3. 下载并保存图片
-        for i, img_url in enumerate(img_urls):
-            # 遵守自适应抖动延迟配置，防止对目标服务器造成过大压力
-            if i > 0:
-                self._delay_with_jitter()
+        for page_url, html_content in navigator.iter_pages(url):
+            for img_url in self._extract_image_urls(page_url, html_content):
+                if img_url in seen_media_urls:
+                    continue
+                if len(seen_media_urls) >= self.max_images_to_download:
+                    break
+                if seen_media_urls:
+                    self._delay_with_jitter()
+                seen_media_urls.add(img_url)
                 
-            local_path = self._download_image(img_url, save_dir)
-            if local_path:
-                saved_paths.append(local_path)
+                local_path = self._download_image(img_url, save_dir)
+                if local_path:
+                    if local_path not in saved_paths:
+                        saved_paths.append(local_path)
+                    asset = build_crawl_asset(
+                        media_type="image",
+                        source_page_url=page_url,
+                        source_url=img_url,
+                        local_path=local_path,
+                        discovery_stage="static",
+                    )
+                    asset.update(self._download_metadata_by_url.get(img_url, {}))
+                    self._last_crawl_assets.append(asset)
+            if len(seen_media_urls) >= self.max_images_to_download:
+                break
                 
+        self._last_pagination_diagnostics = navigator.diagnostics()
         return saved_paths
 
     def _browser_fallback_enabled(self) -> bool:
@@ -114,12 +136,23 @@ class GeneralImageCrawler(BaseCrawler):
         ))
 
         saved_paths = []
+        self._last_crawl_assets = []
         for index, image_url in enumerate(unique_preserving_order(candidates)):
             if index > 0:
                 self._delay_with_jitter()
             local_path = self._download_image(image_url, save_dir)
             if local_path:
-                saved_paths.append(local_path)
+                if local_path not in saved_paths:
+                    saved_paths.append(local_path)
+                asset = build_crawl_asset(
+                    media_type="image",
+                    source_page_url=url,
+                    source_url=image_url,
+                    local_path=local_path,
+                    discovery_stage="browser",
+                )
+                asset.update(self._download_metadata_by_url.get(image_url, {}))
+                self._last_crawl_assets.append(asset)
         return saved_paths
 
     def crawl_with_diagnostics(self, url: str, save_dir: str = None) -> dict:
@@ -127,6 +160,7 @@ class GeneralImageCrawler(BaseCrawler):
         if not robots_result.get("allowed"):
             return {
                 "saved_paths": [],
+                "assets": [],
                 "diagnostics": {
                     "status": "blocked",
                     "stage": robots_result.get("stage", "robots"),
@@ -154,8 +188,20 @@ class GeneralImageCrawler(BaseCrawler):
             message = browser_error or "No downloadable image assets were found in the static page response."
             stage = "browser" if browser_error else "extract"
 
+        assets = list(getattr(self, "_last_crawl_assets", []))
+        pagination_diagnostics = getattr(
+            self,
+            "_last_pagination_diagnostics",
+            {
+                "pagination_enabled": False,
+                "pages_visited": 0,
+                "page_urls": [],
+                "pagination_blocked_count": 0,
+            },
+        )
         return {
             "saved_paths": saved_paths,
+            "assets": assets,
             "diagnostics": {
                 "status": status,
                 "stage": stage,
@@ -164,14 +210,89 @@ class GeneralImageCrawler(BaseCrawler):
                 "robots_url": robots_result.get("robots_url"),
                 "saved_count": len(saved_paths),
                 "browser_fallback_used": browser_fallback_used,
+                "duplicate_content_count": sum(
+                    1 for asset in assets if asset.get("duplicate_content")
+                ),
+                **pagination_diagnostics,
+                **summarize_crawl_assets(assets),
             },
         }
+
+    def _inject_cookies_into_headers(self, url: str, headers: dict):
+        cookies_list = []
+        parsed_url = urlparse(url)
+        domain = parsed_url.netloc
+
+        req_cookies = self.config.get("crawler.request_cookies")
+        if req_cookies:
+            if isinstance(req_cookies, dict):
+                for k, v in req_cookies.items():
+                    cookies_list.append(f"{k}={v}")
+            elif isinstance(req_cookies, list):
+                for c in req_cookies:
+                    if isinstance(c, dict) and "name" in c and "value" in c:
+                        cookies_list.append(f"{c['name']}={c['value']}")
+        else:
+            global_cookies = self.config.get("crawler.cookies", {})
+            matched_rules = []
+            for conf_domain, rules in global_cookies.items():
+                if domain == conf_domain or domain.endswith("." + conf_domain):
+                    matched_rules = rules
+                    break
+
+            if matched_rules and isinstance(matched_rules, list):
+                for c in matched_rules:
+                    if isinstance(c, dict) and "name" in c and "value" in c:
+                        cookies_list.append(f"{c['name']}={c['value']}")
+
+        if cookies_list:
+            headers["Cookie"] = "; ".join(cookies_list)
+
+    def _get_dom_filtered_soup_nodes(self, base_url: str, html: str, media_type: str) -> list:
+        soup = BeautifulSoup(html, 'html.parser')
+        parsed_url = urlparse(base_url)
+        domain = parsed_url.netloc
+
+        req_selectors = self.config.get("crawler.request_dom_selectors")
+        if req_selectors is not None:
+            selectors = req_selectors
+        else:
+            global_dom_filters = self.config.get("crawler.dom_filters", {})
+            matched_config = None
+            for conf_domain, rules in global_dom_filters.items():
+                if domain == conf_domain or domain.endswith("." + conf_domain):
+                    matched_config = rules
+                    break
+
+            if not matched_config:
+                matched_config = global_dom_filters.get("default", {})
+
+            if media_type == "image":
+                selectors = matched_config.get("image_selectors", [])
+            elif media_type == "video":
+                selectors = matched_config.get("video_selectors", [])
+
+        if not selectors:
+            return [soup]
+
+        matched_nodes = []
+        for selector in selectors:
+            elements = soup.select(selector)
+            if elements:
+                matched_nodes.extend(elements)
+
+        if not matched_nodes:
+            print(f"Warning: CSS Selectors {selectors} did not match any elements on {base_url}. Falling back to full page extraction.")
+            return [soup]
+
+        return matched_nodes
 
     def _fetch_html(self, url: str) -> str:
         import random
         for attempt in range(self.max_retries):
             try:
                 headers = self._get_random_headers()
+                self._inject_cookies_into_headers(url, headers)
                 proxies = self._get_random_proxy()
                 response = self.http_client.get(
                     url,
@@ -200,24 +321,16 @@ class GeneralImageCrawler(BaseCrawler):
         return ""
 
     def _extract_image_urls(self, base_url: str, html: str) -> List[str]:
-        soup = BeautifulSoup(html, 'html.parser')
+        nodes = self._get_dom_filtered_soup_nodes(base_url, html, "image")
         img_urls = set()
-        
-        for img in soup.find_all('img'):
-            # 处理可能的各种图片链接属性
+
+        def process_img_node(img):
             src = img.get('src') or img.get('data-src') or img.get('data-original-src')
-            if not src:
-                continue
-                
-            # 转换为绝对路径
-            full_url = urljoin(base_url, src)
-            
-            # 过滤只保留合规的 HTTP(S) 链接
-            parsed = urlparse(full_url)
-            if parsed.scheme in ('http', 'https'):
-                img_urls.add(full_url)
-                
-        for img in soup.find_all('img'):
+            if src:
+                full_url = urljoin(base_url, src)
+                parsed = urlparse(full_url)
+                if parsed.scheme in ('http', 'https'):
+                    img_urls.add(full_url)
             for url in collect_attr_urls(base_url, img, ("data-lazy-src",)):
                 img_urls.add(url)
             for url in collect_srcset_urls(
@@ -227,20 +340,20 @@ class GeneralImageCrawler(BaseCrawler):
             ):
                 img_urls.add(url)
 
-        for source in soup.find_all('source'):
+        def process_source_node(source):
             for url in collect_attr_urls(base_url, source, ("src", "data-src")):
                 img_urls.add(url)
             for url in collect_srcset_urls(base_url, source, ("srcset", "data-srcset")):
                 img_urls.add(url)
 
-        for meta in soup.find_all('meta'):
+        def process_meta_node(meta):
             key = (meta.get("property") or meta.get("name") or "").lower()
             if key in {"og:image", "og:image:url", "og:image:secure_url", "twitter:image"}:
                 url = to_http_url(base_url, meta.get("content"))
                 if url:
                     img_urls.add(url)
 
-        for link in soup.find_all('link'):
+        def process_link_node(link):
             rel = link.get("rel") or []
             rel_values = {str(value).lower() for value in (rel if isinstance(rel, list) else [rel])}
             if "image_src" in rel_values:
@@ -248,7 +361,27 @@ class GeneralImageCrawler(BaseCrawler):
                 if url:
                     img_urls.add(url)
 
+        for node in nodes:
+            if node.name == 'img':
+                process_img_node(node)
+            elif node.name == 'source':
+                process_source_node(node)
+            elif node.name == 'meta':
+                process_meta_node(node)
+            elif node.name == 'link':
+                process_link_node(node)
+            else:
+                for img in node.find_all('img'):
+                    process_img_node(img)
+                for source in node.find_all('source'):
+                    process_source_node(source)
+                for meta in node.find_all('meta'):
+                    process_meta_node(meta)
+                for link in node.find_all('link'):
+                    process_link_node(link)
+
         return unique_preserving_order(img_urls)
+
 
     def _download_image(self, img_url: str, save_dir: str) -> str:
         import random
@@ -365,7 +498,15 @@ class GeneralImageCrawler(BaseCrawler):
                                     return ""
                         except Exception:
                             pass
-                            
+
+                    # 4. 前置数据质量初筛：尺寸、宽高比、模糊度、纯色图(信息熵)
+                    if not self._check_image_quality(local_path):
+                        response.close()
+                        if os.path.exists(local_path):
+                            os.remove(local_path)
+                        print(f"[Crawler Quality Filter] 图像前置质量检测未通过，已物理清除坏样本: {img_url}")
+                        return ""
+
                     response.close()
                     return local_path
             except (requests.RequestException, ValueError):
@@ -381,3 +522,64 @@ class GeneralImageCrawler(BaseCrawler):
             except OSError:
                 pass
         return ""
+
+    def _check_image_quality(self, local_path: str) -> bool:
+        """
+        前置图像质量初筛过滤。
+        校验几何大小、长宽比异常、拉普拉斯清晰度、Shannon 信息熵，防止磁盘爆满及低质量数据污染。
+        """
+        enabled = self.config.get("crawler.quality_filter.enabled")
+        if enabled is not None:
+            if isinstance(enabled, bool):
+                if not enabled:
+                    return True
+            elif str(enabled).strip().lower() in ("0", "false", "no", "off"):
+                return True
+
+        import cv2
+        import numpy as np
+        try:
+            img = cv2.imread(local_path)
+            if img is None:
+                return False
+
+            h, w = img.shape[:2]
+
+            # 1. 尺寸过滤
+            min_width = int(self.config.get("crawler.quality_filter.min_width", 100))
+            min_height = int(self.config.get("crawler.quality_filter.min_height", 100))
+            if w < min_width or h < min_height:
+                print(f"[Quality Filter] Image size too small: {w}x{h} (min required: {min_width}x{min_height})")
+                return False
+
+            # 2. 宽高比异常过滤 (过扁或过窄)
+            max_aspect_ratio = float(self.config.get("crawler.quality_filter.max_aspect_ratio", 5.0))
+            aspect_ratio = w / h
+            if aspect_ratio > max_aspect_ratio or (1.0 / aspect_ratio) > max_aspect_ratio:
+                print(f"[Quality Filter] Extreme aspect ratio: {aspect_ratio:.2f} (max allowed aspect ratio: {max_aspect_ratio})")
+                return False
+
+            # 转换为灰度图以进行清晰度和纯色检测
+            gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+
+            # 3. 模糊度过滤 (Laplacian Variance)
+            blur_threshold = float(self.config.get("crawler.quality_filter.blur_threshold", 50.0))
+            laplacian_var = cv2.Laplacian(gray, cv2.CV_64F).var()
+            if laplacian_var < blur_threshold:
+                print(f"[Quality Filter] Image too blurry: Laplacian variance {laplacian_var:.2f} < threshold {blur_threshold}")
+                return False
+
+            # 4. 纯色图过滤 (Shannon Entropy)
+            entropy_threshold = float(self.config.get("crawler.quality_filter.entropy_threshold", 2.0))
+            hist = cv2.calcHist([gray], [0], None, [256], [0, 256])
+            hist = hist.ravel() / hist.sum()
+            hist = hist[hist > 0]
+            entropy = -np.sum(hist * np.log2(hist))
+            if entropy < entropy_threshold:
+                print(f"[Quality Filter] Low entropy (solid color): entropy {entropy:.2f} < threshold {entropy_threshold}")
+                return False
+
+            return True
+        except Exception as e:
+            print(f"[Quality Filter] Error checking image quality: {e}")
+            return False

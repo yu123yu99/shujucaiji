@@ -89,10 +89,26 @@ crawler:
   video_download_chunk_size: 1048576
   browser_fallback:
     enabled: false
+    stealth_mode: true
     scroll_pause_ms: 250
     scroll_steps: 3
     timeout_ms: 15000
     wait_until: networkidle
+  cookies: {}
+  dom_filters:
+    default:
+      image_selectors: []
+      video_selectors: []
+  quality_filter:
+    enabled: true
+    min_width: 100
+    min_height: 100
+    max_aspect_ratio: 5.0
+    blur_threshold: 50.0
+    entropy_threshold: 2.0
+  provenance_manifest_subdir: "crawl_manifests"
+video_processing:
+  default_scene_threshold: 0.5
 data_augmentation:
   blur_kernel_choices:
   - 3
@@ -585,3 +601,7 @@ training:
   task_watchdog_timeout_seconds: 45.0
   yolo_imgsz: 640
   yolo_workers: 0
+  model_archive:
+    enabled: true
+    max_keep_versions: 3
+    archive_dir: "data/models/archive"

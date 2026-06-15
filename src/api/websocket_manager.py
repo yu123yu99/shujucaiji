@@ -8,9 +8,12 @@ WebSocketConnectionManager (多人实时标定协作锁秒级强推通知网关)
 from fastapi import WebSocket
 from typing import List, Dict, Any
 import json
-
 import time
-from src.config.redis_client import get_redis_client
+import datetime
+from src.config.redis_client import get_redis_client, is_physical_redis_connected
+from src.config.config_manager import ConfigManager
+from src.db.db_manager import DBManager
+from src.db.models import EntityLockModel
 
 class WebSocketConnectionManager:
     """
@@ -85,13 +88,13 @@ class WebSocketConnectionManager:
     def try_acquire_entity_lock(self, image_id: int, box_id: str, username: str, websocket: WebSocket) -> tuple:
         """
         尝试抢占 3D BBox 细粒度实体锁。
-        支持 Redis 分布式租约锁（Lease Lock）与本地单机内存字典降级。
+        支持 Redis 分布式租约锁（Lease Lock），若 Redis 离线则降级为数据库 EntityLockModel 锁，最后 fallback 到本地内存锁。
         """
         redis_client = get_redis_client()
         lock_key = f"lock:image:{image_id}:box:{box_id}"
 
         # 1. 优先使用 Redis 行级分布式租约锁 (TTL 30秒)
-        if redis_client is not None:
+        if is_physical_redis_connected():
             try:
                 # 尝试设置锁，若不存在 (nx=True) 或者是自己已经持有该锁，则设置成功
                 current_owner = redis_client.get(lock_key)
@@ -112,9 +115,45 @@ class WebSocketConnectionManager:
                         owner_str = owner.decode('utf-8') if owner else username
                         return False, owner_str
             except Exception as e:
-                print(f"[WebSocket Lock] Redis distributed lock error: {e}. Falling back to memory lock.")
+                print(f"[WebSocket Lock] Redis distributed lock error: {e}. Falling back to database lock.")
 
-        # 2. 降级自愈使用内存行级锁
+        # 2. 降级为数据库分布式协同锁 (适用于集群多节点)
+        try:
+            config = ConfigManager()
+            db = DBManager(config)
+            with db.session_scope() as session:
+                now = datetime.datetime.utcnow()
+                lock_record = session.query(EntityLockModel).filter(
+                    EntityLockModel.image_id == image_id,
+                    EntityLockModel.box_id == box_id
+                ).first()
+
+                if lock_record:
+                    if lock_record.locked_by == username:
+                        # 续租
+                        lock_record.locked_at = now
+                        return True, username
+                    else:
+                        # 超时判定 (30秒)
+                        if (now - lock_record.locked_at).total_seconds() > 30.0:
+                            lock_record.locked_by = username
+                            lock_record.locked_at = now
+                            return True, username
+                        return False, lock_record.locked_by
+                else:
+                    # 插入锁
+                    new_lock = EntityLockModel(
+                        image_id=image_id,
+                        box_id=box_id,
+                        locked_by=username,
+                        locked_at=now
+                    )
+                    session.add(new_lock)
+                    return True, username
+        except Exception as db_lock_err:
+            print(f"[WebSocket Lock] Database backup lock error: {db_lock_err}. Falling back to memory lock.")
+
+        # 3. 降级自愈使用内存行级锁
         key = (image_id, box_id)
         if key in self.entity_locks:
             lock_info = self.entity_locks[key]
@@ -148,7 +187,7 @@ class WebSocketConnectionManager:
         lock_key = f"lock:image:{image_id}:box:{box_id}"
 
         # 1. 优先释放 Redis 锁
-        if redis_client is not None:
+        if is_physical_redis_connected():
             try:
                 owner = redis_client.get(lock_key)
                 if owner and owner.decode('utf-8') == username:
@@ -156,7 +195,22 @@ class WebSocketConnectionManager:
             except Exception as e:
                 print(f"[WebSocket Lock] Redis delete lock error: {e}")
 
-        # 2. 释放内存锁
+        # 2. 降级释放数据库锁
+        try:
+            config = ConfigManager()
+            db = DBManager(config)
+            with db.session_scope() as session:
+                lock_record = session.query(EntityLockModel).filter(
+                    EntityLockModel.image_id == image_id,
+                    EntityLockModel.box_id == box_id,
+                    EntityLockModel.locked_by == username
+                ).first()
+                if lock_record:
+                    session.delete(lock_record)
+        except Exception as db_lock_err:
+            print(f"[WebSocket Lock] Database release lock error: {db_lock_err}")
+
+        # 3. 释放内存锁
         key = (image_id, box_id)
         if key in self.entity_locks:
             if self.entity_locks[key]["username"] == username:
@@ -170,10 +224,17 @@ class WebSocketConnectionManager:
             if lock_info["websocket"] == websocket:
                 keys_to_delete.append((key, lock_info["username"]))
 
+        # B. 释放内存锁
+        for key_tuple, _ in keys_to_delete:
+            if key_tuple in self.entity_locks:
+                del self.entity_locks[key_tuple]
+
+        # C. 顺带清理 Redis
+        redis_client = get_redis_client()
+        redis_connected = is_physical_redis_connected()
+
         for (image_id, box_id), username in keys_to_delete:
-            # 顺带清理 Redis
-            redis_client = get_redis_client()
-            if redis_client is not None:
+            if redis_connected:
                 try:
                     lock_key = f"lock:image:{image_id}:box:{box_id}"
                     owner = redis_client.get(lock_key)
@@ -182,6 +243,19 @@ class WebSocketConnectionManager:
                 except Exception:
                     pass
 
-            key_tuple = (image_id, box_id)
-            if key_tuple in self.entity_locks:
-                del self.entity_locks[key_tuple]
+        # D. 顺带清理数据库锁
+        if keys_to_delete:
+            try:
+                config = ConfigManager()
+                db = DBManager(config)
+                with db.session_scope() as session:
+                    for (image_id, box_id), username in keys_to_delete:
+                        lock_record = session.query(EntityLockModel).filter(
+                            EntityLockModel.image_id == image_id,
+                            EntityLockModel.box_id == box_id,
+                            EntityLockModel.locked_by == username
+                        ).first()
+                        if lock_record:
+                            session.delete(lock_record)
+            except Exception as db_lock_err:
+                print(f"[WebSocket Lock] Database batch release lock error: {db_lock_err}")

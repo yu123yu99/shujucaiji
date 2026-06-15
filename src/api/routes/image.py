@@ -803,3 +803,125 @@ async def get_image_calibration_endpoint(
         return {"status": "success", "calibration": global_calib}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to fetch calibration: {str(e)}")
+
+from fastapi import BackgroundTasks
+
+class ActiveLearningReEvaluateRequest(BaseModel):
+    model_source: str
+    task_type: str
+    model_path: Optional[str] = None
+    backbone: Optional[str] = None
+
+# 后台任务处理状态
+re_evaluate_status = {
+    "status": "idle",
+    "processed": 0,
+    "total": 0,
+    "message": "System is idle."
+}
+
+def run_active_learning_reevaluate_task(config, db, req: ActiveLearningReEvaluateRequest):
+    global re_evaluate_status
+    re_evaluate_status["status"] = "processing"
+    re_evaluate_status["message"] = "Starting batch active learning re-evaluation..."
+    
+    try:
+        all_images = db.get_all_images()
+        unlabeled_images = [img for img in all_images if img["status"] == "unlabeled"]
+        re_evaluate_status["total"] = len(unlabeled_images)
+        re_evaluate_status["processed"] = 0
+        
+        if not unlabeled_images:
+            re_evaluate_status["status"] = "completed"
+            re_evaluate_status["message"] = "No unlabeled images found."
+            return
+            
+        from src.inference.onnx_adapter import ONNXModelAdapter
+        from src.inference.pytorch_adapter import PyTorchModelAdapter
+        from src.trainer.active_evaluator import evaluate_image_active_learning_score
+        from src.config.annotation_tasks import get_prelabel_prediction_mode, PREDICTION_CLASSIFICATION, PREDICTION_DETECTION
+        
+        if req.model_source == 'onnx':
+            if not req.model_path:
+                raise ValueError("model_path is required for ONNX inference.")
+            adapter = ONNXModelAdapter(config, req.model_path, model_type=req.task_type)
+        elif req.model_source == 'pytorch':
+            if not req.model_path:
+                raise ValueError("model_path is required for PyTorch inference.")
+            adapter = PyTorchModelAdapter(config, model_path=req.model_path, backbone=req.backbone, model_type=req.task_type)
+        else:
+            raise ValueError(f"Unsupported model source: {req.model_source}")
+            
+        prediction_mode = get_prelabel_prediction_mode(req.task_type)
+        
+        for idx, img_info in enumerate(unlabeled_images):
+            img_id = img_info["id"]
+            img_path = img_info["local_path"]
+            
+            try:
+                uncertainty = 0.0
+                if prediction_mode == PREDICTION_CLASSIFICATION:
+                    pred = adapter.predict_classification(img_path)
+                    conf = pred.get("confidence", 0.0)
+                    uncertainty = evaluate_image_active_learning_score('classification', [{"confidence": conf}])
+                elif prediction_mode == PREDICTION_DETECTION:
+                    pred_list = adapter.predict_detection(img_path)
+                    uncertainty = evaluate_image_active_learning_score('detection', pred_list)
+                
+                db.update_image_uncertainty(img_id, uncertainty)
+            except Exception as inner_exc:
+                print(f"Error evaluating image {img_id}: {inner_exc}")
+                
+            re_evaluate_status["processed"] = idx + 1
+            re_evaluate_status["message"] = f"Processed {idx + 1}/{len(unlabeled_images)} images."
+            
+        re_evaluate_status["status"] = "completed"
+        re_evaluate_status["message"] = f"Re-evaluation completed. Processed {len(unlabeled_images)} images."
+    except Exception as e:
+        re_evaluate_status["status"] = "failed"
+        re_evaluate_status["message"] = f"Re-evaluation failed: {str(e)}"
+
+@router.post("/images/active-learning/re-evaluate", dependencies=[Depends(common_rate_limiter)])
+async def active_learning_reevaluate_endpoint(req: ActiveLearningReEvaluateRequest, request: Request, background_tasks: BackgroundTasks):
+    """
+    主动学习批量重新评估接口。
+    在后台启动任务，使用指定的模型重新计算并更新所有 unlabeled 图像的 uncertainty_score，重新洗牌推荐队列。
+    """
+    config = get_config(request)
+    db = get_db(request)
+    
+    # 支持 onnx 和 pytorch 本地模型
+    if req.model_source not in {"onnx", "pytorch"}:
+        raise HTTPException(status_code=400, detail="Only 'onnx' and 'pytorch' model sources are supported for local re-evaluation.")
+        
+    if not req.model_path:
+        raise HTTPException(status_code=400, detail="model_path is required.")
+        
+    # 安全性沙箱校验，防御路径穿越任意文件读取攻击
+    try:
+        from src.security.path_policy import resolve_path_inside
+        resolve_path_inside(
+            req.model_path,
+            [config.get("storage.model_dir")],
+            must_exist=True,
+            allowed_extensions=config.get("storage.upload.allowed_model_extensions"),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+        
+    if re_evaluate_status["status"] == "processing":
+        raise HTTPException(status_code=400, detail="Another active learning re-evaluation task is already running.")
+        
+    background_tasks.add_task(run_active_learning_reevaluate_task, config, db, req)
+    return {
+        "status": "success",
+        "message": "Batch active learning re-evaluation task started in background."
+    }
+
+@router.get("/images/active-learning/re-evaluate/status")
+async def get_active_learning_reevaluate_status():
+    """
+    获取后台重新评估任务的当前状态与进度
+    """
+    return re_evaluate_status
+

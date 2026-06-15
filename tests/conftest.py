@@ -89,12 +89,32 @@ import copy
 
 @pytest.fixture(scope="function", autouse=True)
 def isolate_config_per_test():
-    """在每个测试用例执行前后，物理备份并恢复 ConfigManager 单例的内存配置，防止测试用例之间相互污染"""
+    """在每个测试用例执行前后，物理备份并恢复 ConfigManager 单例的内存配置与 FastAPI app.state 状态，防止测试用例之间相互污染"""
     from src.config.config_manager import ConfigManager
+    from main import app
     cfg = ConfigManager()
     backup_config = copy.deepcopy(cfg._config)
+    
+    # 备份全局 app.state 中的 config 和 db
+    has_app_config = hasattr(app.state, "config")
+    has_app_db = hasattr(app.state, "db")
+    backup_app_config = app.state.config if has_app_config else None
+    backup_app_db = app.state.db if has_app_db else None
+    
     yield
+    
     cfg._config = backup_config
+    
+    # 恢复全局 app.state 中的 config 和 db，防止其他测试用例的覆盖泄露到当前用例
+    if has_app_config:
+        app.state.config = backup_app_config
+    elif hasattr(app.state, "config"):
+        delattr(app.state, "config")
+        
+    if has_app_db:
+        app.state.db = backup_app_db
+    elif hasattr(app.state, "db"):
+        delattr(app.state, "db")
 
 @pytest.fixture(scope="function", autouse=True)
 def isolate_training_dispatcher_queue():

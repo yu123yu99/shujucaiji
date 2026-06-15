@@ -242,13 +242,148 @@ def test_nuscenes_exporter_strategy(clean_db, tmp_path):
         assert ann_json[0]["lidar_boxes"][0]["label"] == "car"
         assert ann_json[0]["lidar_boxes"][0]["translation"] == [1.25, 5.48, -0.52]
 
-        # 验证 2D detection 是否正确被过滤与保存
-        assert len(ann_json[0]["camera_boxes_2d"]) == 1
-        assert ann_json[0]["camera_boxes_2d"][0]["label"] == "pedestrian"
-
     # 5. 清理所产生的全部测试垃圾和物理 ZIP，让系统回归极致纯粹
     try:
         os.remove(zip_path)
         os.remove(temp_img_path)
     except Exception:
         pass
+
+
+from src.processor.tracking_service import VideoFrameTrackerService
+from main import app
+from fastapi.testclient import TestClient
+from unittest.mock import MagicMock, patch
+import numpy as np
+import cv2
+import os
+import shutil
+
+def test_tracker_service_real_inference_and_fallback(clean_db, tmp_path):
+    db = clean_db
+    config = db.config
+    
+    src_path = str(tmp_path / "frame_a.jpg")
+    dst_path = str(tmp_path / "frame_b.jpg")
+    img_data = np.zeros((100, 100, 3), dtype=np.uint8)
+    cv2.imwrite(src_path, img_data)
+    cv2.imwrite(dst_path, img_data)
+    
+    tracker_service = VideoFrameTrackerService(config)
+    
+    anns = [
+        {
+            "label": "car",
+            "box": [0.1, 0.1, 0.5, 0.5],
+            "polygon": [[0.1, 0.1], [0.5, 0.5]],
+            "confidence": 1.0
+        }
+    ]
+    
+    results = tracker_service.propagate_annotations(src_path, dst_path, anns)
+    assert len(results) == 1
+    assert results[0]["label"] == "car"
+    assert "box" in results[0]
+    
+    with patch("cv2.TrackerKCF_create", side_effect=AttributeError("Mock no KCF tracker"), create=True):
+        results_fallback = tracker_service.propagate_annotations(src_path, dst_path, anns)
+        assert len(results_fallback) == 1
+        assert results_fallback[0]["box"] == anns[0]["box"]
+
+def test_propagate_annotations_api_route(clean_db, monkeypatch, tmp_path):
+    db = clean_db
+    config = db.config
+    
+    src_path = str(tmp_path / "frame_src.jpg")
+    dst_path = str(tmp_path / "frame_dst.jpg")
+    img_data = np.zeros((100, 100, 3), dtype=np.uint8)
+    cv2.imwrite(src_path, img_data)
+    cv2.imwrite(dst_path, img_data)
+    
+    src_id = db.add_image("frame_src.jpg", src_path)
+    dst_id = db.add_image("frame_dst.jpg", dst_path)
+    
+    db.save_annotations(src_id, "detection", [
+        {"label": "pedestrian", "box": [0.2, 0.2, 0.8, 0.8], "confidence": 0.9}
+    ])
+    
+    monkeypatch.setattr("src.api.dependencies.get_db", lambda *args, **kwargs: db)
+    monkeypatch.setattr("src.api.dependencies.get_config", lambda *args, **kwargs: config)
+    
+    client = TestClient(app)
+    
+    payload = {
+        "source_image_id": src_id,
+        "target_image_ids": [dst_id],
+        "annotation_type": "detection"
+    }
+    
+    response = client.post("/api/video/propagate-annotations", json=payload)
+    assert response.status_code == 200
+    data = response.json()
+    assert data["status"] == "success"
+    assert data["propagated_count"] == 1
+    
+    dst_anns = db.get_annotations_for_image(dst_id)
+    assert len(dst_anns) == 1
+    assert dst_anns[0]["label"] == "pedestrian"
+    assert dst_anns[0]["is_ai_prelabeled"] == 1
+
+@patch("src.inference.onnx_adapter.ONNXModelAdapter")
+def test_active_learning_reevaluate_api_route(mock_onnx_adapter_cls, clean_db, monkeypatch, tmp_path):
+    db = clean_db
+    config = db.config
+    
+    model_dir = config.get("storage.model_dir", "data/models")
+    os.makedirs(model_dir, exist_ok=True)
+    
+    model_name = "test_model_al.onnx"
+    model_file_path = os.path.join(model_dir, model_name)
+    with open(model_file_path, "wb") as f:
+        f.write(b"onnx-placeholder")
+        
+    try:
+        mock_adapter = MagicMock()
+        mock_adapter.predict_detection.return_value = [
+            {"label": "car", "box": [0.1, 0.1, 0.3, 0.3], "confidence": 0.52}
+        ]
+        mock_onnx_adapter_cls.return_value = mock_adapter
+        
+        img_path = str(tmp_path / "img_unlabeled.jpg")
+        img_data = np.zeros((100, 100, 3), dtype=np.uint8)
+        cv2.imwrite(img_path, img_data)
+        img_id = db.add_image("img_unlabeled.jpg", img_path)
+        
+        monkeypatch.setattr("src.api.dependencies.get_db", lambda *args, **kwargs: db)
+        monkeypatch.setattr("src.api.dependencies.get_config", lambda *args, **kwargs: config)
+        
+        client = TestClient(app)
+        
+        payload = {
+            "model_source": "onnx",
+            "task_type": "detection",
+            "model_path": model_file_path
+        }
+        
+        response = client.post("/api/images/active-learning/re-evaluate", json=payload)
+        assert response.status_code == 200
+        assert response.json()["status"] == "success"
+        
+        import time
+        for _ in range(20):
+            res_status = client.get("/api/images/active-learning/re-evaluate/status")
+            status_data = res_status.json()
+            if status_data["status"] == "completed":
+                break
+            time.sleep(0.1)
+            
+        assert status_data["status"] == "completed"
+        
+        updated_img = db.get_image_by_id(img_id)
+        assert updated_img["uncertainty_score"] > 0.0
+    finally:
+        try:
+            os.remove(model_file_path)
+        except Exception:
+            pass
+

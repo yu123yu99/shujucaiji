@@ -592,3 +592,78 @@ async def import_frames_sse(task_id: str):
             await asyncio.sleep(0.5)
 
     return StreamingResponse(event_generator(), media_type="text/event-stream")
+
+class PropagateAnnotationsRequest(BaseModel):
+    source_image_id: int
+    target_image_ids: List[int]
+    annotation_type: Optional[str] = "detection"
+
+@router.post("/video/propagate-annotations", dependencies=[Depends(common_rate_limiter)])
+async def propagate_annotations_endpoint(req: PropagateAnnotationsRequest, request: Request):
+    """
+    跨帧标注追踪传播接口。
+    沿时序链（例如 frame1 -> frame2 -> frame3）级联追踪目标检测框，并自动保存到对应目标帧。
+    若 OpenCV Tracker 缺失，将自动降级为拷贝平移。
+    """
+    config = get_config(request)
+    db = get_db(request)
+
+    src_img_info = db.get_image_by_id(req.source_image_id)
+    if not src_img_info:
+        raise HTTPException(status_code=404, detail="Source image frame not found.")
+
+    # 查找源帧上已有的标注
+    src_anns = db.get_annotations_for_image(req.source_image_id)
+    target_type = req.annotation_type or "detection"
+    valid_src_anns = [
+        ann for ann in src_anns 
+        if ann.get("annotation_type") == target_type
+    ]
+    if not valid_src_anns:
+        return {
+            "status": "success",
+            "message": "No annotations found to propagate on the source frame.",
+            "propagated_count": 0
+        }
+
+    from src.processor.tracking_service import VideoFrameTrackerService
+    tracker_service = VideoFrameTrackerService(config)
+
+    propagated_count = 0
+    current_img_path = src_img_info["local_path"]
+    current_anns = valid_src_anns
+
+    for dst_id in req.target_image_ids:
+        dst_img_info = db.get_image_by_id(dst_id)
+        if not dst_img_info:
+            continue
+        dst_img_path = dst_img_info["local_path"]
+
+        # 执行追踪传播
+        tracked_anns = tracker_service.propagate_annotations(current_img_path, dst_img_path, current_anns)
+        
+        if tracked_anns:
+            save_list = []
+            for ann in tracked_anns:
+                item = {
+                    "label": ann.get("label"),
+                    "box": ann.get("box"),
+                    "polygon": ann.get("polygon"),
+                    "confidence": ann.get("confidence", 1.0),
+                    "is_ai": True
+                }
+                save_list.append(item)
+            
+            db.save_annotations(dst_id, target_type, save_list)
+            propagated_count += 1
+
+            # 沿时序链继续往下传播
+            current_img_path = dst_img_path
+            current_anns = tracked_anns
+
+    return {
+        "status": "success",
+        "message": f"Successfully propagated annotations to {propagated_count} frames.",
+        "propagated_count": propagated_count
+    }
+

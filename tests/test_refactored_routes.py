@@ -17,12 +17,14 @@ src.processor.cleanup_worker.start_cleanup_worker = MagicMock()
 
 # 2. 内存热注入干预 ConfigManager 单例，强行将导入 main.py 时的 DB 重定向为测试库并熔断清理机制
 from src.config.config_manager import ConfigManager
+import copy
+cfg = ConfigManager()
+backup_module_config = copy.deepcopy(cfg._config)
+
 TEST_TEMP_ROOT = os.path.abspath(os.path.join(".tmp", "pytest"))
 os.makedirs(TEST_TEMP_ROOT, exist_ok=True)
 TEST_DATA_DIR = os.path.join(TEST_TEMP_ROOT, f"refactored_routes_{uuid.uuid4().hex}")
 os.makedirs(TEST_DATA_DIR, exist_ok=True)
-
-cfg = ConfigManager()
 cfg.set("database.db_type", "sqlite")
 cfg.set("database.sqlite_path", os.path.join(TEST_DATA_DIR, "test_route_database.db"))
 cfg.set("database.journal_mode", "OFF")
@@ -75,6 +77,8 @@ def setup_test_environment():
         shutil.rmtree(TEST_DATA_DIR, ignore_errors=True)
     except Exception:
         pass
+    # 彻底恢复全局 ConfigManager 单例的配置，防止跨模块状态污染
+    cfg._config = backup_module_config
 
 @pytest.fixture
 def client():

@@ -32,6 +32,9 @@ class _FakeDB:
     def get_all_images(self):
         return []
 
+    def list_assets(self, *, modality=None, status=None, limit, offset, workspace_id=None):
+        return {"items": [], "total": 0}
+
     def get_all_celery_workers(self):
         return []
 
@@ -92,6 +95,39 @@ def test_cleanup_does_not_remove_developer_artifacts_unless_enabled(tmp_path, mo
 
     assert protected_test_dir.exists()
     assert protected_data_dir.exists()
+
+
+def test_cleanup_preserves_registered_generic_asset_files(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    raw_dir = tmp_path / "data" / "raw"
+    raw_dir.mkdir(parents=True)
+    registered_asset = raw_dir / "registered-text.txt"
+    registered_asset.write_text("training sample", encoding="utf-8")
+    old_time = time.time() - 1000
+    os.utime(registered_asset, (old_time, old_time))
+
+    class _GenericAssetDB(_FakeDB):
+        def list_assets(
+            self,
+            *,
+            modality=None,
+            status=None,
+            limit,
+            offset,
+            workspace_id=None,
+        ):
+            items = [{"asset_id": "asset_text", "uri": str(registered_asset)}]
+            return {"items": items[offset : offset + limit], "total": len(items)}
+
+    values = _base_cleanup_values(tmp_path, developer_artifacts_enabled=False)
+    values["assets.export_page_size"] = 100
+
+    from src.processor.cleanup_worker import do_cleanup
+
+    cleaned_count = do_cleanup(_FakeConfig(values), db=_GenericAssetDB())
+
+    assert cleaned_count == 0
+    assert registered_asset.exists()
 
 
 def test_cleanup_removes_enabled_cache_artifacts_without_touching_excluded_dirs(tmp_path, monkeypatch):

@@ -187,14 +187,14 @@ exit /b 0
 netstat -ano | findstr ":6379" >nul
 if %errorlevel% neq 0 exit /b 0
 
-powershell -NoProfile -ExecutionPolicy Bypass -Command "if (Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'python*' -and $_.CommandLine -match '-m celery' -and $_.CommandLine -match 'src.trainer.celery_app.celery_app' }) { exit 0 } else { exit 1 }" >nul 2>nul
+powershell -NoProfile -ExecutionPolicy Bypass -Command "if (Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'python*' -and $_.CommandLine -match '-m celery' -and $_.CommandLine -match 'src.runtime.celery_app' }) { exit 0 } else { exit 1 }" >nul 2>nul
 if %errorlevel% equ 0 (
     echo [OK] Celery worker process already detected.
     exit /b 0
 )
 
 echo [*] Launching Celery Worker...
-start "COLLECTIVE.AI Celery Worker" cmd /k ""%PYTHON_EXE%" -m celery -A src.trainer.celery_app.celery_app worker --loglevel=info -P threads"
+start "COLLECTIVE.AI Celery Worker" cmd /k ""%PYTHON_EXE%" -m celery -A src.runtime.celery_app worker --loglevel=info -P threads"
 echo [OK] Celery worker dispatch requested.
 exit /b 0
 

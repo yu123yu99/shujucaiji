@@ -4,6 +4,7 @@ import shutil
 import threading
 import time
 from typing import Any
+from src.assets.storage_quality import resolve_local_path
 from src.config.config_manager import ConfigManager
 from src.storage.quarantine import QuarantineManager
 
@@ -175,6 +176,22 @@ def _execute_cleanup_transaction(config: ConfigManager, db: Any, lock: Any) -> i
                 db_paths.add(os.path.abspath(p))
 
         # B. 读取数据库登记簿中全部视频资产路径
+        # Protect local files registered through the modality-neutral asset catalog.
+        list_assets = getattr(db_to_use, "list_assets", None)
+        if callable(list_assets):
+            page_size = int(config.get("assets.export_page_size"))
+            offset = 0
+            while True:
+                page = list_assets(limit=page_size, offset=offset)
+                items = list(page.get("items") or [])
+                for asset in items:
+                    local_path = resolve_local_path(asset.get("uri"))
+                    if local_path:
+                        db_paths.add(os.path.abspath(local_path))
+                offset += len(items)
+                if not items or offset >= int(page.get("total") or 0):
+                    break
+
         from sqlalchemy import text
         with db_to_use.engine.connect() as conn:
             res = conn.execute(text("SELECT video_path, processed_video_path FROM video_tasks"))

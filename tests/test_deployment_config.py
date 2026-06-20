@@ -48,6 +48,13 @@ def test_compose_worker_uses_runtime_queue_module():
     assert "src.trainer" not in worker_section
 
 
+def test_windows_launcher_uses_runtime_queue_module():
+    source = Path("run_platform.bat").read_text(encoding="utf-8")
+
+    assert "-A src.runtime.celery_app" in source
+    assert "src.trainer.celery_app" not in source
+
+
 def test_compose_runs_schema_migrations_before_application_services():
     source = Path("docker-compose.yml").read_text(encoding="utf-8")
     migrate_section = source.split("  migrate:", 1)[1].split("  app:", 1)[0]

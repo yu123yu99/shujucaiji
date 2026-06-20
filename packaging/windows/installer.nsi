@@ -1,12 +1,13 @@
 Unicode True
 RequestExecutionLevel user
+SetCompressor /SOLID lzma
 
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
 !include "nsDialogs.nsh"
 
 !ifndef APP_VERSION
-!define APP_VERSION "1.0.2"
+!define APP_VERSION "1.0.3"
 !endif
 
 !ifndef STAGING_DIR
@@ -17,11 +18,17 @@ RequestExecutionLevel user
 !define OUTPUT_DIR "..\..\dist"
 !endif
 
+!ifndef ICON_PATH
+!define ICON_PATH "${STAGING_DIR}\assets\app.ico"
+!endif
+
 Name "数据采集平台"
 OutFile "${OUTPUT_DIR}\Shujucaiji_Setup_${APP_VERSION}.exe"
 InstallDir "$LOCALAPPDATA\ShujucaijiPlatform"
 InstallDirRegKey HKCU "Software\ShujucaijiPlatform" "InstallDir"
 BrandingText "数据采集平台 ${APP_VERSION}"
+Icon "${ICON_PATH}"
+UninstallIcon "${ICON_PATH}"
 
 Var RuntimeMode
 Var SQLiteRadio
@@ -61,7 +68,7 @@ Function RuntimeModePageCreate
     ${NSD_CreateRadioButton} 0 72u 100% 32u "PostgreSQL/Redis 专业模式：适合多人协作或已有数据库环境的高级用户。"
     Pop $PostgresRadio
 
-    ${NSD_CreateLabel} 0 116u 100% 40u "说明：专业模式不会把数据库密码写进安装包；首次启动时会读取用户本机 .env。"
+    ${NSD_CreateLabel} 0 116u 100% 40u "说明：专业模式不会把数据库密码写进安装包；首次启动时会读取用户本地 .env。"
     Pop $0
 
     nsDialogs::Show
@@ -86,15 +93,17 @@ Section "Install"
 
     CreateDirectory "$LOCALAPPDATA\ShujucaijiPlatformData"
     CreateDirectory "$SMPROGRAMS\数据采集平台"
-    CreateShortCut "$DESKTOP\数据采集平台.lnk" "$INSTDIR\StartShujucaiji.cmd" "" "$INSTDIR\StartShujucaiji.cmd"
-    CreateShortCut "$SMPROGRAMS\数据采集平台\数据采集平台.lnk" "$INSTDIR\StartShujucaiji.cmd" "" "$INSTDIR\StartShujucaiji.cmd"
-    CreateShortCut "$SMPROGRAMS\数据采集平台\卸载数据采集平台.lnk" "$INSTDIR\Uninstall.exe"
+    CreateShortCut "$DESKTOP\数据采集平台.lnk" "$INSTDIR\StartShujucaiji.cmd" "" "$INSTDIR\assets\app.ico" 0
+    CreateShortCut "$SMPROGRAMS\数据采集平台\数据采集平台.lnk" "$INSTDIR\StartShujucaiji.cmd" "" "$INSTDIR\assets\app.ico" 0
+    CreateShortCut "$SMPROGRAMS\数据采集平台\卸载数据采集平台.lnk" "$INSTDIR\Uninstall.exe" "" "$INSTDIR\assets\app.ico" 0
 
     WriteRegStr HKCU "Software\ShujucaijiPlatform" "InstallDir" "$INSTDIR"
     WriteUninstaller "$INSTDIR\Uninstall.exe"
 SectionEnd
 
 Section "Uninstall"
+    nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "$INSTDIR\tools\Stop-Shujucaiji.ps1" -IncludeTray'
+    Sleep 750
     Delete "$DESKTOP\数据采集平台.lnk"
     Delete "$SMPROGRAMS\数据采集平台\数据采集平台.lnk"
     Delete "$SMPROGRAMS\数据采集平台\卸载数据采集平台.lnk"

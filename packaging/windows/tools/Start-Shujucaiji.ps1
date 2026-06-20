@@ -121,20 +121,27 @@ function Set-CommonEnvironment {
 function Ensure-PythonRuntime {
     param([Parameter(Mandatory = $true)][string]$AppRoot)
 
-    $venvPython = Join-Path $AppRoot ".venv\Scripts\python.exe"
-    if (Test-Path $venvPython) {
-        return $venvPython
-    }
+    $runtimeRoot = Join-Path $AppRoot ".runtime\python"
+    $runtimePython = Join-Path $runtimeRoot "python.exe"
+    $runtimePaths = @(
+        $runtimeRoot,
+        (Join-Path $runtimeRoot "Library\bin"),
+        (Join-Path $runtimeRoot "Scripts")
+    ) | Where-Object { Test-Path $_ }
+
+    $env:PATH = (($runtimePaths + @($env:PATH)) -join ";")
+    $env:CONDA_PREFIX = $runtimeRoot
+    $env:PYTHONNOUSERSITE = "1"
 
     $installer = Join-Path $AppRoot "tools\Install-ShujucaijiRuntime.ps1"
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File $installer -AppRoot $AppRoot
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File $installer -AppRoot $AppRoot | Out-Host
     if ($LASTEXITCODE -ne 0) {
         throw "Runtime bootstrap failed with exit code $LASTEXITCODE."
     }
-    if (-not (Test-Path $venvPython)) {
-        throw "Runtime bootstrap finished but .venv Python was not found."
+    if (-not (Test-Path $runtimePython)) {
+        throw "Runtime verification finished but the bundled Python executable was not found."
     }
-    return $venvPython
+    return $runtimePython
 }
 
 function Test-PlatformHealth {
@@ -156,6 +163,8 @@ function Start-ServerAndOpen {
 
     $python = Ensure-PythonRuntime -AppRoot $AppRoot
     $serverUrl = "http://127.0.0.1:$env:SERVER_PORT"
+    $pidFile = Join-Path $DataRoot "server.pid"
+    $serverProcess = $null
 
     if (-not (Test-PlatformHealth -ServerUrl $serverUrl)) {
         $logsDir = Join-Path $DataRoot "data\logs"
@@ -163,20 +172,27 @@ function Start-ServerAndOpen {
         $stdoutLog = Join-Path $logsDir "desktop-server.out.log"
         $stderrLog = Join-Path $logsDir "desktop-server.err.log"
 
-        Start-Process `
+        $serverProcess = Start-Process `
             -FilePath $python `
             -ArgumentList @("main.py") `
             -WorkingDirectory $AppRoot `
             -WindowStyle Hidden `
             -RedirectStandardOutput $stdoutLog `
-            -RedirectStandardError $stderrLog | Out-Null
+            -RedirectStandardError $stderrLog `
+            -PassThru
+        Set-Content -LiteralPath $pidFile -Value $serverProcess.Id -Encoding Ascii
     }
 
     $deadline = (Get-Date).AddSeconds(90)
     do {
         if (Test-PlatformHealth -ServerUrl $serverUrl) {
-            Start-Process "$serverUrl/"
+            if ($env:SHUJICAIJI_SKIP_BROWSER -ne "1") {
+                Start-Process "$serverUrl/"
+            }
             return
+        }
+        if ($null -ne $serverProcess -and $serverProcess.HasExited) {
+            throw "The platform server exited during startup. Check logs under $DataRoot\data\logs."
         }
         Start-Sleep -Seconds 1
     } while ((Get-Date) -lt $deadline)

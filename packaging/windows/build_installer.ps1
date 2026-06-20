@@ -2,6 +2,8 @@
 param(
     [string]$Version = "",
     [string]$MakensisPath = "",
+    [string]$RuntimeSource = "",
+    [bool]$BundleOfflineRuntime = $true,
     [switch]$SkipFrontendBuild,
     [switch]$NoCompile
 )
@@ -14,7 +16,7 @@ $StagingDir = Join-Path $BuildRoot "staging"
 $OutputDir = Join-Path $ProjectRoot "dist"
 
 function Resolve-Version {
-    $fallbackVersion = "1.0.2"
+    $fallbackVersion = "1.0.3"
 
     if (-not [string]::IsNullOrWhiteSpace($Version)) {
         return $Version
@@ -64,10 +66,36 @@ function Resolve-Makensis {
     throw "NSIS makensis was not found. Install NSIS or pass -MakensisPath."
 }
 
+function Resolve-OfflineRuntimeSource {
+    $configuredSource = $RuntimeSource
+    if ([string]::IsNullOrWhiteSpace($configuredSource)) {
+        $configuredSource = $env:SHUJICAIJI_RUNTIME_SOURCE
+    }
+
+    if ([string]::IsNullOrWhiteSpace($configuredSource)) {
+        $pythonCommand = Get-Command "python" -ErrorAction SilentlyContinue
+        if ($null -eq $pythonCommand) {
+            throw "Offline runtime source was not provided. Pass -RuntimeSource or set SHUJICAIJI_RUNTIME_SOURCE."
+        }
+        $configuredSource = (& $pythonCommand.Source -c "import sys; print(sys.prefix)").Trim()
+        if ($LASTEXITCODE -ne 0) {
+            throw "Unable to resolve the current Python environment."
+        }
+    }
+
+    if (Test-Path $configuredSource -PathType Leaf) {
+        $configuredSource = Split-Path -Parent $configuredSource
+    }
+
+    $resolvedSource = (Resolve-Path $configuredSource).Path
+    if (-not (Test-Path (Join-Path $resolvedSource "python.exe"))) {
+        throw "Offline runtime source does not contain python.exe: $resolvedSource"
+    }
+    return $resolvedSource
+}
+
 function Copy-RequiredTree {
-    param(
-        [Parameter(Mandatory = $true)][string]$RelativePath
-    )
+    param([Parameter(Mandatory = $true)][string]$RelativePath)
 
     $source = Join-Path $ProjectRoot $RelativePath
     $destination = Join-Path $StagingDir $RelativePath
@@ -82,9 +110,7 @@ function Copy-RequiredTree {
 }
 
 function Copy-RequiredFile {
-    param(
-        [Parameter(Mandatory = $true)][string]$RelativePath
-    )
+    param([Parameter(Mandatory = $true)][string]$RelativePath)
 
     $source = Join-Path $ProjectRoot $RelativePath
     $destination = Join-Path $StagingDir $RelativePath
@@ -98,12 +124,108 @@ function Copy-RequiredFile {
     Copy-Item -Path $source -Destination $destination -Force
 }
 
+function Write-ApplicationIcon {
+    param([Parameter(Mandatory = $true)][string]$Path)
+
+    Add-Type -AssemblyName System.Drawing
+    $parent = Split-Path -Parent $Path
+    New-Item -ItemType Directory -Force -Path $parent | Out-Null
+
+    $bitmap = New-Object System.Drawing.Bitmap 256, 256
+    $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+    $background = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(31, 78, 216))
+    $whitePen = New-Object System.Drawing.Pen ([System.Drawing.Color]::White), 18
+    $whiteBrush = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::White)
+    try {
+        $graphics.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+        $graphics.FillRectangle($background, 0, 0, 256, 256)
+        $graphics.FillEllipse($whiteBrush, 57, 52, 142, 48)
+        $graphics.DrawLine($whitePen, 66, 76, 66, 178)
+        $graphics.DrawLine($whitePen, 190, 76, 190, 178)
+        $graphics.DrawArc($whitePen, 57, 101, 142, 48, 0, 180)
+        $graphics.DrawArc($whitePen, 57, 151, 142, 48, 0, 180)
+
+        $icon = [System.Drawing.Icon]::FromHandle($bitmap.GetHicon())
+        $stream = [System.IO.File]::Open($Path, [System.IO.FileMode]::Create)
+        try {
+            $icon.Save($stream)
+        } finally {
+            $stream.Dispose()
+            $icon.Dispose()
+        }
+    } finally {
+        $whiteBrush.Dispose()
+        $whitePen.Dispose()
+        $background.Dispose()
+        $graphics.Dispose()
+        $bitmap.Dispose()
+    }
+}
+
+function Copy-OfflinePythonRuntime {
+    param(
+        [Parameter(Mandatory = $true)][string]$Source,
+        [Parameter(Mandatory = $true)][string]$Destination
+    )
+
+    New-Item -ItemType Directory -Force -Path $Destination | Out-Null
+    Write-Host "[Installer] Copying offline Python runtime from $Source..."
+    & robocopy.exe $Source $Destination /E /COPY:DAT /DCOPY:DAT /R:2 /W:1 /XJ /NFL /NDL /NJH /NJS /NP /XD __pycache__ .pytest_cache /XF *.pyc *.pyo
+    $robocopyExitCode = $LASTEXITCODE
+    if ($robocopyExitCode -gt 7) {
+        throw "Offline runtime copy failed with robocopy exit code $robocopyExitCode."
+    }
+}
+
+function Test-OfflinePythonRuntime {
+    param([Parameter(Mandatory = $true)][string]$RuntimeRoot)
+
+    $python = Join-Path $RuntimeRoot "python.exe"
+    $runtimePaths = @(
+        $RuntimeRoot,
+        (Join-Path $RuntimeRoot "Library\bin"),
+        (Join-Path $RuntimeRoot "Scripts")
+    ) | Where-Object { Test-Path $_ }
+
+    $oldPath = $env:PATH
+    $oldPrefix = $env:CONDA_PREFIX
+    $oldNoUserSite = $env:PYTHONNOUSERSITE
+    try {
+        $env:PATH = (($runtimePaths + @($oldPath)) -join ";")
+        $env:CONDA_PREFIX = $RuntimeRoot
+        $env:PYTHONNOUSERSITE = "1"
+        $smokeCode = @"
+import pathlib
+import sys
+expected = pathlib.Path(sys.argv[1]).resolve()
+actual = pathlib.Path(sys.prefix).resolve()
+assert actual == expected, f'runtime prefix mismatch: {actual} != {expected}'
+import yaml, fastapi, uvicorn, websockets, pydantic, requests, httpx, jsonschema
+import bs4, pypdf, cv2, numpy, PIL, sqlalchemy, alembic, psycopg2
+import onnxruntime, torch, torchvision, multipart, psutil, redis, celery
+import boto3, ultralytics, peft, cryptography
+print('offline runtime dependency smoke passed')
+"@
+        & $python -c $smokeCode $RuntimeRoot
+        if ($LASTEXITCODE -ne 0) {
+            throw "Offline runtime dependency smoke failed with exit code $LASTEXITCODE."
+        }
+    } finally {
+        $env:PATH = $oldPath
+        $env:CONDA_PREFIX = $oldPrefix
+        $env:PYTHONNOUSERSITE = $oldNoUserSite
+    }
+}
+
 $resolvedVersion = Resolve-Version
 
 if (-not $SkipFrontendBuild) {
     Push-Location (Join-Path $ProjectRoot "frontend")
     try {
         npm run build
+        if ($LASTEXITCODE -ne 0) {
+            throw "Frontend build failed with exit code $LASTEXITCODE."
+        }
     } finally {
         Pop-Location
     }
@@ -152,9 +274,23 @@ foreach ($excluded in @("node_modules", "tests", ".pytest_cache", "__pycache__")
         Remove-Item -Recurse -Force
 }
 
+$iconPath = Join-Path $StagingDir "assets\app.ico"
+Write-ApplicationIcon -Path $iconPath
+
+if ($BundleOfflineRuntime) {
+    $runtimeSourcePath = Resolve-OfflineRuntimeSource
+    $runtimeDestination = Join-Path $StagingDir ".runtime\python"
+    Copy-OfflinePythonRuntime -Source $runtimeSourcePath -Destination $runtimeDestination
+    Test-OfflinePythonRuntime -RuntimeRoot $runtimeDestination
+}
+
 if ($NoCompile) {
     Write-Host "[Installer] Staging completed at $StagingDir"
     exit 0
+}
+
+if (-not $BundleOfflineRuntime) {
+    throw "Compiling a distributable installer without the offline runtime is not allowed."
 }
 
 $makensis = Resolve-Makensis
@@ -165,6 +301,7 @@ $nsisArgs = @(
     "/DAPP_VERSION=$resolvedVersion",
     "/DSTAGING_DIR=$StagingDir",
     "/DOUTPUT_DIR=$OutputDir",
+    "/DICON_PATH=$iconPath",
     $installerScript
 )
 

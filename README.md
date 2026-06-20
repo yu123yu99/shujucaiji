@@ -2,18 +2,20 @@
 
 ## 普通用户安装包
 
-面向不熟悉环境配置的 Windows 用户，推荐构建 `setup.exe` 安装包：
+面向不熟悉环境配置的 Windows 用户，推荐构建自带 Python 与全部依赖的离线 `setup.exe` 安装包：
 
 ```powershell
-.\packaging\windows\build_installer.ps1
+.\packaging\windows\build_installer.ps1 -RuntimeSource "D:\Anaconda3\envs\shujucaiji"
 ```
 
-生成的安装包位于 `dist\Shujucaiji_Setup_<版本号>.exe`。安装时可选择：
+也可以通过环境变量 `SHUJICAIJI_RUNTIME_SOURCE` 指定用于打包的完整 Python 环境。构建过程会复制该环境，并在复制后的路径执行完整依赖导入检查；依赖不完整时不会生成安装包。
+
+生成的安装包位于 `dist\Shujucaiji_Setup_<版本号>.exe`。安装和首次启动均不需要联网，也不要求目标电脑预装 Python、Node.js、PostgreSQL 或 Redis。安装时可选择：
 
 - 单机版 SQLite（推荐）：无需配置 PostgreSQL、Redis、Node.js，适合个人电脑。
 - PostgreSQL/Redis 专业模式：适合已有数据库/队列环境或多人协作部署，首次启动会在用户本机生成 `.env` 模板。
 
-安装完成后桌面会出现“数据采集平台”快捷方式，用户双击即可启动。
+安装完成后桌面会出现“数据采集平台”快捷方式，用户双击即可启动。平台会常驻系统托盘，可从托盘打开、启动或停止服务；卸载时会自动关闭相关后台进程并保留用户数据。
 
 ## 可迁移部署配置
 

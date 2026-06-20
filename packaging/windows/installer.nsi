@@ -7,7 +7,7 @@ SetCompressor /SOLID lzma
 !include "nsDialogs.nsh"
 
 !ifndef APP_VERSION
-!define APP_VERSION "1.0.3"
+!define APP_VERSION "1.0.4"
 !endif
 
 !ifndef STAGING_DIR
@@ -21,6 +21,16 @@ SetCompressor /SOLID lzma
 !ifndef ICON_PATH
 !define ICON_PATH "${STAGING_DIR}\assets\app.ico"
 !endif
+
+!ifndef ESTIMATED_SIZE_KB
+!define ESTIMATED_SIZE_KB 1600000
+!endif
+
+!ifndef USER_DATA_ROOT
+!define USER_DATA_ROOT "$LOCALAPPDATA\ShujucaijiPlatformData"
+!endif
+
+!include "uninstall_experience.nsh"
 
 Name "数据采集平台"
 OutFile "${OUTPUT_DIR}\Shujucaiji_Setup_${APP_VERSION}.exe"
@@ -43,6 +53,7 @@ Page custom RuntimeModePageCreate RuntimeModePageLeave
 !insertmacro MUI_PAGE_FINISH
 
 !insertmacro MUI_UNPAGE_CONFIRM
+UninstPage custom un.UninstallDataPageCreate un.UninstallDataPageLeave
 !insertmacro MUI_UNPAGE_INSTFILES
 
 !insertmacro MUI_LANGUAGE "SimpChinese"
@@ -91,7 +102,7 @@ Section "Install"
     FileWrite $0 "$RuntimeMode$\r$\n"
     FileClose $0
 
-    CreateDirectory "$LOCALAPPDATA\ShujucaijiPlatformData"
+    CreateDirectory "${USER_DATA_ROOT}"
     CreateDirectory "$SMPROGRAMS\数据采集平台"
     CreateShortCut "$DESKTOP\数据采集平台.lnk" "$INSTDIR\StartShujucaiji.cmd" "" "$INSTDIR\assets\app.ico" 0
     CreateShortCut "$SMPROGRAMS\数据采集平台\数据采集平台.lnk" "$INSTDIR\StartShujucaiji.cmd" "" "$INSTDIR\assets\app.ico" 0
@@ -99,6 +110,7 @@ Section "Install"
 
     WriteRegStr HKCU "Software\ShujucaijiPlatform" "InstallDir" "$INSTDIR"
     WriteUninstaller "$INSTDIR\Uninstall.exe"
+    !insertmacro RegisterApplicationUninstaller
 SectionEnd
 
 Section "Uninstall"
@@ -109,5 +121,9 @@ Section "Uninstall"
     Delete "$SMPROGRAMS\数据采集平台\卸载数据采集平台.lnk"
     RMDir "$SMPROGRAMS\数据采集平台"
     DeleteRegKey HKCU "Software\ShujucaijiPlatform"
+    !insertmacro UnregisterApplicationUninstaller
+    ${If} $UninstallRemoveUserData == "1"
+        RMDir /r "${USER_DATA_ROOT}"
+    ${EndIf}
     RMDir /r "$INSTDIR"
 SectionEnd

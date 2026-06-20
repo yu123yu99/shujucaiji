@@ -16,7 +16,7 @@ $StagingDir = Join-Path $BuildRoot "staging"
 $OutputDir = Join-Path $ProjectRoot "dist"
 
 function Resolve-Version {
-    $fallbackVersion = "1.0.3"
+    $fallbackVersion = "1.0.4"
 
     if (-not [string]::IsNullOrWhiteSpace($Version)) {
         return $Version
@@ -217,6 +217,13 @@ print('offline runtime dependency smoke passed')
     }
 }
 
+function Get-StagingSizeKilobytes {
+    $size = Get-ChildItem -LiteralPath $StagingDir -Recurse -Force -File |
+        Measure-Object -Property Length -Sum
+    $bytes = if ($null -eq $size.Sum) { 0 } else { [double]$size.Sum }
+    return [long][Math]::Ceiling($bytes / 1KB)
+}
+
 $resolvedVersion = Resolve-Version
 
 if (-not $SkipFrontendBuild) {
@@ -295,6 +302,7 @@ if (-not $BundleOfflineRuntime) {
 
 $makensis = Resolve-Makensis
 $installerScript = Join-Path $PSScriptRoot "installer.nsi"
+$estimatedSizeKb = Get-StagingSizeKilobytes
 $nsisArgs = @(
     "/INPUTCHARSET",
     "UTF8",
@@ -302,6 +310,7 @@ $nsisArgs = @(
     "/DSTAGING_DIR=$StagingDir",
     "/DOUTPUT_DIR=$OutputDir",
     "/DICON_PATH=$iconPath",
+    "/DESTIMATED_SIZE_KB=$estimatedSizeKb",
     $installerScript
 )
 

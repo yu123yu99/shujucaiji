@@ -77,6 +77,61 @@ def test_windows_uninstaller_stops_running_server_and_tray_before_removal():
     assert installer.index("Stop-Shujucaiji.ps1") < installer.index('RMDir /r "$INSTDIR"')
 
 
+def test_windows_installer_registers_standard_windows_uninstall_entry():
+    installer = _read("packaging/windows/installer.nsi")
+    uninstall = _read("packaging/windows/uninstall_experience.nsh")
+
+    assert "RegisterApplicationUninstaller" in installer
+    assert "UnregisterApplicationUninstaller" in installer
+    assert "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall" in uninstall
+    assert '"DisplayName"' in uninstall
+    assert '"DisplayVersion"' in uninstall
+    assert '"Publisher"' in uninstall
+    assert '"InstallLocation"' in uninstall
+    assert '"DisplayIcon"' in uninstall
+    assert '"UninstallString"' in uninstall
+    assert '"QuietUninstallString"' in uninstall
+    assert '"NoModify"' in uninstall
+    assert '"NoRepair"' in uninstall
+    assert '"EstimatedSize"' in uninstall
+
+
+def test_windows_uninstaller_detects_database_mode_and_preserves_data_by_default():
+    installer = _read("packaging/windows/installer.nsi")
+    uninstall = _read("packaging/windows/uninstall_experience.nsh")
+
+    assert "UninstPage custom un.UninstallDataPageCreate un.UninstallDataPageLeave" in installer
+    assert "Function un.onInit" in uninstall
+    assert "$INSTDIR\\runtime.mode" in uninstall
+    assert "UninstallRuntimeMode" in uninstall
+    assert "UninstallRemoveUserData" in uninstall
+    assert 'StrCpy $UninstallRemoveUserData "0"' in uninstall
+    assert "保留用户数据" in uninstall
+    assert "彻底删除本地数据" in uninstall
+    assert "NSD_CreateRadioButton" in uninstall
+    assert "NSD_Check" in uninstall
+
+
+def test_windows_uninstaller_warns_by_mode_and_never_deletes_external_databases():
+    installer = _read("packaging/windows/installer.nsi")
+    uninstall = _read("packaging/windows/uninstall_experience.nsh")
+
+    assert "SQLite 数据库" in uninstall
+    assert "MB_ICONEXCLAMATION|MB_YESNO" in uninstall
+    assert "PostgreSQL/Redis 数据不会被自动删除" in uninstall
+    assert "pgAdmin" in uninstall
+    assert "dropdb" in uninstall
+    assert "redis-cli" in uninstall
+    assert "!ifndef USER_DATA_ROOT" in installer
+    assert '!define USER_DATA_ROOT "$LOCALAPPDATA\\ShujucaijiPlatformData"' in installer
+    assert 'RMDir /r "${USER_DATA_ROOT}"' in installer
+    assert "UninstallRemoveUserData" in installer
+    assert "nsExec::ExecToLog 'dropdb" not in uninstall
+    assert "nsExec::ExecToLog 'redis-cli" not in uninstall
+    assert "DROP DATABASE" not in uninstall
+    assert "FLUSHALL" not in uninstall
+
+
 def test_windows_installer_script_creates_app_shortcuts_and_keeps_user_data_outside_app_dir():
     source = _read("packaging/windows/installer.nsi")
 
@@ -123,6 +178,14 @@ def test_windows_installer_build_script_bundles_offline_runtime_and_icon():
     assert "app.ico" in source
     assert "Invoke-WebRequest" not in source
     assert "pip install" not in source
+
+
+def test_windows_installer_build_script_calculates_installed_size_for_windows_apps():
+    source = _read("packaging/windows/build_installer.ps1")
+
+    assert "Get-StagingSizeKilobytes" in source
+    assert "ESTIMATED_SIZE_KB" in source
+    assert "/DESTIMATED_SIZE_KB=" in source
 
 
 def test_windows_installer_entrypoint_uses_powershell_launcher():

@@ -33,6 +33,7 @@ data/temp_yolo_train/
 
 # External dependencies, build outputs, and local environment files.
 bin/
+build/
 node_modules/
 dist/
 .env

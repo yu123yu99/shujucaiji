@@ -1,5 +1,20 @@
 # shujucaiji
 
+## 普通用户安装包
+
+面向不熟悉环境配置的 Windows 用户，推荐构建 `setup.exe` 安装包：
+
+```powershell
+.\packaging\windows\build_installer.ps1
+```
+
+生成的安装包位于 `dist\Shujucaiji_Setup_<版本号>.exe`。安装时可选择：
+
+- 单机版 SQLite（推荐）：无需配置 PostgreSQL、Redis、Node.js，适合个人电脑。
+- PostgreSQL/Redis 专业模式：适合已有数据库/队列环境或多人协作部署，首次启动会在用户本机生成 `.env` 模板。
+
+安装完成后桌面会出现“数据采集平台”快捷方式，用户双击即可启动。
+
 ## 可迁移部署配置
 
 先将 `.env.example` 复制为 `.env`，再填写目标机器上的 Python、PostgreSQL 路径与

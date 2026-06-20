@@ -5,11 +5,9 @@ import {
   CheckCircle2,
   Clock3,
   Database,
-  Image as ImageIcon,
   RefreshCw,
   Server,
   ShieldCheck,
-  Video,
   Cpu
 } from 'lucide-react';
 import { apiService } from '../services/api';
@@ -22,7 +20,6 @@ const EMPTY_STATS = {
   unlabeledImages: 0,
   processingImages: 0,
   videoTasks: 0,
-  modelsCount: 0,
   classDistribution: {}
 };
 
@@ -137,22 +134,75 @@ function getTrainingPreparationStaleReasonLabel(reason) {
   return TRAINING_PREPARATION_STALE_REASON_LABELS[reason] || reason;
 }
 
-function StatCard({ title, value, subtitle, Icon, tone = 'var(--accent-color)' }) {
+function PlatformOverview({ stats, lifecycleSummary, workflowProgress }) {
+  const totalAssets = lifecycleSummary?.total_assets ?? stats.totalImages;
+  const annotationCoverage = lifecycleSummary?.annotation_coverage_percent ?? (
+    stats.totalImages > 0 ? Math.round((stats.labeledImages / stats.totalImages) * 100) : 0
+  );
+  const completionPercent = Math.max(
+    0,
+    Math.min(100, Number(workflowProgress?.completion_percent || 0))
+  );
+  const metrics = [
+    {
+      key: 'assets',
+      label: '平台资产',
+      value: formatNumber(totalAssets),
+      note: `${formatNumber(stats.totalImages)} 图像，${formatNumber(stats.videoTasks)} 视频任务`,
+      Icon: Database,
+      tone: 'accent'
+    },
+    {
+      key: 'annotations',
+      label: '标注覆盖',
+      value: `${formatNumber(annotationCoverage)}%`,
+      note: `${formatNumber(stats.labeledImages)} 已标注，${formatNumber(stats.unlabeledImages)} 待标注`,
+      Icon: CheckCircle2,
+      tone: 'success'
+    },
+    {
+      key: 'versions',
+      label: '可交付版本',
+      value: formatNumber(lifecycleSummary?.ready_dataset_version_count),
+      note: `共 ${formatNumber(lifecycleSummary?.dataset_version_count)} 个固化版本`,
+      Icon: ShieldCheck,
+      tone: 'info'
+    },
+    {
+      key: 'exports',
+      label: '可用导出',
+      value: formatNumber(lifecycleSummary?.existing_export_count),
+      note: '供外部训练流程直接消费',
+      Icon: BarChart3,
+      tone: 'neutral'
+    }
+  ];
+
   return (
-    <div className="glass-panel bento-item dashboard-card flex-column justify-between" style={{ padding: '22px', minHeight: '150px' }}>
-      <div className="flex-row justify-between align-center">
-        <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.08em', fontWeight: 700 }}>
-          {title}
-        </span>
-        <Icon size={18} color={tone} strokeWidth={2.3} aria-hidden="true" />
+    <section className="glass-panel dashboard-overview-panel" aria-label="数据准备总览">
+      <header className="dashboard-overview-header">
+        <div>
+          <h2>数据准备总览</h2>
+          <p>采集、处理、标注、版本固化和数据交付的当前状态。</p>
+        </div>
+        <div className="dashboard-overview-progress">
+          <span>{workflowProgress?.current_stage_label || '等待数据进入流程'}</span>
+          <strong>{formatNumber(completionPercent)}%</strong>
+        </div>
+      </header>
+      <div className="dashboard-overview-metrics">
+        {metrics.map(({ key, label, value, note, Icon, tone }) => (
+          <div className={`dashboard-overview-metric is-${tone}`} key={key}>
+            <Icon size={18} strokeWidth={2.1} aria-hidden="true" />
+            <div>
+              <span>{label}</span>
+              <strong>{value}</strong>
+              <small>{note}</small>
+            </div>
+          </div>
+        ))}
       </div>
-      <div style={{ fontSize: '2.35rem', fontWeight: 700, color: 'var(--text-primary)', fontFamily: 'Outfit, sans-serif', lineHeight: 1 }}>
-        <span className="odometer-val">{value}</span>
-      </div>
-      <span style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', lineHeight: 1.4 }}>
-        {subtitle}
-      </span>
-    </div>
+    </section>
   );
 }
 
@@ -170,15 +220,7 @@ function LoadingSkeleton() {
         </div>
         <Database size={28} color="var(--accent-color)" strokeWidth={2.2} aria-hidden="true" />
       </div>
-      <div className="dashboard-bento-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(12, 1fr)', gap: '20px' }}>
-        {[1, 2, 3, 4].map(item => (
-          <div
-            key={item}
-            className="glass-panel shimmer-placeholder"
-            style={{ gridColumn: 'span 3', minHeight: '150px', borderRadius: '12px' }}
-          />
-        ))}
-      </div>
+      <div className="glass-panel dashboard-overview-skeleton shimmer-placeholder" />
     </div>
   );
 }
@@ -201,7 +243,6 @@ export default function DashboardTab({ showToast, onNavigate }) {
     const [
       imagesResult,
       videoTasksResult,
-      modelsResult,
       classDistributionResult,
       workersResult,
       systemStatusResult,
@@ -210,7 +251,6 @@ export default function DashboardTab({ showToast, onNavigate }) {
     ] = await Promise.allSettled([
       apiService.getImages(),
       apiService.getVideoTasks(),
-      apiService.getModels(),
       apiService.getDatasetClassDistribution('detection'),
       apiService.getCeleryWorkers(),
       apiService.getSystemStatus(),
@@ -224,7 +264,6 @@ export default function DashboardTab({ showToast, onNavigate }) {
 
     const images = imagesResult.status === 'fulfilled' ? safeArray(imagesResult.value) : [];
     const videoTasks = videoTasksResult.status === 'fulfilled' ? safeArray(videoTasksResult.value) : [];
-    const models = modelsResult.status === 'fulfilled' ? safeArray(modelsResult.value) : [];
     const classDistribution = classDistributionResult.status === 'fulfilled'
       ? classDistributionResult.value?.distribution || {}
       : {};
@@ -246,7 +285,6 @@ export default function DashboardTab({ showToast, onNavigate }) {
       unlabeledImages: Math.max(images.length - labeledImages - processingImages, 0),
       processingImages,
       videoTasks: videoTasks.length,
-      modelsCount: models.length,
       classDistribution
     });
 
@@ -302,9 +340,6 @@ export default function DashboardTab({ showToast, onNavigate }) {
     return () => clearInterval(interval);
   }, [loadDashboardData]);
 
-  const labeledPercent = stats.totalImages > 0
-    ? Math.round((stats.labeledImages / stats.totalImages) * 100)
-    : 0;
   const classEntries = Object.entries(stats.classDistribution);
   const maxClassCount = Math.max(...classEntries.map(([, value]) => Number(value) || 0), 1);
   const rateLimiterEnabled = Boolean(systemStatus?.rate_limiter?.enabled);
@@ -343,59 +378,24 @@ export default function DashboardTab({ showToast, onNavigate }) {
   return (
     <div ref={containerRef} className="dashboard-tab-container flex-column gap-20">
       <div className="dashboard-bento-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(12, 1fr)', gap: '20px' }}>
-        <div className="dashboard-card" style={{ gridColumn: 'span 4' }}>
-          <StatCard
-            title="标注覆盖率"
-            value={`${labeledPercent}%`}
-            subtitle={`已标注 ${stats.labeledImages} / 总量 ${stats.totalImages}`}
-            Icon={CheckCircle2}
-            tone="var(--accent-color)"
-          />
-        </div>
-
-        <div className="dashboard-card" style={{ gridColumn: 'span 4' }}>
-          <StatCard
-            title="已采集图像"
-            value={stats.totalImages}
-            subtitle={`未标注 ${stats.unlabeledImages}，处理中 ${stats.processingImages}`}
-            Icon={ImageIcon}
-            tone="var(--cyber-green)"
-          />
-        </div>
-
-        <div className="dashboard-card" style={{ gridColumn: 'span 2' }}>
-          <StatCard
-            title="视频任务"
-            value={stats.videoTasks}
-            subtitle="离线切片与转码队列"
-            Icon={Video}
-            tone="#60a5fa"
-          />
-        </div>
-
-        <div className="dashboard-card" style={{ gridColumn: 'span 2' }}>
-          <StatCard
-            title="模型权重"
-            value={stats.modelsCount}
-            subtitle="预标注与推理资产"
-            Icon={Cpu}
-            tone="var(--cyber-gold)"
-          />
-        </div>
+        <PlatformOverview
+          stats={stats}
+          lifecycleSummary={lifecycleSummary}
+          workflowProgress={workflowProgress}
+        />
 
         <section
           className="glass-panel bento-item dashboard-card dashboard-lifecycle-panel"
           style={{ gridColumn: 'span 12' }}
-          aria-label="数据生产线生命周期总览"
+          aria-label="数据准备链路总览"
         >
           <div className="dashboard-lifecycle-header">
             <div className="dashboard-lifecycle-title-block">
-              <span className="dashboard-lifecycle-kicker">Workspace Lifecycle</span>
               <h3>
                 <Database size={17} strokeWidth={2.4} aria-hidden="true" />
-                数据生产线生命周期
+                数据准备链路
               </h3>
-              <p>从采集、处理、标注、版本固化到训练准备，按真实后端状态汇总。</p>
+              <p>按真实后端状态展示每个阶段的完成度、阻塞项和下一步动作。</p>
             </div>
             <span className={getLifecycleStatusClass(lifecycleReadyForTraining ? 'ready' : 'blocked')}>
               {lifecycleReadyForTraining ? '训练就绪' : '仍需准备'}
@@ -443,25 +443,6 @@ export default function DashboardTab({ showToast, onNavigate }) {
                   </div>
                 </div>
               )}
-
-              <div className="dashboard-lifecycle-summary">
-                <div>
-                  <span>资产总量</span>
-                  <strong>{formatNumber(lifecycleSummary.total_assets)}</strong>
-                </div>
-                <div>
-                  <span>标注覆盖</span>
-                  <strong>{formatNumber(lifecycleSummary.annotation_coverage_percent)}%</strong>
-                </div>
-                <div>
-                  <span>可交付版本</span>
-                  <strong>{formatNumber(lifecycleSummary.ready_dataset_version_count)}</strong>
-                </div>
-                <div>
-                  <span>可用导出</span>
-                  <strong>{formatNumber(lifecycleSummary.existing_export_count)}</strong>
-                </div>
-              </div>
 
               <div className="dashboard-lifecycle-stage-grid">
                 {lifecycleStages.map(stage => (
@@ -544,7 +525,6 @@ export default function DashboardTab({ showToast, onNavigate }) {
           >
             <div className="dashboard-lifecycle-header">
               <div className="dashboard-lifecycle-title-block">
-                <span className="dashboard-lifecycle-kicker">Training Preparation</span>
                 <h3>
                   <Cpu size={17} strokeWidth={2.4} aria-hidden="true" />
                   通用训练准备入口

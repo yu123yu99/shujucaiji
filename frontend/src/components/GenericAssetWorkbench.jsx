@@ -15,6 +15,8 @@ import {
 } from 'lucide-react';
 
 import { apiService } from '../services/api';
+import { parsePayloadObject, validateTemplatePayload } from '../utils/annotationPayload';
+import AnnotationPayloadEditor from './asset/AnnotationPayloadEditor';
 import GenericAssetJobQueue from './GenericAssetJobQueue';
 
 
@@ -81,6 +83,7 @@ export default function GenericAssetWorkbench({
   const [loadingDetails, setLoadingDetails] = useState(false);
   const [submitting, setSubmitting] = useState('');
   const [error, setError] = useState('');
+  const [annotationPayloadValid, setAnnotationPayloadValid] = useState(true);
 
   const selectedAsset = useMemo(
     () => assets.find(asset => asset.asset_id === selectedAssetId) || null,
@@ -239,12 +242,22 @@ export default function GenericAssetWorkbench({
     await onChanged();
   };
 
+  const resolveAnnotationPayload = () => {
+    const payload = parsePayloadObject(annotationForm.payload);
+    const validationErrors = validateTemplatePayload(selectedAnnotationTemplate, payload);
+    if (validationErrors.length > 0) {
+      throw new Error(validationErrors[0]);
+    }
+    return payload;
+  };
+
   const handleProcessingJobChanged = useCallback(async () => {
     await Promise.all([
       loadAssets(selectedAssetId),
+      loadAssetDetails(selectedAssetId),
       onChanged()
     ]);
-  }, [loadAssets, onChanged, selectedAssetId]);
+  }, [loadAssetDetails, loadAssets, onChanged, selectedAssetId]);
 
   const handleAnnotationSubmit = async event => {
     event.preventDefault();
@@ -254,7 +267,7 @@ export default function GenericAssetWorkbench({
     }
     setSubmitting('annotation');
     try {
-      const payload = parseJsonObject(annotationForm.payload, '标注载荷');
+      const payload = resolveAnnotationPayload();
       await apiService.addAssetAnnotation(selectedAssetId, {
         annotation_type: annotationForm.annotation_type.trim(),
         label: annotationForm.label.trim() || null,
@@ -299,7 +312,7 @@ export default function GenericAssetWorkbench({
     }
     setSubmitting('annotation-batch');
     try {
-      const payload = parseJsonObject(annotationForm.payload, '标注载荷');
+      const payload = resolveAnnotationPayload();
       const annotation = {
         annotation_type: annotationForm.annotation_type.trim(),
         label: annotationForm.label.trim() || null,
@@ -544,6 +557,7 @@ export default function GenericAssetWorkbench({
 
               <GenericAssetJobQueue
                 selectedAssetId={selectedAssetId}
+                selectedBatchAssetIds={selectedBatchAssetIds}
                 selectedModality={selectedModality}
                 workspaceId={workspaceId}
                 capabilities={capabilities}
@@ -593,12 +607,18 @@ export default function GenericAssetWorkbench({
                       <input name="label" value={annotationForm.label} onChange={updateAnnotationField} placeholder="可选标签" />
                     </label>
                   </div>
-                  <label>
-                    <span>JSON 载荷</span>
-                    <textarea name="payload" value={annotationForm.payload} onChange={updateAnnotationField} rows={5} spellCheck="false" />
-                  </label>
+                  <AnnotationPayloadEditor
+                    template={selectedAnnotationTemplate}
+                    value={annotationForm.payload}
+                    onChange={payload => setAnnotationForm(previous => ({ ...previous, payload }))}
+                    onValidityChange={setAnnotationPayloadValid}
+                  />
                   <div className="generic-asset-annotation-actions">
-                    <button type="submit" className="btn-premium-action" disabled={submitting === 'annotation'}>
+                    <button
+                      type="submit"
+                      className="btn-premium-action"
+                      disabled={!annotationPayloadValid || submitting === 'annotation'}
+                    >
                       {submitting === 'annotation' ? <Loader2 size={14} className="spin" /> : <Save size={14} />}
                       保存标注
                     </button>
@@ -606,7 +626,11 @@ export default function GenericAssetWorkbench({
                       type="button"
                       className="btn-secondary"
                       onClick={handleBatchAnnotationSubmit}
-                      disabled={selectedBatchAssetIds.length === 0 || submitting === 'annotation-batch'}
+                      disabled={
+                        !annotationPayloadValid
+                        || selectedBatchAssetIds.length === 0
+                        || submitting === 'annotation-batch'
+                      }
                     >
                       {submitting === 'annotation-batch' ? <Loader2 size={14} className="spin" /> : <CheckSquare2 size={14} />}
                       批量保存标注 ({selectedBatchAssetIds.length})

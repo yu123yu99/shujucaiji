@@ -57,6 +57,116 @@
   grid-column: span 7;
 }
 
+.runtime-preflight-card {
+  display: grid;
+  grid-column: span 12;
+  gap: 14px;
+}
+
+.runtime-preflight-card.is-ready {
+  border-color: color-mix(in srgb, var(--cyber-green) 34%, var(--border-color));
+}
+
+.runtime-preflight-card.is-warning {
+  border-color: color-mix(in srgb, var(--warning) 34%, var(--border-color));
+}
+
+.runtime-preflight-card.is-blocked {
+  border-color: color-mix(in srgb, var(--danger) 34%, var(--border-color));
+}
+
+.runtime-preflight-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--border-color);
+  padding-bottom: 8px;
+}
+
+.runtime-preflight-header span {
+  color: var(--text-muted);
+  font-size: 0.68rem;
+}
+
+.runtime-preflight-header h4 {
+  margin: 2px 0 0;
+  color: var(--text-primary);
+  font-size: 0.86rem;
+}
+
+.runtime-preflight-header strong {
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  padding: 4px 10px;
+  color: var(--text-secondary);
+  font-size: 0.68rem;
+}
+
+.runtime-preflight-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.runtime-preflight-grid > div {
+  min-width: 0;
+  border: 1px solid color-mix(in srgb, var(--border-color) 76%, transparent);
+  border-radius: 10px;
+  padding: 10px;
+  background: color-mix(in srgb, var(--text-primary) 3%, transparent);
+}
+
+.runtime-preflight-grid span,
+.runtime-preflight-grid strong,
+.runtime-preflight-grid small {
+  display: block;
+}
+
+.runtime-preflight-grid span {
+  color: var(--text-muted);
+  font-size: 0.66rem;
+}
+
+.runtime-preflight-grid strong {
+  margin-top: 3px;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: 0.78rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.runtime-preflight-grid small {
+  margin-top: 4px;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 0.66rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.runtime-preflight-messages {
+  display: grid;
+  gap: 6px;
+}
+
+.runtime-preflight-messages span {
+  border-radius: 8px;
+  padding: 7px 9px;
+  font-size: 0.7rem;
+}
+
+.runtime-preflight-messages .is-blocker {
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  color: var(--danger);
+}
+
+.runtime-preflight-messages .is-warning {
+  background: color-mix(in srgb, var(--warning) 10%, transparent);
+  color: var(--warning);
+}
+
 .health-hud-card-workers {
   grid-column: span 12;
 }
@@ -64,10 +174,15 @@
 @media (max-width: 1024px) {
   .health-hud-card-circuit,
   .health-hud-card-limiter,
+  .runtime-preflight-card,
   .health-hud-card-workers {
     grid-column: span 12;
   }
   .system-health-panel-container {
     gap: 16px;
+  }
+
+  .runtime-preflight-grid {
+    grid-template-columns: 1fr;
   }
 }

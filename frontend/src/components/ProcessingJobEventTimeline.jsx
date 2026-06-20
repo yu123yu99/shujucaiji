@@ -16,6 +16,7 @@ const EVENT_LABELS = {
   heartbeat: '租约续期',
   completed: '已完成',
   failed: '已失败',
+  manual_retry_queued: '已重新排队',
   lease_expired_requeued: '租约过期重排',
   lease_expired_failed: '租约过期失败'
 };

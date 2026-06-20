@@ -237,6 +237,18 @@ assets:
       language: zh
       time_range: ""
     required_payload_fields: [text]
+    fields:
+    - {key: text, label: 转写文本, control: textarea, placeholder: 输入完整转写内容}
+    - {key: speaker, label: 说话人, control: text, placeholder: 可选，例如 speaker_01}
+    - key: language
+      label: 语言
+      control: select
+      placeholder: 选择语言
+      options:
+      - {value: zh, label: 中文}
+      - {value: en, label: 英文}
+      - {value: other, label: 其他}
+    - {key: time_range, label: 时间范围, control: text, placeholder: 可选，例如 00:00-00:30}
   - annotation_type: intent
     label: 文本意图
     modalities: [text, document]
@@ -246,6 +258,10 @@ assets:
       confidence_note: ""
       evidence: ""
     required_payload_fields: [intent]
+    fields:
+    - {key: intent, label: 意图, control: text, placeholder: 输入意图名称}
+    - {key: confidence_note, label: 置信说明, control: textarea, placeholder: 可选，记录判断依据或不确定性}
+    - {key: evidence, label: 证据, control: textarea, placeholder: 可选，摘录支持该意图的原文}
   - annotation_type: topic
     label: 主题标签
     modalities: [text, document, table, image, video]
@@ -254,6 +270,9 @@ assets:
       topic: ""
       tags: []
     required_payload_fields: [topic]
+    fields:
+    - {key: topic, label: 主题, control: text, placeholder: 输入主题或领域}
+    - {key: tags, label: 标签, control: tags, placeholder: 每行或逗号分隔一个标签}
   - annotation_type: summary
     label: 摘要说明
     modalities: [text, document, audio, video]
@@ -262,6 +281,9 @@ assets:
       summary: ""
       key_points: []
     required_payload_fields: [summary]
+    fields:
+    - {key: summary, label: 摘要, control: textarea, placeholder: 输入内容摘要}
+    - {key: key_points, label: 关键点, control: tags, placeholder: 每行输入一个关键点}
   - annotation_type: region
     label: 图像/视频区域
     modalities: [image, video]
@@ -269,6 +291,11 @@ assets:
     payload_template:
       objects: []
     required_payload_fields: [objects]
+    fields:
+    - key: objects
+      label: 区域对象
+      control: json
+      placeholder: '输入对象数组，例如 [{"label":"object","bbox":[0.1,0.1,0.5,0.5]}]'
   - annotation_type: pointcloud_bbox
     label: 点云 3D 框
     modalities: [pointcloud]
@@ -276,6 +303,8 @@ assets:
     payload_template:
       boxes: []
     required_payload_fields: [boxes]
+    fields:
+    - {key: boxes, label: 3D 框, control: json, placeholder: 输入三维框数组}
   - annotation_type: table_schema
     label: 表格字段语义
     modalities: [table]
@@ -284,6 +313,9 @@ assets:
       columns: []
       notes: ""
     required_payload_fields: [columns]
+    fields:
+    - {key: columns, label: 字段定义, control: json, placeholder: 输入列定义数组}
+    - {key: notes, label: 清洗备注, control: textarea, placeholder: 可选，记录缺失值、异常值或清洗规则}
   - annotation_type: document_qa
     label: 文档问答
     modalities: [document, text]
@@ -293,6 +325,10 @@ assets:
       answer: ""
       evidence: ""
     required_payload_fields: [question, answer]
+    fields:
+    - {key: question, label: 问题, control: textarea, placeholder: 输入问题}
+    - {key: answer, label: 答案, control: textarea, placeholder: 输入答案}
+    - {key: evidence, label: 证据, control: textarea, placeholder: 可选，输入来源段落或页码}
   - annotation_type: sensor_event
     label: 传感器事件
     modalities: [binary, table]
@@ -302,6 +338,13 @@ assets:
       timestamp: ""
       attributes: {}
     required_payload_fields: [event]
+    fields:
+    - {key: event, label: 事件, control: text, placeholder: 输入事件名称}
+    - {key: timestamp, label: 时间戳, control: text, placeholder: 可选，输入 ISO 时间或帧时间}
+    - key: attributes
+      label: 事件属性
+      control: json
+      placeholder: '输入属性对象，例如 {"severity":"warning"}'
   default_annotation_type_by_modality:
     image: region
     video: transcript
@@ -337,6 +380,8 @@ assets:
     default_lease_seconds: 60
     min_lease_seconds: 10
     max_lease_seconds: 3600
+    recovery_batch_limit: 100
+    batch_create_limit: 100
   processing_job_events:
     default_list_limit: 50
     max_list_limit: 200
@@ -353,6 +398,10 @@ assets:
     output_dir: data/processed/generic
     default_batch_limit: 5
     max_batch_limit: 25
+    max_batch_run_seconds: 300.0
+    default_concurrency: 1
+    max_concurrency: 4
+    concurrent_worker_id_template: "{worker_id}-slot-{slot}"
     operator_bindings:
       normalize_text:
         kind: text_normalize
@@ -464,6 +513,27 @@ assets:
         output_format: mp4_h264
         metadata_key: local_processing
         temp_name_suffix: .partial.mp4
+      extract_video_keyframes:
+        kind: video_keyframe_extract
+        output_modality: image
+        output_mime_type: image/jpeg
+        output_extension: .jpg
+        output_name_suffix: keyframe
+        output_filename_template: "{source_stem}.{suffix}.{job_id}.{frame_index}{extension}"
+        max_input_bytes: 10737418240
+        max_duration_seconds: 7200.0
+        max_input_frames: 432000
+        max_output_frames: 10000
+        max_width: 7680
+        max_height: 4320
+        minimum_fps: 0.1
+        allowed_input_extensions: [.mp4, .avi, .mov, .mkv, .m4v, .webm]
+        source_format: opencv_video
+        output_format: jpeg
+        jpeg_quality: 95
+        frame_index_width: 6
+        metadata_key: local_processing
+        temp_name_suffix: .partial
   processing_operator_registry:
     allow_unregistered: true
     operators:
@@ -577,6 +647,23 @@ assets:
             minimum: 1
             maximum: 120
             default: 1
+        additionalProperties: false
+    - name: extract_video_keyframes
+      version: "1.0"
+      label: 视频关键帧抽取
+      description: 将视频按帧步长抽取为可标注的 JPEG 图片资产，并保留帧索引、时间戳和血缘信息。
+      category: extraction
+      input_modalities: [video]
+      output_modalities: [image]
+      enabled: true
+      parameter_schema:
+        type: object
+        properties:
+          frame_step:
+            type: integer
+            minimum: 1
+            maximum: 120
+            default: 30
         additionalProperties: false
     - name: mean_filter
       version: "1.0"
@@ -748,6 +835,8 @@ assets:
 database:
   allow_sqlite_fallback: false
   backup_dir: data/backups
+  backup_command_timeout_seconds: 120
+  backup_retention_count: 7
   db_type: postgresql
   expiring_status_prefixes:
   - export_status_
@@ -775,6 +864,16 @@ database:
   sync_cooldown_seconds: 3.0
   task_recovery_timeout_seconds: 900
   user: postgres
+runtime_environment:
+  python:
+    executable_path: 'D:\Anaconda3\envs\shujucaiji\python.exe'
+  postgresql:
+    install_dir: 'D:\PostgreSQL'
+    pg_dump_relative_path: bin/pg_dump.exe
+    pg_restore_relative_path: bin/pg_restore.exe
+    psql_relative_path: bin/psql.exe
+  database:
+    expected_type: postgresql
 lidar_predictor:
   classes:
   - object
@@ -1251,6 +1350,11 @@ prelabel:
 dataset_versions:
   training_ready_min_samples: 1
   status_key_prefix: dataset_version_
+  handoff_manifest_suffix: .handoff.json
+  handoff_manifest_schema_version: '1.0'
+  handoff_manifest_purpose: external_training_preparation_handoff
+  handoff_manifest_platform_role: prepare_and_package_data_only
+  handoff_manifest_in_platform_training: false
 
 training_preparation:
   generic:
@@ -1351,6 +1455,7 @@ tracking:
   use_sam_guided: true
 
 export:
+  archive_temp_suffix: .partial
   package_verification:
     enabled: true
     allowed_extensions: [.zip]

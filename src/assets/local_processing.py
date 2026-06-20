@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import time
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -10,6 +12,7 @@ from src.assets.catalog import (
     AssetValidationError,
 )
 from src.assets.local_executors import LocalExecutorRegistry
+from src.assets.local_executors.contracts import LocalProcessingOutput
 from src.assets.operator_registry import ProcessingOperatorRegistry
 from src.assets.processing_jobs import AssetProcessingJobService
 from src.assets.processing_workers import ProcessingWorkerDirectoryService
@@ -46,6 +49,7 @@ class LocalProcessingExecutorService:
             "status": "idle",
             "job": None,
             "output_asset": None,
+            "output_assets": [],
             "message": "No queued local processing job is available.",
         }
 
@@ -55,18 +59,34 @@ class LocalProcessingExecutorService:
         lease_seconds = payload.get("lease_seconds")
         operator_names = self._target_operator_names(payload.get("operator_name"))
         limit = self._batch_limit(payload.get("limit"))
-        self._register_worker(worker_id=worker_id, operator_names=operator_names)
-
-        items: list[Dict[str, Any]] = []
-        for _index in range(limit):
-            result = self._execute_next_registered_job(
-                worker_id=worker_id,
-                lease_seconds=lease_seconds,
+        concurrency = self._batch_concurrency(payload.get("concurrency"))
+        time_budget_seconds = self._batch_run_seconds()
+        started_at = time.monotonic()
+        worker_ids = self._worker_ids(worker_id, concurrency)
+        for slot_worker_id in worker_ids:
+            self._register_worker(
+                worker_id=slot_worker_id,
                 operator_names=operator_names,
             )
-            if not result:
-                break
-            items.append(result)
+
+        if concurrency == 1:
+            items, stop_reason = self._execute_queued_serial(
+                worker_id=worker_ids[0],
+                lease_seconds=lease_seconds,
+                operator_names=operator_names,
+                limit=limit,
+                started_at=started_at,
+                time_budget_seconds=time_budget_seconds,
+            )
+        else:
+            items, stop_reason = self._execute_queued_concurrent(
+                worker_ids=worker_ids,
+                lease_seconds=lease_seconds,
+                operator_names=operator_names,
+                limit=limit,
+                started_at=started_at,
+                time_budget_seconds=time_budget_seconds,
+            )
 
         completed_status = self._required_text(
             self._required_config("assets.processing_jobs.completed_status"),
@@ -82,6 +102,7 @@ class LocalProcessingExecutorService:
         failed_count = sum(
             1 for item in items if item.get("status") == failed_status
         )
+        elapsed_seconds = round(time.monotonic() - started_at, 3)
         return {
             "status": self._batch_status(
                 processed_count=len(items),
@@ -94,13 +115,111 @@ class LocalProcessingExecutorService:
             "processed_count": len(items),
             "completed_count": completed_count,
             "failed_count": failed_count,
+            "stop_reason": stop_reason,
+            "concurrency": concurrency,
+            "time_budget_seconds": time_budget_seconds,
+            "elapsed_seconds": elapsed_seconds,
             "items": items,
             "message": self._batch_message(
                 processed_count=len(items),
                 completed_count=completed_count,
                 failed_count=failed_count,
+                stop_reason=stop_reason,
             ),
         }
+
+    def _execute_queued_serial(
+        self,
+        *,
+        worker_id: str,
+        lease_seconds: Any,
+        operator_names: list[str],
+        limit: int,
+        started_at: float,
+        time_budget_seconds: float,
+    ) -> tuple[list[Dict[str, Any]], str]:
+        stop_reason = "limit_reached"
+        items: list[Dict[str, Any]] = []
+        for _index in range(limit):
+            result = self._execute_next_registered_job(
+                worker_id=worker_id,
+                lease_seconds=lease_seconds,
+                operator_names=operator_names,
+            )
+            if not result:
+                stop_reason = "queue_empty"
+                break
+            items.append(result)
+            if time.monotonic() - started_at >= time_budget_seconds:
+                stop_reason = "time_budget_exhausted"
+                break
+        return items, stop_reason
+
+    def _execute_queued_concurrent(
+        self,
+        *,
+        worker_ids: list[str],
+        lease_seconds: Any,
+        operator_names: list[str],
+        limit: int,
+        started_at: float,
+        time_budget_seconds: float,
+    ) -> tuple[list[Dict[str, Any]], str]:
+        stop_reason = "limit_reached"
+        stop_scheduling = False
+        scheduled_count = 0
+        items: list[Dict[str, Any]] = []
+
+        with ThreadPoolExecutor(max_workers=len(worker_ids)) as executor:
+            futures = {}
+
+            def schedule(worker_id: str) -> None:
+                nonlocal scheduled_count
+                if scheduled_count >= limit:
+                    return
+                future = executor.submit(
+                    self._execute_next_registered_job,
+                    worker_id=worker_id,
+                    lease_seconds=lease_seconds,
+                    operator_names=operator_names,
+                )
+                futures[future] = worker_id
+                scheduled_count += 1
+
+            for worker_id in worker_ids:
+                schedule(worker_id)
+
+            while futures:
+                completed, _pending = wait(
+                    futures,
+                    return_when=FIRST_COMPLETED,
+                )
+                for future in completed:
+                    slot_worker_id = futures.pop(future)
+                    result = future.result()
+                    if result:
+                        items.append(result)
+                    else:
+                        stop_reason = "queue_empty"
+                        stop_scheduling = True
+
+                    budget_exhausted = (
+                        time.monotonic() - started_at >= time_budget_seconds
+                    )
+                    if budget_exhausted and scheduled_count < limit:
+                        stop_reason = "time_budget_exhausted"
+                        stop_scheduling = True
+
+                    if (
+                        not stop_scheduling
+                        and scheduled_count < limit
+                        and not budget_exhausted
+                    ):
+                        schedule(slot_worker_id)
+
+        if not items and stop_reason == "limit_reached":
+            stop_reason = "queue_empty"
+        return items, stop_reason
 
     def _execute_next_registered_job(
         self,
@@ -134,42 +253,33 @@ class LocalProcessingExecutorService:
             asset = self.catalog.get_asset(job["asset_id"])
             binding = self._binding_for(job["operator_name"])
             executor = self.executor_registry.create(binding["kind"])
-            output = executor.execute(
+            raw_output = executor.execute(
                 asset=asset,
                 job=job,
                 binding=binding,
                 output_dir=self._output_dir(),
             )
-            output_asset = self.catalog.register_derivation(
-                asset["asset_id"],
-                {
-                    "name": output.name,
-                    "uri": output.uri,
-                    "modality": output.modality,
-                    "mime_type": output.mime_type,
-                    "checksum": output.checksum,
-                    "size_bytes": output.size_bytes,
-                    "metadata": output.metadata,
-                    "operation": {
-                        "name": job["operator_name"],
-                        "version": job.get("operator_version"),
-                        "parameters": job.get("parameters") or {},
-                        "metrics": output.metrics,
-                    },
-                },
+            outputs = self._normalize_outputs(raw_output)
+            output_assets = self._register_output_assets(
+                source_asset=asset,
+                job=job,
+                outputs=outputs,
             )
+            output_asset = output_assets[0]
+            metrics = self._job_metrics(outputs=outputs, output_assets=output_assets)
             completed = self.job_service.complete_job(
                 job["job_id"],
                 {
                     "worker_id": worker_id,
                     "output_asset_id": output_asset["asset_id"],
-                    "metrics": output.metrics,
+                    "metrics": metrics,
                 },
             )
             return {
                 "status": completed["status"],
                 "job": completed,
                 "output_asset": output_asset,
+                "output_assets": output_assets,
                 "message": completed.get("message") or "",
             }
         except Exception as exc:
@@ -188,8 +298,70 @@ class LocalProcessingExecutorService:
                 "status": failed["status"],
                 "job": failed,
                 "output_asset": None,
+                "output_assets": [],
                 "message": failed.get("message") or str(exc),
             }
+
+    def _normalize_outputs(self, output: Any) -> list[LocalProcessingOutput]:
+        outputs = output if isinstance(output, list) else [output]
+        if not outputs:
+            raise AssetValidationError(
+                "Local processing executor did not produce any output assets."
+            )
+        for item in outputs:
+            if not isinstance(item, LocalProcessingOutput):
+                raise AssetValidationError(
+                    "Local processing executor returned an invalid output payload."
+                )
+        return outputs
+
+    def _register_output_assets(
+        self,
+        *,
+        source_asset: Dict[str, Any],
+        job: Dict[str, Any],
+        outputs: list[LocalProcessingOutput],
+    ) -> list[Dict[str, Any]]:
+        output_assets: list[Dict[str, Any]] = []
+        for output in outputs:
+            output_assets.append(
+                self.catalog.register_derivation(
+                    source_asset["asset_id"],
+                    {
+                        "name": output.name,
+                        "uri": output.uri,
+                        "modality": output.modality,
+                        "mime_type": output.mime_type,
+                        "checksum": output.checksum,
+                        "size_bytes": output.size_bytes,
+                        "metadata": output.metadata,
+                        "operation": {
+                            "name": job["operator_name"],
+                            "version": job.get("operator_version"),
+                            "parameters": job.get("parameters") or {},
+                            "metrics": output.metrics,
+                        },
+                    },
+                )
+            )
+        return output_assets
+
+    @staticmethod
+    def _job_metrics(
+        *,
+        outputs: list[LocalProcessingOutput],
+        output_assets: list[Dict[str, Any]],
+    ) -> Dict[str, Any]:
+        if len(outputs) == 1:
+            return dict(outputs[0].metrics)
+        metrics = dict(outputs[0].metrics)
+        metrics["output_asset_count"] = len(output_assets)
+        metrics["output_asset_ids"] = [
+            str(asset.get("asset_id"))
+            for asset in output_assets
+            if str(asset.get("asset_id") or "").strip()
+        ]
+        return metrics
 
     def _register_worker(self, *, worker_id: str, operator_names: list[str]) -> None:
         operators = self.operator_registry.list_operators().get("items") or []
@@ -284,6 +456,65 @@ class LocalProcessingExecutorService:
             )
         return requested
 
+    def _batch_concurrency(self, value: Any) -> int:
+        maximum = self._positive_int(
+            self._required_config("assets.local_processing.max_concurrency"),
+            "max_concurrency",
+        )
+        default = self._positive_int(
+            self._required_config("assets.local_processing.default_concurrency"),
+            "default_concurrency",
+        )
+        if default > maximum:
+            raise RuntimeError(
+                "assets.local_processing.default_concurrency cannot exceed "
+                "assets.local_processing.max_concurrency."
+            )
+        requested = (
+            default
+            if value is None
+            else self._positive_int(value, "concurrency")
+        )
+        if requested > maximum:
+            raise AssetValidationError(
+                f"concurrency must be less than or equal to max_concurrency ({maximum})."
+            )
+        return requested
+
+    def _worker_ids(self, worker_id: str, concurrency: int) -> list[str]:
+        if concurrency == 1:
+            return [worker_id]
+        template = self._required_text(
+            self._required_config(
+                "assets.local_processing.concurrent_worker_id_template"
+            ),
+            "concurrent worker_id template",
+        )
+        worker_ids: list[str] = []
+        for slot in range(1, concurrency + 1):
+            try:
+                slot_worker_id = template.format(worker_id=worker_id, slot=slot)
+            except (IndexError, KeyError, ValueError) as exc:
+                raise RuntimeError(
+                    "assets.local_processing.concurrent_worker_id_template must "
+                    "support {worker_id} and {slot}."
+                ) from exc
+            worker_ids.append(
+                self._required_text(slot_worker_id, "concurrent worker_id")
+            )
+        if len(set(worker_ids)) != len(worker_ids):
+            raise RuntimeError(
+                "assets.local_processing.concurrent_worker_id_template must "
+                "produce unique worker ids."
+            )
+        return worker_ids
+
+    def _batch_run_seconds(self) -> float:
+        return self._positive_float(
+            self._required_config("assets.local_processing.max_batch_run_seconds"),
+            "max_batch_run_seconds",
+        )
+
     @staticmethod
     def _batch_status(
         *,
@@ -307,13 +538,17 @@ class LocalProcessingExecutorService:
         processed_count: int,
         completed_count: int,
         failed_count: int,
+        stop_reason: str,
     ) -> str:
         if processed_count == 0:
             return "No queued local processing job is available."
-        return (
+        message = (
             f"Processed {processed_count} local processing job(s): "
             f"{completed_count} completed, {failed_count} failed."
         )
+        if stop_reason == "time_budget_exhausted":
+            return f"{message} Stopped at the configured local batch time budget."
+        return message
 
     def _ensure_enabled(self) -> None:
         if not bool(self._required_config("assets.local_processing.enabled")):
@@ -328,6 +563,13 @@ class LocalProcessingExecutorService:
     @staticmethod
     def _positive_int(value: Any, label: str) -> int:
         resolved = int(value)
+        if resolved <= 0:
+            raise AssetValidationError(f"{label} must be positive.")
+        return resolved
+
+    @staticmethod
+    def _positive_float(value: Any, label: str) -> float:
+        resolved = float(value)
         if resolved <= 0:
             raise AssetValidationError(f"{label} must be positive.")
         return resolved

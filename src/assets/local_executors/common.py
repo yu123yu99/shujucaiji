@@ -37,6 +37,7 @@ def build_output_path(
     job: dict[str, Any],
     binding: dict[str, Any],
     output_dir: Path,
+    extra_values: Optional[dict[str, Any]] = None,
 ) -> Path:
     extension = required_text(binding.get("output_extension"), "output_extension")
     template = required_text(
@@ -49,6 +50,11 @@ def build_output_path(
         "job_id": safe_filename_part(job.get("job_id")),
         "extension": extension if extension.startswith(".") else f".{extension}",
     }
+    if extra_values:
+        values.update({
+            str(key): safe_filename_part(value)
+            for key, value in extra_values.items()
+        })
     output_name = template.format(**values)
     resolved = (output_dir / output_name).resolve()
     if not resolved.is_relative_to(output_dir.resolve()):

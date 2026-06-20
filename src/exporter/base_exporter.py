@@ -2,6 +2,7 @@ import os
 import cv2
 import uuid
 from abc import ABC, abstractmethod
+from contextlib import contextmanager
 from typing import List, Dict, Any
 from src.config.config_manager import ConfigManager
 from src.db.db_manager import DBManager
@@ -19,6 +20,37 @@ class BaseDatasetExporter(ABC):
 
     def _new_export_zip_path(self, format_name: str) -> str:
         return os.path.join(self.export_dir, f"{format_name}_dataset_{uuid.uuid4().hex}.zip")
+
+    @contextmanager
+    def _atomic_export_zip_paths(self, format_name: str):
+        final_path = self._new_export_zip_path(format_name)
+        temp_suffix = str(
+            self.config.get("export.archive_temp_suffix") or ""
+        ).strip()
+        if (
+            not temp_suffix
+            or os.path.basename(temp_suffix) != temp_suffix
+            or temp_suffix in {".", ".."}
+        ):
+            raise ValueError(
+                "Configuration 'export.archive_temp_suffix' must be a safe filename suffix."
+            )
+        temp_path = f"{final_path}{temp_suffix}"
+        try:
+            yield temp_path, final_path
+            if not os.path.isfile(temp_path):
+                raise FileNotFoundError(
+                    "Dataset export archive was not generated."
+                )
+            os.replace(temp_path, final_path)
+        except Exception:
+            for candidate in (temp_path, final_path):
+                try:
+                    if os.path.isfile(candidate):
+                        os.remove(candidate)
+                except OSError:
+                    pass
+            raise
 
     def _make_temp_export_dir(self, format_name: str) -> str:
         temp_root = os.path.abspath(

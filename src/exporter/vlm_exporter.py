@@ -125,17 +125,18 @@ class VLMDatasetExporter(BaseDatasetExporter):
                 json.dump(sharegpt_dataset, f, ensure_ascii=False, indent=2)
 
         # 4. 打包为 ZIP
-        zip_output_path = self._new_export_zip_path("vlm")
-        with zipfile.ZipFile(zip_output_path, 'w', zipfile.ZIP_DEFLATED) as zipf:
-            for root, _, files in os.walk(vlm_dir):
-                for file in files:
-                    file_path = os.path.join(root, file)
-                    arcname = os.path.relpath(file_path, vlm_dir)
-                    zipf.write(file_path, arcname)
-
         try:
+            with self._atomic_export_zip_paths("vlm") as (
+                temp_zip_path,
+                zip_output_path,
+            ):
+                with zipfile.ZipFile(temp_zip_path, 'w', zipfile.ZIP_DEFLATED) as zipf:
+                    for root, _, files in os.walk(vlm_dir):
+                        for file in files:
+                            file_path = os.path.join(root, file)
+                            arcname = os.path.relpath(file_path, vlm_dir)
+                            zipf.write(file_path, arcname)
+        finally:
             shutil.rmtree(temp_dir, ignore_errors=True)
-        except Exception as e:
-            print(f"Failed to cleanup temp export folder {temp_dir}: {e}")
 
         return zip_output_path

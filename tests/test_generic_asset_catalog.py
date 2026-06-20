@@ -2,9 +2,12 @@ import datetime
 import json
 import math
 import struct
+import threading
+import time
 import wave
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
@@ -15,6 +18,7 @@ from fastapi.testclient import TestClient
 from src.api.routes import router as api_router
 from src.db.db_manager import DBManager
 from src.db.models import AssetProcessingJobModel, AssetProcessingWorkerModel
+from src.exporter.manifest_exporter import ManifestDatasetExporter
 
 
 class AssetCatalogTestConfig:
@@ -182,8 +186,13 @@ class AssetCatalogTestConfig:
             "assets.processing_jobs.default_lease_seconds": 60,
             "assets.processing_jobs.min_lease_seconds": 10,
             "assets.processing_jobs.max_lease_seconds": 300,
+            "assets.processing_jobs.recovery_batch_limit": 100,
+            "assets.processing_jobs.batch_create_limit": 50,
             "assets.processing_job_events.default_list_limit": 50,
             "assets.processing_job_events.max_list_limit": 200,
+            "assets.local_processing.default_concurrency": 1,
+            "assets.local_processing.max_concurrency": 1,
+            "assets.local_processing.concurrent_worker_id_template": "{worker_id}-slot-{slot}",
             "assets.processing_operator_registry.allow_unregistered": False,
             "assets.processing_operator_registry.operators": [
                 {
@@ -292,6 +301,7 @@ class AssetCatalogTestConfig:
             "export.manifest.include_local_files": True,
             "export.manifest.metadata_filename": "dataset.json",
             "export.manifest.schema_version": "1.0",
+            "export.archive_temp_suffix": ".partial",
             "export.package_verification.enabled": True,
             "export.package_verification.allowed_extensions": [".zip"],
             "export.package_verification.max_entries": 1000,
@@ -304,6 +314,11 @@ class AssetCatalogTestConfig:
             "storage.dataset_version_dir": str(tmp_path / "dataset_versions"),
             "dataset_versions.training_ready_min_samples": 1,
             "dataset_versions.status_key_prefix": "dataset_version_",
+            "dataset_versions.handoff_manifest_suffix": ".handoff.json",
+            "dataset_versions.handoff_manifest_schema_version": "1.0",
+            "dataset_versions.handoff_manifest_purpose": "external_training_preparation_handoff",
+            "dataset_versions.handoff_manifest_platform_role": "prepare_and_package_data_only",
+            "dataset_versions.handoff_manifest_in_platform_training": False,
             "training_preparation.minimum_samples": 1,
             "training_preparation.generic.minimum_annotated_assets": 1,
             "annotation_quality.generic.enabled": True,
@@ -926,7 +941,8 @@ def test_asset_catalog_rejects_modalities_not_enabled_in_config(asset_client):
 
 
 def test_asset_catalog_capabilities_are_config_driven(asset_client):
-    client, _db = asset_client
+    client, db = asset_client
+    db.config.values["assets.local_processing.max_batch_run_seconds"] = 42.5
 
     response = client.get("/api/assets/capabilities")
 
@@ -934,6 +950,7 @@ def test_asset_catalog_capabilities_are_config_driven(asset_client):
     payload = response.json()
     assert "audio" in payload["supported_modalities"]
     assert "sensor" in payload["supported_source_types"]
+    assert payload["processing_jobs"]["batch_create_limit"] == 50
     assert "dataset_versions" in payload["supported_lifecycle_stages"]
     assert payload["lifecycle_stage_by_status"]["labeled"] == "dataset_versions"
     assert payload["default_source_type"] == "external"
@@ -941,6 +958,9 @@ def test_asset_catalog_capabilities_are_config_driven(asset_client):
     assert payload["upload"]["auto_register"] is True
     assert payload["upload"]["source_type"] == "upload"
     assert payload["upload"]["status"] == "ready"
+    assert payload["local_processing"]["max_batch_run_seconds"] == 42.5
+    assert payload["local_processing"]["default_concurrency"] == 1
+    assert payload["local_processing"]["max_concurrency"] == 1
     assert ".wav" in payload["upload"]["allowed_extensions_by_modality"]["audio"]
     assert ".pcd" in payload["upload"]["allowed_extensions_by_modality"]["pointcloud"]
     assert payload["default_annotation_type_by_modality"]["audio"] == "transcript"
@@ -1215,6 +1235,214 @@ def test_manifest_dataset_version_packages_generic_assets_and_annotations(
         archived_file = manifest_rows[0]["archive_path"]
         assert archived_file in names
         assert archive.read(archived_file) == b"audio bytes"
+
+
+def test_manifest_dataset_version_freezes_multimodal_handoff_package(
+    asset_client,
+    tmp_path,
+):
+    client, _db = asset_client
+    sample_specs = [
+        {
+            "filename": "camera-frame.png",
+            "content": b"png bytes",
+            "modality": "image",
+            "mime_type": "image/png",
+            "annotation_type": "classification",
+            "label": "vehicle",
+            "payload": {"class": "vehicle"},
+        },
+        {
+            "filename": "traffic-clip.mp4",
+            "content": b"video bytes",
+            "modality": "video",
+            "mime_type": "video/mp4",
+            "annotation_type": "transcript",
+            "label": "traffic",
+            "payload": {"text": "traffic clip"},
+        },
+        {
+            "filename": "support-call.wav",
+            "content": b"audio bytes",
+            "modality": "audio",
+            "mime_type": "audio/wav",
+            "annotation_type": "transcript",
+            "label": "support",
+            "payload": {"text": "support call"},
+        },
+        {
+            "filename": "conversation.txt",
+            "content": b"hello text",
+            "modality": "text",
+            "mime_type": "text/plain",
+            "annotation_type": "intent",
+            "label": "support",
+            "payload": {"intent": "support"},
+        },
+        {
+            "filename": "guide.md",
+            "content": b"# Guide\nprepare data\n",
+            "modality": "document",
+            "mime_type": "text/markdown",
+            "annotation_type": "intent",
+            "label": "instruction",
+            "payload": {"intent": "instruction"},
+        },
+        {
+            "filename": "measurements.csv",
+            "content": b"id,value\n1,42\n",
+            "modality": "table",
+            "mime_type": "text/csv",
+            "annotation_type": "topic",
+            "label": "metrics",
+            "payload": {"topic": "metrics"},
+        },
+        {
+            "filename": "scan.bin",
+            "content": struct.pack("<ffff", 0.0, 1.0, 2.0, 0.5),
+            "modality": "pointcloud",
+            "mime_type": "application/octet-stream",
+            "annotation_type": "bbox_3d",
+            "label": "obstacle",
+            "payload": {"center": [0.0, 1.0, 2.0], "size": [1.0, 1.0, 1.0]},
+        },
+    ]
+
+    assets = []
+    for spec in sample_specs:
+        sample_path = tmp_path / spec["filename"]
+        sample_path.write_bytes(spec["content"])
+        asset_response = client.post(
+            "/api/assets",
+            json={
+                "name": spec["filename"],
+                "uri": str(sample_path),
+                "modality": spec["modality"],
+                "mime_type": spec["mime_type"],
+                "source_type": "upload",
+                "metadata": {"acceptance": True},
+            },
+        )
+        assert asset_response.status_code == 201, asset_response.text
+        asset = asset_response.json()
+        assets.append(asset)
+        annotation_response = client.post(
+            f"/api/assets/{asset['asset_id']}/annotations",
+            json={
+                "annotation_type": spec["annotation_type"],
+                "label": spec["label"],
+                "payload": spec["payload"],
+                "source": "human",
+            },
+        )
+        assert annotation_response.status_code == 201, annotation_response.text
+
+    response = client.post(
+        "/api/integration/dataset-versions/from-current-dataset",
+        json={
+            "name": "mixed-modality-handoff-v1",
+            "description": "Acceptance package for training-preparation handoff.",
+            "export_format": "manifest",
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    version = response.json()
+    expected_distribution = {
+        spec["modality"]: 1
+        for spec in sample_specs
+    }
+    assert version["training_ready"] is True
+    assert version["summary"]["sample_count"] == len(sample_specs)
+    assert version["summary"]["modality_distribution"] == expected_distribution
+    assert version["summary"]["annotation_quality"]["valid_assets"] == len(sample_specs)
+
+    handoff_artifact = version["artifacts"]["handoff"]
+    assert handoff_artifact["purpose"] == "external_training_preparation_handoff"
+    assert handoff_artifact["handoff_ready"] is True
+    assert handoff_artifact["in_platform_training"] is False
+
+    handoff_payload = json.loads(Path(handoff_artifact["path"]).read_text(encoding="utf-8"))
+    assert handoff_payload["purpose"] == "external_training_preparation_handoff"
+    assert handoff_payload["handoff_ready"] is True
+    assert handoff_payload["handoff"]["platform_role"] == "prepare_and_package_data_only"
+    assert handoff_payload["handoff"]["in_platform_training"] is False
+    assert handoff_payload["summary"]["modality_distribution"] == expected_distribution
+    assert {sample["modality"] for sample in handoff_payload["samples"]} == set(
+        expected_distribution
+    )
+    assert all(sample["annotation_count"] == 1 for sample in handoff_payload["samples"])
+
+    export_path = Path(version["artifacts"]["export"]["path"])
+    with zipfile.ZipFile(export_path) as archive:
+        names = set(archive.namelist())
+        metadata = json.loads(archive.read("dataset.json").decode("utf-8"))
+        manifest_rows = [
+            json.loads(line)
+            for line in archive.read("manifest.jsonl").decode("utf-8").splitlines()
+            if line.strip()
+        ]
+
+        assert metadata["sample_count"] == len(sample_specs)
+        assert metadata["modality_distribution"] == expected_distribution
+        assert metadata["lineage_sample_count"] == 0
+        assert len(manifest_rows) == len(sample_specs)
+        rows_by_modality = {row["modality"]: row for row in manifest_rows}
+        assert set(rows_by_modality) == set(expected_distribution)
+        for spec in sample_specs:
+            row = rows_by_modality[spec["modality"]]
+            assert row["asset_id"] in {asset["asset_id"] for asset in assets}
+            assert row["archive_path"] in names
+            assert row["archive_path"].startswith(f"assets/{spec['modality']}/")
+            assert archive.read(row["archive_path"]) == spec["content"]
+            assert row["annotations"][0]["annotation_type"] == spec["annotation_type"]
+            assert row["annotations"][0]["payload"] == spec["payload"]
+
+
+def test_manifest_export_failure_removes_partial_and_final_archives(
+    asset_client,
+    tmp_path,
+    monkeypatch,
+):
+    client, db = asset_client
+    sample_path = tmp_path / "atomic-export.txt"
+    sample_path.write_text("atomic export", encoding="utf-8")
+    asset_response = client.post(
+        "/api/assets",
+        json={
+            "name": sample_path.name,
+            "uri": str(sample_path),
+            "modality": "text",
+            "mime_type": "text/plain",
+            "source_type": "upload",
+            "metadata": {},
+        },
+    )
+    assert asset_response.status_code == 201, asset_response.text
+    asset = asset_response.json()
+    annotation_response = client.post(
+        f"/api/assets/{asset['asset_id']}/annotations",
+        json={
+            "annotation_type": "intent",
+            "label": "acceptance",
+            "payload": {"intent": "acceptance"},
+        },
+    )
+    assert annotation_response.status_code == 201, annotation_response.text
+
+    def fail_archive_write(*_args, **_kwargs):
+        raise OSError("simulated archive write failure")
+
+    monkeypatch.setattr(zipfile.ZipFile, "write", fail_archive_write)
+
+    with pytest.raises(OSError, match="simulated archive write failure"):
+        ManifestDatasetExporter(db.config, db).export()
+
+    export_dir = Path(db.config.get("storage.export_dir"))
+    temp_dir = Path(db.config.get("storage.export_temp_dir"))
+    assert list(export_dir.glob("manifest_dataset_*.zip")) == []
+    assert list(export_dir.glob(f"*{db.config.get('export.archive_temp_suffix')}")) == []
+    assert list(temp_dir.iterdir()) == []
 
 
 def test_manifest_dataset_version_excludes_quality_blocked_assets_and_records_report(
@@ -2012,6 +2240,107 @@ def test_asset_processing_job_failure_restores_source_status(asset_client):
     assert client.get(f"/api/assets/{source['asset_id']}").json()["status"] == "collected"
 
 
+def test_failed_asset_processing_job_can_be_manually_requeued_with_audit_event(
+    asset_client,
+):
+    client, _db = asset_client
+    source = client.post(
+        "/api/assets",
+        json={
+            "name": "retry-document.pdf",
+            "uri": "s3://datasets/retry-document.pdf",
+            "modality": "document",
+            "source_type": "external",
+            "metadata": {},
+        },
+    ).json()
+    job = client.post(
+        f"/api/assets/{source['asset_id']}/processing-jobs",
+        json={
+            "operation": {
+                "name": "extract_text",
+                "parameters": {"language": "zh"},
+            },
+            "max_attempts": 2,
+        },
+    ).json()
+    client.post(
+        "/api/assets/processing-jobs/claim",
+        json={"worker_id": "retry-worker", "operator_name": "extract_text"},
+    )
+    client.post(
+        f"/api/assets/processing-jobs/{job['job_id']}/fail",
+        json={
+            "worker_id": "retry-worker",
+            "message": "Temporary OCR failure",
+            "details": {"retryable": True},
+        },
+    )
+
+    retry_response = client.post(
+        f"/api/assets/processing-jobs/{job['job_id']}/retry"
+    )
+
+    assert retry_response.status_code == 200, retry_response.text
+    retried = retry_response.json()
+    assert retried["job_id"] == job["job_id"]
+    assert retried["status"] == "queued"
+    assert retried["attempt_count"] == 0
+    assert retried["max_attempts"] == 2
+    assert retried["worker_id"] is None
+    assert retried["error_details"] == {}
+    assert retried["completed_at"] is None
+    assert client.get(f"/api/assets/{source['asset_id']}").json()["status"] == "processing"
+
+    events = client.get(
+        f"/api/assets/processing-jobs/{job['job_id']}/events"
+    ).json()["items"]
+    assert [item["event_type"] for item in events] == [
+        "queued",
+        "claimed",
+        "failed",
+        "manual_retry_queued",
+    ]
+    assert events[-1]["details"]["previous_attempt_count"] == 1
+
+    claimed_again = client.post(
+        "/api/assets/processing-jobs/claim",
+        json={"worker_id": "retry-worker-2", "operator_name": "extract_text"},
+    ).json()
+    assert claimed_again["job_id"] == job["job_id"]
+    assert claimed_again["attempt_count"] == 1
+
+
+def test_processing_job_retry_rejects_non_failed_job(asset_client):
+    client, _db = asset_client
+    source = client.post(
+        "/api/assets",
+        json={
+            "name": "queued-document.pdf",
+            "uri": "s3://datasets/queued-document.pdf",
+            "modality": "document",
+            "source_type": "external",
+            "metadata": {},
+        },
+    ).json()
+    job = client.post(
+        f"/api/assets/{source['asset_id']}/processing-jobs",
+        json={
+            "operation": {
+                "name": "extract_text",
+                "parameters": {"language": "zh"},
+            }
+        },
+    ).json()
+
+    response = client.post(
+        f"/api/assets/processing-jobs/{job['job_id']}/retry"
+    )
+
+    assert response.status_code == 409
+    assert "failed" in response.json()["detail"].lower()
+
+
 def test_asset_processing_job_rejects_parallel_active_job(asset_client):
     client, _db = asset_client
     source = client.post(
@@ -2659,6 +2988,71 @@ def test_asset_processing_job_reclaims_expired_lease_then_fails_when_exhausted(
     assert events_response.json()["items"][4]["details"]["expired_worker_id"] == "table-worker-2"
 
 
+def test_expired_processing_jobs_can_be_recovered_without_another_worker_claim(
+    asset_client,
+):
+    client, db = asset_client
+    source = client.post(
+        "/api/assets",
+        json={
+            "name": "orphaned-telemetry.parquet",
+            "uri": "s3://datasets/orphaned-telemetry.parquet",
+            "modality": "table",
+            "source_type": "sensor",
+            "metadata": {},
+        },
+    ).json()
+    job = client.post(
+        f"/api/assets/{source['asset_id']}/processing-jobs",
+        json={
+            "operation": {"name": "normalize_table", "parameters": {}},
+            "max_attempts": 1,
+        },
+    ).json()
+    claim = client.post(
+        "/api/assets/processing-jobs/claim",
+        json={"worker_id": "disconnected-table-worker", "lease_seconds": 30},
+    )
+    assert claim.status_code == 200, claim.text
+
+    session = db.Session()
+    row = session.query(AssetProcessingJobModel).filter_by(job_id=job["job_id"]).one()
+    row.lease_expires_at = datetime.datetime.utcnow() - datetime.timedelta(seconds=1)
+    session.commit()
+    db.Session.remove()
+
+    recovery_response = client.post("/api/assets/processing-jobs/recover-expired")
+    assert recovery_response.status_code == 200, recovery_response.text
+    recovery = recovery_response.json()
+    assert recovery["status"] == "completed"
+    assert recovery["recovered_count"] == 1
+    assert recovery["requeued_count"] == 0
+    assert recovery["failed_count"] == 1
+    assert recovery["limit"] == 100
+    assert recovery["scanned_at"]
+
+    recovered_job = client.get(
+        f"/api/assets/processing-jobs/{job['job_id']}"
+    ).json()
+    assert recovered_job["status"] == "failed"
+    assert recovered_job["lease_expires_at"] is None
+    assert recovered_job["error_details"]["reason"] == "lease_expired"
+    assert client.get(f"/api/assets/{source['asset_id']}").json()["status"] == "collected"
+
+    second_recovery = client.post("/api/assets/processing-jobs/recover-expired")
+    assert second_recovery.status_code == 200, second_recovery.text
+    assert second_recovery.json()["recovered_count"] == 0
+
+    events = client.get(
+        f"/api/assets/processing-jobs/{job['job_id']}/events"
+    ).json()["items"]
+    assert [item["event_type"] for item in events] == [
+        "queued",
+        "claimed",
+        "lease_expired_failed",
+    ]
+
+
 def _enable_text_local_processing(db, output_dir: Path) -> None:
     db.config.values.update({
         "assets.local_processing.enabled": True,
@@ -2667,6 +3061,7 @@ def _enable_text_local_processing(db, output_dir: Path) -> None:
         "assets.local_processing.output_dir": str(output_dir),
         "assets.local_processing.default_batch_limit": 2,
         "assets.local_processing.max_batch_limit": 5,
+        "assets.local_processing.max_batch_run_seconds": 300.0,
         "assets.local_processing.operator_bindings": {
             "normalize_text": {
                 "kind": "text_normalize",
@@ -2736,6 +3131,153 @@ def _create_text_processing_job(
     return source, job_response.json()
 
 
+def test_processing_jobs_can_be_created_for_selected_assets_in_batch(
+    asset_client,
+    tmp_path,
+):
+    client, db = asset_client
+    _enable_text_local_processing(db, tmp_path / "local_processing_outputs")
+    db.config.values["assets.processing_jobs.batch_create_limit"] = 2
+    sources = []
+    for index in range(3):
+        source_path = tmp_path / f"batch-source-{index}.txt"
+        source_path.write_text(f" Training sample {index} \n", encoding="utf-8")
+        response = client.post(
+            "/api/assets",
+            json={
+                "name": source_path.name,
+                "uri": str(source_path),
+                "modality": "text",
+                "mime_type": "text/plain",
+                "source_type": "upload",
+                "status": "ready",
+                "metadata": {},
+            },
+        )
+        assert response.status_code == 201, response.text
+        sources.append(response.json())
+    active_response = client.post(
+        f"/api/assets/{sources[1]['asset_id']}/processing-jobs",
+        json={
+            "operation": {
+                "name": "normalize_text",
+                "parameters": {},
+            }
+        },
+    )
+    assert active_response.status_code == 201, active_response.text
+
+    batch_response = client.post(
+        "/api/assets/processing-jobs/batch",
+        json={
+            "asset_ids": [sources[0]["asset_id"], sources[1]["asset_id"]],
+            "operation": {
+                "name": "normalize_text",
+                "parameters": {
+                    "collapse_blank_lines": True,
+                },
+            },
+            "priority": 7,
+            "max_attempts": 2,
+        },
+    )
+
+    assert batch_response.status_code == 201, batch_response.text
+    payload = batch_response.json()
+    assert payload["status"] == "completed"
+    assert payload["limit"] == 2
+    assert payload["requested_count"] == 2
+    assert payload["created_count"] == 1
+    assert payload["skipped_count"] == 1
+    assert payload["error_count"] == 0
+    assert payload["created"][0]["asset_id"] == sources[0]["asset_id"]
+    assert payload["created"][0]["priority"] == 7
+    assert payload["created"][0]["max_attempts"] == 2
+    assert payload["skipped"][0]["asset_id"] == sources[1]["asset_id"]
+    assert "active processing job" in payload["skipped"][0]["reason"]
+
+    over_limit_response = client.post(
+        "/api/assets/processing-jobs/batch",
+        json={
+            "asset_ids": [source["asset_id"] for source in sources],
+            "operation": {
+                "name": "normalize_text",
+                "parameters": {},
+            },
+        },
+    )
+    assert over_limit_response.status_code == 400
+    assert "batch_create_limit" in over_limit_response.json()["detail"]
+
+
+def test_local_processing_executor_uses_configured_concurrency_slots(monkeypatch):
+    from src.assets.local_processing import LocalProcessingExecutorService
+
+    config = SimpleNamespace(
+        get=lambda key, default=None: {
+            "assets.local_processing.enabled": True,
+            "assets.local_processing.worker_id": "local-worker",
+            "assets.local_processing.default_batch_limit": 4,
+            "assets.local_processing.max_batch_limit": 4,
+            "assets.local_processing.max_batch_run_seconds": 30.0,
+            "assets.local_processing.default_concurrency": 3,
+            "assets.local_processing.max_concurrency": 3,
+            "assets.local_processing.concurrent_worker_id_template": (
+                "{worker_id}-slot-{slot}"
+            ),
+            "assets.processing_jobs.completed_status": "completed",
+            "assets.processing_jobs.failed_status": "failed",
+        }.get(key, default)
+    )
+    service = LocalProcessingExecutorService(config, object())
+    active_lock = threading.Lock()
+    active_count = 0
+    max_active_count = 0
+    worker_ids = []
+
+    monkeypatch.setattr(service, "_target_operator_names", lambda _name: ["normalize_text"])
+    monkeypatch.setattr(service, "_register_worker", lambda **_kwargs: None)
+
+    def fake_execute_next_registered_job(*, worker_id, lease_seconds, operator_names):
+        nonlocal active_count, max_active_count
+        with active_lock:
+            active_count += 1
+            max_active_count = max(max_active_count, active_count)
+            worker_ids.append(worker_id)
+        time.sleep(0.08)
+        with active_lock:
+            active_count -= 1
+        return {
+            "status": "completed",
+            "job": {
+                "job_id": f"job-{len(worker_ids)}",
+                "status": "completed",
+                "worker_id": worker_id,
+            },
+            "output_asset": None,
+            "output_assets": [],
+            "message": "completed",
+        }
+
+    monkeypatch.setattr(
+        service,
+        "_execute_next_registered_job",
+        fake_execute_next_registered_job,
+    )
+
+    result = service.execute_queued({})
+
+    assert result["status"] == "completed"
+    assert result["processed_count"] == 4
+    assert result["concurrency"] == 3
+    assert max_active_count == 3
+    assert set(worker_ids[:3]) == {
+        "local-worker-slot-1",
+        "local-worker-slot-2",
+        "local-worker-slot-3",
+    }
+
+
 def _enable_table_local_processing(db, output_dir: Path) -> None:
     db.config.values.update({
         "assets.local_processing.enabled": True,
@@ -2744,6 +3286,7 @@ def _enable_table_local_processing(db, output_dir: Path) -> None:
         "assets.local_processing.output_dir": str(output_dir),
         "assets.local_processing.default_batch_limit": 2,
         "assets.local_processing.max_batch_limit": 5,
+        "assets.local_processing.max_batch_run_seconds": 300.0,
         "assets.local_processing.operator_bindings": {
             "normalize_table": {
                 "kind": "table_normalize",
@@ -2777,6 +3320,7 @@ def _enable_document_local_processing(db, output_dir: Path) -> None:
         "assets.local_processing.output_dir": str(output_dir),
         "assets.local_processing.default_batch_limit": 2,
         "assets.local_processing.max_batch_limit": 5,
+        "assets.local_processing.max_batch_run_seconds": 300.0,
         "assets.local_processing.operator_bindings": {
             "extract_document_text": {
                 "kind": "document_text_extract",
@@ -2830,6 +3374,7 @@ def _enable_audio_local_processing(db, output_dir: Path) -> None:
         "assets.local_processing.output_dir": str(output_dir),
         "assets.local_processing.default_batch_limit": 2,
         "assets.local_processing.max_batch_limit": 5,
+        "assets.local_processing.max_batch_run_seconds": 300.0,
         "assets.local_processing.operator_bindings": {
             "normalize_wav": {
                 "kind": "wav_normalize",
@@ -2891,6 +3436,7 @@ def _enable_pointcloud_local_processing(db, output_dir: Path) -> None:
         "assets.local_processing.output_dir": str(output_dir),
         "assets.local_processing.default_batch_limit": 2,
         "assets.local_processing.max_batch_limit": 5,
+        "assets.local_processing.max_batch_run_seconds": 300.0,
         "assets.local_processing.operator_bindings": {
             "normalize_pointcloud": {
                 "kind": "pointcloud_normalize",
@@ -2952,6 +3498,7 @@ def _enable_video_local_processing(db, output_dir: Path) -> None:
         "assets.local_processing.output_dir": str(output_dir),
         "assets.local_processing.default_batch_limit": 2,
         "assets.local_processing.max_batch_limit": 5,
+        "assets.local_processing.max_batch_run_seconds": 300.0,
         "assets.local_processing.operator_bindings": {
             "normalize_video": {
                 "kind": "video_normalize",
@@ -2992,6 +3539,66 @@ def _enable_video_local_processing(db, output_dir: Path) -> None:
                     "minimum": 1,
                     "maximum": 60,
                     "default": 1,
+                },
+            },
+            "additionalProperties": False,
+        },
+    })
+
+
+def _enable_video_keyframe_local_processing(db, output_dir: Path) -> None:
+    db.config.values.update({
+        "assets.local_processing.enabled": True,
+        "assets.local_processing.worker_id": "local-video-keyframe-worker",
+        "assets.local_processing.display_name": "Local Video Keyframe Worker",
+        "assets.local_processing.output_dir": str(output_dir),
+        "assets.local_processing.default_batch_limit": 2,
+        "assets.local_processing.max_batch_limit": 5,
+        "assets.local_processing.max_batch_run_seconds": 300.0,
+        "assets.local_processing.operator_bindings": {
+            "extract_video_keyframes": {
+                "kind": "video_keyframe_extract",
+                "output_modality": "image",
+                "output_mime_type": "image/jpeg",
+                "output_extension": ".jpg",
+                "output_name_suffix": "keyframe",
+                "output_filename_template": (
+                    "{source_stem}.{suffix}.{job_id}.{frame_index}{extension}"
+                ),
+                "max_input_bytes": 1048576,
+                "max_duration_seconds": 30.0,
+                "max_input_frames": 300,
+                "max_output_frames": 20,
+                "max_width": 1920,
+                "max_height": 1080,
+                "minimum_fps": 0.01,
+                "allowed_input_extensions": [".avi", ".mp4"],
+                "source_format": "opencv_video",
+                "output_format": "jpeg",
+                "jpeg_quality": 95,
+                "frame_index_width": 6,
+                "metadata_key": "local_processing",
+                "temp_name_suffix": ".partial",
+            }
+        },
+    })
+    db.config.values["assets.processing_operator_registry.operators"].append({
+        "name": "extract_video_keyframes",
+        "version": "1.0",
+        "label": "Extract video keyframes",
+        "description": "Extract video frames into image assets ready for annotation.",
+        "category": "extraction",
+        "input_modalities": ["video"],
+        "output_modalities": ["image"],
+        "enabled": True,
+        "parameter_schema": {
+            "type": "object",
+            "properties": {
+                "frame_step": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 60,
+                    "default": 30,
                 },
             },
             "additionalProperties": False,
@@ -3166,6 +3773,7 @@ def test_local_processing_executor_completes_text_job_and_registers_derivation(
         "assets.local_processing.output_dir": str(output_dir),
         "assets.local_processing.default_batch_limit": 2,
         "assets.local_processing.max_batch_limit": 5,
+        "assets.local_processing.max_batch_run_seconds": 300.0,
         "assets.local_processing.operator_bindings": {
             "normalize_text": {
                 "kind": "text_normalize",
@@ -3304,6 +3912,56 @@ def test_local_processing_executor_batches_queued_text_jobs_up_to_configured_lim
     )
     assert over_limit_response.status_code == 400
     assert "max_batch_limit" in over_limit_response.json()["detail"]
+
+
+def test_local_processing_executor_stops_batch_at_configured_time_budget(
+    asset_client,
+    tmp_path,
+    monkeypatch,
+):
+    client, db = asset_client
+    output_dir = tmp_path / "local_processing_outputs"
+    _enable_text_local_processing(db, output_dir)
+    db.config.values["assets.local_processing.max_batch_run_seconds"] = 1
+    queued_jobs = []
+    for index in range(3):
+        _source, job = _create_text_processing_job(
+            client,
+            tmp_path / f"budgeted-{index}.txt",
+        )
+        queued_jobs.append(job)
+
+    import src.assets.local_processing as local_processing_module
+
+    ticks = iter([0.0, 1.5, 1.5])
+    monkeypatch.setattr(
+        local_processing_module,
+        "time",
+        SimpleNamespace(monotonic=lambda: next(ticks)),
+        raising=False,
+    )
+
+    execute_response = client.post(
+        "/api/assets/processing-jobs/execute-queued",
+        json={"limit": 3},
+    )
+
+    assert execute_response.status_code == 200, execute_response.text
+    payload = execute_response.json()
+    assert payload["status"] == "completed"
+    assert payload["processed_count"] == 1
+    assert payload["completed_count"] == 1
+    assert payload["failed_count"] == 0
+    assert payload["stop_reason"] == "time_budget_exhausted"
+    assert payload["time_budget_seconds"] == 1
+    assert payload["elapsed_seconds"] == 1.5
+
+    jobs_response = client.get("/api/assets/processing-jobs")
+    assert jobs_response.status_code == 200, jobs_response.text
+    jobs_by_id = {item["job_id"]: item for item in jobs_response.json()["items"]}
+    statuses = [jobs_by_id[job["job_id"]]["status"] for job in queued_jobs]
+    assert statuses.count("completed") == 1
+    assert statuses.count("queued") == 2
 
 
 def test_local_processing_executor_normalizes_csv_table_asset(
@@ -4080,6 +4738,151 @@ def test_local_processing_executor_rejects_corrupt_video_without_partial_output(
         "claimed",
         "failed",
     ]
+
+
+def test_local_processing_executor_extracts_video_keyframes_as_multiple_image_assets(
+    asset_client,
+    tmp_path,
+):
+    client, db = asset_client
+    output_dir = tmp_path / "local_processing_outputs"
+    _enable_video_keyframe_local_processing(db, output_dir)
+    source_path = tmp_path / "keyframes.avi"
+    _write_test_video(source_path, frame_count=9, fps=9.0, width=80, height=50)
+    source_response = client.post(
+        "/api/assets",
+        json={
+            "name": source_path.name,
+            "uri": str(source_path),
+            "modality": "video",
+            "mime_type": "video/x-msvideo",
+            "source_type": "upload",
+            "status": "ready",
+            "metadata": {},
+        },
+    )
+    assert source_response.status_code == 201, source_response.text
+    source = source_response.json()
+    job_response = client.post(
+        f"/api/assets/{source['asset_id']}/processing-jobs",
+        json={
+            "operation": {
+                "name": "extract_video_keyframes",
+                "parameters": {"frame_step": 3},
+            }
+        },
+    )
+    assert job_response.status_code == 201, job_response.text
+    queued_job = job_response.json()
+
+    execute_response = client.post(
+        "/api/assets/processing-jobs/execute-next",
+        json={"operator_name": "extract_video_keyframes"},
+    )
+
+    assert execute_response.status_code == 200, execute_response.text
+    payload = execute_response.json()
+    assert payload["status"] == "completed", payload
+    assert payload["job"]["job_id"] == queued_job["job_id"]
+    assert payload["job"]["worker_id"] == "local-video-keyframe-worker"
+    assert len(payload["output_assets"]) == 3
+    assert payload["output_asset"]["asset_id"] == payload["output_assets"][0]["asset_id"]
+    assert payload["job"]["output_asset_id"] == payload["output_asset"]["asset_id"]
+
+    output_ids = [asset["asset_id"] for asset in payload["output_assets"]]
+    assert len(set(output_ids)) == 3
+    output_paths = [Path(asset["uri"]) for asset in payload["output_assets"]]
+    assert len(set(output_paths)) == 3
+    for sequence_index, output_asset in enumerate(payload["output_assets"]):
+        assert output_asset["parent_asset_id"] == source["asset_id"]
+        assert output_asset["modality"] == "image"
+        assert output_asset["mime_type"] == "image/jpeg"
+        metadata = output_asset["metadata"]["local_processing"]
+        assert metadata["executor"] == "video_keyframe_extract"
+        assert metadata["source_extension"] == ".avi"
+        assert metadata["output_format"] == "jpeg"
+        assert metadata["frame_step"] == 3
+        assert metadata["output_sequence_index"] == sequence_index
+        assert metadata["frame_index"] == sequence_index * 3
+        assert output_paths[sequence_index].is_relative_to(output_dir)
+        assert output_paths[sequence_index].suffix == ".jpg"
+        image = cv2.imread(str(output_paths[sequence_index]))
+        assert image is not None
+        assert image.shape[:2] == (50, 80)
+
+    metrics = payload["job"]["metrics"]
+    assert metrics["input_frame_count"] == 9
+    assert metrics["output_frame_count"] == 3
+    assert metrics["output_asset_count"] == 3
+    assert metrics["frame_step"] == 3
+    assert metrics["input_fps"] == pytest.approx(9.0, abs=0.1)
+    assert metrics["input_width"] == 80
+    assert metrics["input_height"] == 50
+    assert metrics["output_asset_ids"] == output_ids
+    assert metrics["output_size_bytes"] == sum(path.stat().st_size for path in output_paths)
+
+    parent_lineage = client.get(
+        f"/api/assets/{source['asset_id']}/lineage"
+    ).json()
+    descendant_ids = [item["asset_id"] for item in parent_lineage["descendants"]]
+    assert descendant_ids == output_ids
+    for output_asset in payload["output_assets"]:
+        child_lineage = client.get(
+            f"/api/assets/{output_asset['asset_id']}/lineage"
+        ).json()
+        assert [item["asset_id"] for item in child_lineage["ancestors"]] == [
+            source["asset_id"]
+        ]
+    assert not list(output_dir.glob("*.partial*"))
+
+
+def test_local_processing_executor_rejects_corrupt_keyframe_video_without_outputs(
+    asset_client,
+    tmp_path,
+):
+    client, db = asset_client
+    output_dir = tmp_path / "local_processing_outputs"
+    _enable_video_keyframe_local_processing(db, output_dir)
+    source_path = tmp_path / "corrupt-keyframes.avi"
+    source_path.write_bytes(b"not-a-video-stream")
+    source = client.post(
+        "/api/assets",
+        json={
+            "name": source_path.name,
+            "uri": str(source_path),
+            "modality": "video",
+            "mime_type": "video/x-msvideo",
+            "source_type": "upload",
+            "status": "ready",
+            "metadata": {},
+        },
+    ).json()
+    queued_job = client.post(
+        f"/api/assets/{source['asset_id']}/processing-jobs",
+        json={
+            "operation": {
+                "name": "extract_video_keyframes",
+                "parameters": {"frame_step": 3},
+            }
+        },
+    ).json()
+
+    execute_response = client.post(
+        "/api/assets/processing-jobs/execute-next",
+        json={"operator_name": "extract_video_keyframes"},
+    )
+
+    assert execute_response.status_code == 200, execute_response.text
+    payload = execute_response.json()
+    assert payload["status"] == "failed"
+    assert payload["output_asset"] is None
+    assert payload["output_assets"] == []
+    assert payload["job"]["job_id"] == queued_job["job_id"]
+    assert payload["job"]["error_details"]["exception_type"] == "AssetValidationError"
+    assert "opened or decoded" in payload["message"]
+    assert not list(output_dir.glob("*.jpg"))
+    assert not list(output_dir.glob("*.partial*"))
+    assert client.get(f"/api/assets/{source['asset_id']}").json()["status"] == "ready"
 
 
 def test_manifest_dataset_version_preserves_generic_asset_lineage(asset_client):

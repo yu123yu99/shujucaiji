@@ -72,6 +72,41 @@ class AssetProcessingJobService:
             )
         return result["job"]
 
+    def create_jobs(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        limit = self._batch_create_limit()
+        asset_ids = self._batch_asset_ids(payload, limit=limit)
+        jobs: list[Dict[str, Any]] = []
+        skipped: list[Dict[str, str]] = []
+        errors: list[Dict[str, str]] = []
+        for asset_id in asset_ids:
+            try:
+                jobs.append(self.create_job(asset_id, payload))
+            except AssetConflictError as exc:
+                skipped.append({"asset_id": asset_id, "reason": str(exc)})
+            except (AssetNotFoundError, AssetValidationError) as exc:
+                errors.append({"asset_id": asset_id, "reason": str(exc)})
+
+        return {
+            "status": self._batch_create_status(
+                created_count=len(jobs),
+                skipped_count=len(skipped),
+                error_count=len(errors),
+            ),
+            "requested_count": len(asset_ids),
+            "created_count": len(jobs),
+            "skipped_count": len(skipped),
+            "error_count": len(errors),
+            "limit": limit,
+            "created": jobs,
+            "skipped": skipped,
+            "errors": errors,
+            "message": self._batch_create_message(
+                created_count=len(jobs),
+                skipped_count=len(skipped),
+                error_count=len(errors),
+            ),
+        }
+
     def claim_next(
         self,
         *,
@@ -172,6 +207,44 @@ class AssetProcessingJobService:
         self.worker_directory.mark_active(worker_id=worker_id, active_job_id=None)
         return result["job"]
 
+    def retry_job(self, job_id: str) -> Dict[str, Any]:
+        job = self.get_job(job_id)
+        failed_status = self._status("failed_status")
+        if job.get("status") != failed_status:
+            raise AssetConflictError(
+                "Only failed processing jobs can be manually retried."
+            )
+        asset = self.catalog.get_asset(job["asset_id"])
+        processing_status = self._status("processing_asset_status")
+        self._ensure_source_can_process(asset.get("status"), processing_status)
+        result = self.db.retry_asset_processing_job(
+            job_id=job_id,
+            failed_status=failed_status,
+            queued_status=self._status("queued_status"),
+            running_status=self._status("running_status"),
+            processing_asset_status=processing_status,
+            message="Failed processing job manually requeued.",
+        )
+        error = result.get("error")
+        if error == "job_not_found":
+            raise AssetNotFoundError(
+                f"Asset processing job '{job_id}' was not found."
+            )
+        if error == "asset_not_found":
+            raise AssetNotFoundError(f"Asset '{job['asset_id']}' was not found.")
+        messages = {
+            "invalid_status": "Only failed processing jobs can be manually retried.",
+            "active_job": "Asset already has another active processing job.",
+            "source_status_changed": (
+                "Asset status changed after the failure; retry was not queued."
+            ),
+        }
+        if error:
+            raise AssetConflictError(
+                messages.get(error, "Processing job retry conflicted.")
+            )
+        return result["job"]
+
     def get_job(self, job_id: str) -> Dict[str, Any]:
         job = self.db.get_asset_processing_job(job_id)
         if not job:
@@ -179,6 +252,23 @@ class AssetProcessingJobService:
                 f"Asset processing job '{job_id}' was not found."
             )
         return job
+
+    def recover_expired_jobs(self) -> Dict[str, Any]:
+        limit = int(
+            self._required_config("assets.processing_jobs.recovery_batch_limit")
+        )
+        if limit <= 0:
+            raise RuntimeError(
+                "assets.processing_jobs.recovery_batch_limit must be positive."
+            )
+        result = self.db.recover_expired_asset_processing_jobs(
+            queued_status=self._status("queued_status"),
+            running_status=self._status("running_status"),
+            failed_status=self._status("failed_status"),
+            processing_asset_status=self._status("processing_asset_status"),
+            limit=limit,
+        )
+        return {"status": "completed", **result}
 
     def list_jobs(
         self,
@@ -369,6 +459,77 @@ class AssetProcessingJobService:
                 f"Processing job list limit must be between 1 and {max_limit}."
             )
         return resolved
+
+    def _batch_create_limit(self) -> int:
+        limit = int(self._required_config("assets.processing_jobs.batch_create_limit"))
+        if limit <= 0:
+            raise RuntimeError(
+                "assets.processing_jobs.batch_create_limit must be positive."
+            )
+        return limit
+
+    def _batch_asset_ids(self, payload: Dict[str, Any], *, limit: int) -> list[str]:
+        asset_ids = self._text_list(payload.get("asset_ids") or [])
+        if not asset_ids:
+            workspace_id = self._optional_text(payload.get("workspace_id"))
+            if not workspace_id:
+                raise AssetValidationError(
+                    "asset_ids or workspace_id is required for batch job creation."
+                )
+            assets = self.catalog.list_assets(
+                modality=self._optional_text(payload.get("modality")),
+                status=self._optional_text(payload.get("status")),
+                include_legacy=False,
+                limit=limit,
+                workspace_id=workspace_id,
+            )
+            asset_ids = [
+                str(item.get("asset_id") or "").strip()
+                for item in assets.get("items") or []
+                if str(item.get("asset_id") or "").strip()
+            ]
+        if not asset_ids:
+            raise AssetValidationError("No assets matched the batch job request.")
+        if len(asset_ids) > limit:
+            raise AssetValidationError(
+                f"asset_ids exceeds assets.processing_jobs.batch_create_limit ({limit})."
+            )
+        return asset_ids
+
+    @staticmethod
+    def _text_list(value: Any) -> list[str]:
+        if not isinstance(value, list):
+            raise AssetValidationError("asset_ids must be a list.")
+        return list(dict.fromkeys(
+            str(item).strip()
+            for item in value
+            if str(item).strip()
+        ))
+
+    @staticmethod
+    def _batch_create_status(
+        *,
+        created_count: int,
+        skipped_count: int,
+        error_count: int,
+    ) -> str:
+        if error_count:
+            return "partial" if created_count or skipped_count else "failed"
+        if created_count or skipped_count:
+            return "completed"
+        return "idle"
+
+    @staticmethod
+    def _batch_create_message(
+        *,
+        created_count: int,
+        skipped_count: int,
+        error_count: int,
+    ) -> str:
+        return (
+            f"Created {created_count} processing job(s), "
+            f"skipped {skipped_count}, errors {error_count}."
+        )
 
     def _event_list_limit(self, value: Optional[int]) -> int:
         default_limit = int(

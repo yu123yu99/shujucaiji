@@ -212,6 +212,33 @@ class AssetProcessingJobRepository:
             )
             return _serialize_job(row)
 
+    def recover_expired_jobs(
+        self,
+        *,
+        queued_status: str,
+        running_status: str,
+        failed_status: str,
+        processing_asset_status: str,
+        limit: int,
+    ) -> Dict[str, Any]:
+        now = datetime.datetime.utcnow()
+        with self.db.session_scope() as session:
+            counts = self._recover_expired_jobs(
+                session,
+                now=now,
+                queued_status=queued_status,
+                running_status=running_status,
+                failed_status=failed_status,
+                processing_asset_status=processing_asset_status,
+                limit=limit,
+            )
+        return {
+            **counts,
+            "recovered_count": counts["requeued_count"] + counts["failed_count"],
+            "limit": limit,
+            "scanned_at": _format_datetime(now),
+        }
+
     def heartbeat_job(
         self,
         *,
@@ -303,6 +330,82 @@ class AssetProcessingJobRepository:
             message=message,
         )
 
+    def retry_job(
+        self,
+        *,
+        job_id: str,
+        failed_status: str,
+        queued_status: str,
+        running_status: str,
+        processing_asset_status: str,
+        message: str,
+    ) -> Dict[str, Any]:
+        now = datetime.datetime.utcnow()
+        with self.db.session_scope() as session:
+            row = (
+                session.query(AssetProcessingJobModel)
+                .filter(AssetProcessingJobModel.job_id == job_id)
+                .with_for_update()
+                .first()
+            )
+            if not row:
+                return {"error": "job_not_found", "job": None}
+            if row.status != failed_status:
+                return {"error": "invalid_status", "job": _serialize_job(row)}
+
+            asset = (
+                session.query(AssetModel)
+                .filter(AssetModel.asset_id == row.asset_id)
+                .with_for_update()
+                .first()
+            )
+            if not asset:
+                return {"error": "asset_not_found", "job": _serialize_job(row)}
+            active = (
+                session.query(AssetProcessingJobModel)
+                .filter(
+                    AssetProcessingJobModel.asset_id == row.asset_id,
+                    AssetProcessingJobModel.id != row.id,
+                    AssetProcessingJobModel.status.in_([queued_status, running_status]),
+                )
+                .order_by(AssetProcessingJobModel.created_at.asc())
+                .first()
+            )
+            if active:
+                return {"error": "active_job", "job": _serialize_job(active)}
+            if asset.status != row.source_status:
+                return {"error": "source_status_changed", "job": _serialize_job(row)}
+
+            previous_attempt_count = int(row.attempt_count or 0)
+            row.status = queued_status
+            row.worker_id = None
+            row.attempt_count = 0
+            row.output_asset_id = None
+            row.metrics_json = "{}"
+            row.error_details_json = "{}"
+            row.message = message
+            row.updated_at = now
+            row.claimed_at = None
+            row.heartbeat_at = None
+            row.lease_expires_at = None
+            row.completed_at = None
+            asset.status = processing_asset_status
+            session.flush()
+            record_job_event(
+                session,
+                job_id=row.job_id,
+                event_type="manual_retry_queued",
+                worker_id=None,
+                message=message,
+                details={
+                    "status": queued_status,
+                    "previous_attempt_count": previous_attempt_count,
+                    "max_attempts": int(row.max_attempts or 0),
+                },
+                created_at=now,
+            )
+            return {"error": None, "job": _serialize_job(row)}
+
     def _finish_job(
         self,
         *,
@@ -384,8 +487,9 @@ class AssetProcessingJobRepository:
         running_status: str,
         failed_status: str,
         processing_asset_status: str,
-    ) -> None:
-        rows = (
+        limit: Optional[int] = None,
+    ) -> Dict[str, int]:
+        query = (
             session.query(AssetProcessingJobModel)
             .filter(
                 AssetProcessingJobModel.status == running_status,
@@ -395,9 +499,12 @@ class AssetProcessingJobRepository:
                 ),
             )
             .order_by(AssetProcessingJobModel.id.asc())
-            .with_for_update(skip_locked=True)
-            .all()
         )
+        if limit is not None:
+            query = query.limit(limit)
+        rows = query.with_for_update(skip_locked=True).all()
+        requeued_count = 0
+        failed_count = 0
         for row in rows:
             expired_worker_id = row.worker_id
             details = _load_json(row.error_details_json)
@@ -414,6 +521,7 @@ class AssetProcessingJobRepository:
             row.updated_at = now
 
             if int(row.attempt_count or 0) < int(row.max_attempts or 1):
+                requeued_count += 1
                 row.status = queued_status
                 row.worker_id = None
                 row.claimed_at = None
@@ -434,6 +542,7 @@ class AssetProcessingJobRepository:
                 )
                 continue
 
+            failed_count += 1
             row.status = failed_status
             row.message = "Worker lease expired and retry attempts were exhausted."
             row.completed_at = now
@@ -457,6 +566,10 @@ class AssetProcessingJobRepository:
                 created_at=now,
             )
         session.flush()
+        return {
+            "requeued_count": requeued_count,
+            "failed_count": failed_count,
+        }
 
     @staticmethod
     def _lease_is_expired(

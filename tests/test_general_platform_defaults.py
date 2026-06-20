@@ -118,3 +118,101 @@ def test_video_normalization_defaults_are_registered_and_config_aligned():
     assert frame_step["minimum"] == 1
     assert frame_step["maximum"] >= frame_step["default"]
     assert frame_step["default"] == 1
+
+
+def test_video_keyframe_extraction_defaults_are_registered_and_config_aligned():
+    config = yaml.safe_load(read_text("config.yaml"))
+    local_processing = config["assets"]["local_processing"]
+    registry = config["assets"]["processing_operator_registry"]["operators"]
+
+    binding = local_processing["operator_bindings"]["extract_video_keyframes"]
+    operator = next(item for item in registry if item["name"] == "extract_video_keyframes")
+
+    assert binding["kind"] == "video_keyframe_extract"
+    assert binding["output_modality"] == "image"
+    assert binding["output_mime_type"] == "image/jpeg"
+    assert binding["output_extension"] == ".jpg"
+    assert binding["output_format"] == "jpeg"
+    assert binding["jpeg_quality"] > 0
+    assert binding["max_input_bytes"] > 0
+    assert binding["max_duration_seconds"] > 0
+    assert binding["max_input_frames"] > 0
+    assert binding["max_output_frames"] > 0
+    assert binding["frame_index_width"] > 0
+    assert ".mp4" in binding["allowed_input_extensions"]
+    assert ".avi" in binding["allowed_input_extensions"]
+    assert "{frame_index}" in binding["output_filename_template"]
+    assert operator["input_modalities"] == ["video"]
+    assert operator["output_modalities"] == ["image"]
+    frame_step = operator["parameter_schema"]["properties"]["frame_step"]
+    assert frame_step["minimum"] == 1
+    assert frame_step["maximum"] >= frame_step["default"]
+
+
+def test_dataset_version_handoff_manifest_defaults_are_config_driven():
+    config = yaml.safe_load(read_text("config.yaml"))
+    dataset_versions = config["dataset_versions"]
+    source = read_text("src/integration/dataset_version.py")
+
+    assert dataset_versions["handoff_manifest_suffix"].endswith(".json")
+    assert dataset_versions["handoff_manifest_schema_version"]
+    assert dataset_versions["handoff_manifest_purpose"]
+    assert dataset_versions["handoff_manifest_platform_role"]
+    assert dataset_versions["handoff_manifest_in_platform_training"] is False
+    assert "dataset_versions.handoff_manifest_suffix" in source
+    assert "dataset_versions.handoff_manifest_schema_version" in source
+    assert "dataset_versions.handoff_manifest_purpose" in source
+    assert "dataset_versions.handoff_manifest_platform_role" in source
+    assert "dataset_versions.handoff_manifest_in_platform_training" in source
+    assert ".handoff.json" not in source
+
+
+def test_export_archives_use_config_driven_atomic_temp_suffix():
+    config = yaml.safe_load(read_text("config.yaml"))
+    source = read_text("src/exporter/base_exporter.py")
+
+    assert config["export"]["archive_temp_suffix"].startswith(".")
+    assert "export.archive_temp_suffix" in source
+    assert '".partial"' not in source
+
+
+def test_zip_exporters_use_shared_atomic_archive_boundary():
+    exporter_paths = [
+        "src/exporter/coco_exporter.py",
+        "src/exporter/huggingface_exporter.py",
+        "src/exporter/imagenet_exporter.py",
+        "src/exporter/kitti_exporter.py",
+        "src/exporter/manifest_exporter.py",
+        "src/exporter/nuscenes_exporter.py",
+        "src/exporter/vlm_exporter.py",
+        "src/exporter/voc_exporter.py",
+        "src/exporter/webdataset_exporter.py",
+        "src/exporter/yolo_exporter.py",
+    ]
+
+    for exporter_path in exporter_paths:
+        source = read_text(exporter_path)
+        assert "_atomic_export_zip_paths" in source, exporter_path
+        assert "_new_export_zip_path" not in source, exporter_path
+
+
+def test_annotation_templates_define_config_driven_field_editors():
+    config = yaml.safe_load(read_text("config.yaml"))
+    templates = config["assets"]["annotation_templates"]
+    allowed_controls = {"text", "textarea", "select", "tags", "json"}
+
+    assert templates
+    for template in templates:
+        payload_keys = set(template["payload_template"])
+        fields = template["fields"]
+        field_keys = {field["key"] for field in fields}
+
+        assert field_keys == payload_keys
+        assert set(template["required_payload_fields"]) <= field_keys
+        for field in fields:
+            assert field["label"].strip()
+            assert field["control"] in allowed_controls
+            assert "placeholder" in field
+            if field["control"] == "select":
+                assert field["options"]
+                assert all(option["value"] for option in field["options"])

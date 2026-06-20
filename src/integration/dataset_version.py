@@ -54,11 +54,14 @@ class DatasetVersionService:
         )
         readiness = self._resolve_training_readiness(samples, export_artifact)
         lineage_request = self._sanitize_lineage_request(manifest.get("request") or {})
+        workspace_id = lineage_request.get("workspace_id")
 
         version = {
             "version_id": version_id,
             "name": name,
             "description": description or "",
+            "source_type": "pipeline",
+            "workspace_id": workspace_id,
             "status": "ready" if readiness["training_ready"] else "not_ready",
             "training_ready": readiness["training_ready"],
             "readiness": readiness,
@@ -79,6 +82,7 @@ class DatasetVersionService:
                 "sample_count": len(samples),
                 "prelabel_count": (manifest.get("summary") or {}).get("prelabel_count", 0),
                 "export_format": export_format,
+                "workspace_id": workspace_id,
             },
             "samples": samples,
             "artifacts": {
@@ -86,6 +90,7 @@ class DatasetVersionService:
             },
             "version_path": version_path,
         }
+        version["artifacts"]["handoff"] = self._write_handoff_manifest(version)
 
         self._persist_version(version)
         return version
@@ -193,6 +198,7 @@ class DatasetVersionService:
             },
             "version_path": version_path,
         }
+        version["artifacts"]["handoff"] = self._write_handoff_manifest(version)
 
         self._persist_version(version)
         return version
@@ -218,6 +224,11 @@ class DatasetVersionService:
         export_artifact = deepcopy((version.get("artifacts") or {}).get("export") or {})
         export_path = export_artifact.get("path")
         export_artifact["exists"] = bool(export_path and os.path.exists(str(export_path)))
+        handoff_artifact = deepcopy((version.get("artifacts") or {}).get("handoff") or {})
+        handoff_path = handoff_artifact.get("path")
+        handoff_artifact["exists"] = bool(
+            handoff_path and os.path.exists(str(handoff_path))
+        )
 
         label_distribution, annotation_type_distribution, annotation_count = (
             self._summarize_training_samples(samples)
@@ -247,6 +258,7 @@ class DatasetVersionService:
             "label_distribution": label_distribution,
             "annotation_type_distribution": annotation_type_distribution,
             "export_artifact": export_artifact,
+            "handoff_artifact": handoff_artifact,
             "readiness": readiness,
             "blockers": deepcopy(readiness.get("blockers") or []),
         }
@@ -304,6 +316,132 @@ class DatasetVersionService:
             "readiness": readiness,
             "blockers": deepcopy(readiness.get("blockers") or []),
         }
+
+    def _write_handoff_manifest(self, version: Dict[str, Any]) -> Dict[str, Any]:
+        path = self._resolve_handoff_manifest_path(version["version_id"], version["version_path"])
+        payload = self._build_handoff_manifest_payload(version)
+        tmp_path = f"{path}.tmp"
+        with open(tmp_path, "w", encoding="utf-8", newline="\n") as handoff_file:
+            json.dump(payload, handoff_file, ensure_ascii=False, indent=2, sort_keys=True)
+            handoff_file.write("\n")
+        os.replace(tmp_path, path)
+        handoff = payload["handoff"]
+        return {
+            "schema_version": payload["schema_version"],
+            "purpose": payload["purpose"],
+            "handoff_ready": payload["handoff_ready"],
+            "platform_role": handoff["platform_role"],
+            "in_platform_training": handoff["in_platform_training"],
+            "path": path,
+            "filename": os.path.basename(path),
+        }
+
+    def _build_handoff_manifest_payload(
+        self,
+        version: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        summary = deepcopy(version.get("summary") or {})
+        readiness = deepcopy(version.get("readiness") or {})
+        export_artifact = deepcopy((version.get("artifacts") or {}).get("export") or {})
+        verification = deepcopy(export_artifact.get("verification") or {})
+        purpose = self._required_text("dataset_versions.handoff_manifest_purpose")
+        platform_role = self._required_text(
+            "dataset_versions.handoff_manifest_platform_role"
+        )
+        in_platform_training = self._required_bool(
+            "dataset_versions.handoff_manifest_in_platform_training"
+        )
+        handoff_ready = bool(version.get("training_ready"))
+        return {
+            "schema_version": self._required_text(
+                "dataset_versions.handoff_manifest_schema_version"
+            ),
+            "purpose": purpose,
+            "version_id": version.get("version_id"),
+            "name": version.get("name") or "",
+            "description": version.get("description") or "",
+            "source_type": version.get("source_type") or self._infer_source_type(version),
+            "workspace_id": version.get("workspace_id"),
+            "created_at": version.get("created_at"),
+            "updated_at": version.get("updated_at"),
+            "handoff_ready": handoff_ready,
+            "training_ready": handoff_ready,
+            "handoff": {
+                "purpose": purpose,
+                "platform_role": platform_role,
+                "in_platform_training": in_platform_training,
+                "ready": handoff_ready,
+            },
+            "readiness": readiness,
+            "summary": summary,
+            "export": {
+                "format": export_artifact.get("format") or summary.get("export_format"),
+                "path": export_artifact.get("path"),
+                "filename": export_artifact.get("filename"),
+                "workspace_id": export_artifact.get("workspace_id"),
+                "sha256": verification.get("sha256"),
+                "verification": verification,
+            },
+            "version": {
+                "path": version.get("version_path"),
+                "status": version.get("status") or "unknown",
+            },
+            "samples": [
+                self._build_handoff_sample_reference(sample, index)
+                for index, sample in enumerate(version.get("samples") or [])
+                if isinstance(sample, dict)
+            ],
+        }
+
+    def _build_handoff_sample_reference(
+        self,
+        sample: Dict[str, Any],
+        index: int,
+    ) -> Dict[str, Any]:
+        return {
+            "sample_key": self._handoff_sample_key(sample, index),
+            "asset_id": sample.get("asset_id"),
+            "image_id": sample.get("image_id"),
+            "modality": self._sample_modality(sample),
+            "annotation_count": self._safe_int(sample.get("annotation_count"), 0),
+            "annotation_types": self._iter_text_values(sample.get("annotation_types")),
+            "labels": self._iter_text_values(sample.get("labels")),
+            "lineage": deepcopy(sample.get("lineage") or {}),
+        }
+
+    def _handoff_sample_key(self, sample: Dict[str, Any], index: int) -> str:
+        asset_id = str(sample.get("asset_id") or "").strip()
+        if asset_id:
+            return f"asset:{asset_id}"
+        image_id = sample.get("image_id")
+        if image_id is not None and str(image_id).strip():
+            return f"image:{image_id}"
+        return f"sample:{index}"
+
+    def _sample_modality(self, sample: Dict[str, Any]) -> str:
+        modality = str(sample.get("modality") or "").strip()
+        if modality:
+            return modality
+        if sample.get("image_id") is not None:
+            return "image"
+        return "unknown"
+
+    def _resolve_handoff_manifest_path(self, version_id: str, version_path: str) -> str:
+        suffix = self._safe_handoff_suffix(
+            self._required_text("dataset_versions.handoff_manifest_suffix")
+        )
+        version_dir = os.path.dirname(version_path)
+        os.makedirs(version_dir, exist_ok=True)
+        safe_version_id = os.path.basename(str(version_id))
+        return os.path.join(version_dir, f"{safe_version_id}{suffix}")
+
+    def _safe_handoff_suffix(self, suffix: str) -> str:
+        safe_suffix = os.path.basename(suffix)
+        if safe_suffix != suffix or safe_suffix in {"", ".", ".."}:
+            raise ValueError(
+                "Configuration 'dataset_versions.handoff_manifest_suffix' must be a safe filename suffix."
+            )
+        return safe_suffix
 
     def list_versions(
         self,
@@ -733,6 +871,18 @@ class DatasetVersionService:
             return int(value)
         except (TypeError, ValueError):
             return default
+
+    def _required_text(self, key: str) -> str:
+        value = str(self.config.get(key) or "").strip()
+        if not value:
+            raise ValueError(f"Missing required configuration: {key}")
+        return value
+
+    def _required_bool(self, key: str) -> bool:
+        value = self.config.get(key)
+        if not isinstance(value, bool):
+            raise ValueError(f"Missing required boolean configuration: {key}")
+        return value
 
     def _export_current_dataset(
         self,

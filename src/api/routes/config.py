@@ -490,8 +490,10 @@ async def get_system_health_status(request: Request):
     import time
     from src.api.rate_limiter import circuit_breakers
     from src.config.redis_client import is_physical_redis_connected
+    from src.config.runtime_preflight import RuntimeEnvironmentPreflightService
 
     config = get_config(request)
+    runtime_environment = RuntimeEnvironmentPreflightService(config).evaluate_safe()
     cb_status = {}
     for name, cb in circuit_breakers.items():
         configured = _provider_is_configured(config, name)
@@ -549,7 +551,8 @@ async def get_system_health_status(request: Request):
         "redis_connected": redis_connected,
         "celery_active": celery_active,
         "celery_workers_count": celery_workers_count,
-        "worker_start_command": config.get("celery.worker_start_command")
+        "worker_start_command": config.get("celery.worker_start_command"),
+        "runtime_environment": runtime_environment,
     }
 
 

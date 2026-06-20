@@ -92,6 +92,16 @@ class AssetProcessingJobCreateRequest(BaseModel):
     max_attempts: Optional[int] = None
 
 
+class AssetProcessingJobBatchCreateRequest(BaseModel):
+    asset_ids: list[str] = Field(default_factory=list)
+    workspace_id: Optional[str] = Field(default=None, max_length=64)
+    modality: Optional[str] = Field(default=None, max_length=32)
+    status: Optional[str] = Field(default=None, max_length=32)
+    operation: AssetProcessingOperationRequest
+    priority: Optional[int] = None
+    max_attempts: Optional[int] = None
+
+
 class AssetProcessingJobClaimRequest(BaseModel):
     worker_id: str = Field(min_length=1, max_length=128)
     operator_name: Optional[str] = Field(default=None, max_length=128)
@@ -126,6 +136,7 @@ class AssetProcessingJobExecuteQueuedRequest(BaseModel):
     operator_name: Optional[str] = Field(default=None, max_length=128)
     lease_seconds: Optional[int] = None
     limit: Optional[int] = Field(default=None, ge=1)
+    concurrency: Optional[int] = Field(default=None, ge=1)
 
 
 class AssetProcessingWorkerRegisterRequest(BaseModel):
@@ -393,6 +404,27 @@ async def claim_asset_processing_job(
         _raise_domain_error(exc)
 
 
+@router.post("/processing-jobs/recover-expired")
+async def recover_expired_asset_processing_jobs(request: Request):
+    return _processing_job_service(request).recover_expired_jobs()
+
+
+@router.post(
+    "/processing-jobs/batch",
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_asset_processing_jobs_batch(
+    payload: AssetProcessingJobBatchCreateRequest,
+    request: Request,
+):
+    try:
+        return _processing_job_service(request).create_jobs(
+            payload.model_dump(exclude_none=True),
+        )
+    except (AssetValidationError, AssetConflictError, AssetNotFoundError) as exc:
+        _raise_domain_error(exc)
+
+
 @router.post("/processing-jobs/execute-next")
 async def execute_next_asset_processing_job(
     payload: AssetProcessingJobExecuteNextRequest,
@@ -525,6 +557,14 @@ async def fail_asset_processing_job(
             job_id,
             payload.model_dump(),
         )
+    except (AssetValidationError, AssetConflictError, AssetNotFoundError) as exc:
+        _raise_domain_error(exc)
+
+
+@router.post("/processing-jobs/{job_id}/retry")
+async def retry_asset_processing_job(job_id: str, request: Request):
+    try:
+        return _processing_job_service(request).retry_job(job_id)
     except (AssetValidationError, AssetConflictError, AssetNotFoundError) as exc:
         _raise_domain_error(exc)
 

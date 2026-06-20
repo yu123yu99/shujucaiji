@@ -16,6 +16,11 @@ class FakeConfig:
             "storage.export_temp_dir": str(tmp_path / "export_tmp"),
             "dataset_versions.training_ready_min_samples": 1,
             "dataset_versions.status_key_prefix": "dataset_version_",
+            "dataset_versions.handoff_manifest_suffix": ".handoff.json",
+            "dataset_versions.handoff_manifest_schema_version": "1.0",
+            "dataset_versions.handoff_manifest_purpose": "external_training_preparation_handoff",
+            "dataset_versions.handoff_manifest_platform_role": "prepare_and_package_data_only",
+            "dataset_versions.handoff_manifest_in_platform_training": False,
             "export.package_verification.enabled": True,
             "export.package_verification.allowed_extensions": [".zip"],
             "export.package_verification.max_entries": 100,
@@ -260,6 +265,72 @@ def test_dataset_version_training_summary_explains_readiness_and_composition(tmp
     }
     assert payload["export_artifact"]["exists"] is True
     assert payload["readiness"]["blockers"] == []
+
+
+def test_current_dataset_version_writes_training_handoff_manifest(tmp_path, monkeypatch):
+    image_path = tmp_path / "handoff_sample.jpg"
+    image_path.write_bytes(b"image bytes")
+
+    monkeypatch.setattr(
+        "src.integration.dataset_version.DatasetExporter",
+        FakeDatasetExporter,
+        raising=False,
+    )
+
+    app = FastAPI()
+    app.state.config = FakeConfig(tmp_path)
+    app.state.db = CurrentDatasetFakeDB(str(image_path))
+    app.include_router(integration_router, prefix="/api")
+    client = TestClient(app)
+
+    response = client.post(
+        "/api/integration/dataset-versions/from-current-dataset",
+        json={
+            "name": "handoff-yolo-v1",
+            "description": "Frozen dataset version for external training handoff.",
+            "export_format": "yolo",
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    handoff = payload["artifacts"]["handoff"]
+    assert handoff["schema_version"] == "1.0"
+    assert handoff["filename"].endswith(".handoff.json")
+    assert os.path.exists(handoff["path"])
+
+    with open(handoff["path"], encoding="utf-8") as handoff_file:
+        handoff_payload = json.load(handoff_file)
+
+    assert handoff_payload["version_id"] == payload["version_id"]
+    assert handoff_payload["source_type"] == "current_dataset"
+    assert handoff_payload["training_ready"] is True
+    assert handoff_payload["workspace_id"] is None
+    assert handoff_payload["summary"]["sample_count"] == 1
+    assert handoff_payload["summary"]["export_format"] == "yolo"
+    assert handoff_payload["export"]["format"] == "yolo"
+    assert handoff_payload["export"]["verification"]["valid"] is True
+    assert len(handoff_payload["export"]["sha256"]) == 64
+    assert handoff_payload["samples"] == [
+        {
+            "sample_key": "image:101",
+            "asset_id": None,
+            "image_id": 101,
+            "modality": "image",
+            "annotation_count": 1,
+            "annotation_types": ["detection"],
+            "labels": ["general_object"],
+            "lineage": {},
+        }
+    ]
+
+    summary_response = client.get(
+        f"/api/integration/dataset-versions/{payload['version_id']}/training-summary"
+    )
+    assert summary_response.status_code == 200
+    summary = summary_response.json()
+    assert summary["handoff_artifact"]["exists"] is True
+    assert summary["handoff_artifact"]["path"] == handoff["path"]
 
 
 def test_dataset_version_lineage_summary_traces_pipeline_without_prompt_leak(tmp_path):

@@ -73,6 +73,14 @@ export function buildProcessingMetricRows(metrics) {
     });
   });
 
+  if (isFiniteNumber(metrics.output_asset_count)) {
+    rows.push({
+      key: 'output_asset_count',
+      label: '生成资产',
+      value: `${formatNumber(metrics.output_asset_count)} 个`
+    });
+  }
+
   if (
     isFiniteNumber(metrics.input_frame_count)
     && isFiniteNumber(metrics.output_frame_count)

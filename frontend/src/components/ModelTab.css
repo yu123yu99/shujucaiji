@@ -572,6 +572,47 @@
   line-height: 1.5;
 }
 
+.model-dataset-handoff-manifest {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 0.45fr) minmax(0, 1.2fr);
+  gap: 8px;
+  margin-top: 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  padding: 10px 11px;
+  background: color-mix(in srgb, var(--text-primary) 3%, transparent);
+}
+
+.model-dataset-handoff-manifest.is-ready {
+  border-color: color-mix(in srgb, #60a5fa 34%, var(--border-color));
+  background: color-mix(in srgb, #60a5fa 7%, transparent);
+}
+
+.model-dataset-handoff-manifest.is-missing {
+  border-color: color-mix(in srgb, #f59e0b 28%, var(--border-color));
+  background: color-mix(in srgb, #f59e0b 6%, transparent);
+}
+
+.model-dataset-handoff-manifest > div {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.model-dataset-handoff-manifest span {
+  color: var(--text-muted);
+  font-size: 0.65rem;
+}
+
+.model-dataset-handoff-manifest strong,
+.model-dataset-handoff-manifest code {
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: 0.7rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .model-dataset-version-chip-row {
   display: flex;
   align-items: center;
@@ -848,6 +889,7 @@
   .model-dataset-version-summary,
   .model-dataset-version-detail-grid,
   .model-dataset-package-verification-grid,
+  .model-dataset-handoff-manifest,
   .model-dataset-version-lineage-context {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -882,6 +924,7 @@
   .model-readiness-distributions,
   .model-dataset-version-summary,
   .model-dataset-version-detail-grid,
+  .model-dataset-handoff-manifest,
   .model-dataset-version-lineage-context {
     grid-template-columns: 1fr;
   }

@@ -30,6 +30,25 @@ test('formats WAV normalization metrics for the processing result panel', async 
 });
 
 
+test('formats multi-output processing asset counts for the result panel', async () => {
+  const { buildProcessingMetricRows } = await import(
+    '../src/utils/processingMetrics.js'
+  );
+
+  assert.deepEqual(
+    buildProcessingMetricRows({
+      output_asset_count: 3,
+      input_frame_count: 9,
+      output_frame_count: 3
+    }).slice(0, 2),
+    [
+      { key: 'output_asset_count', label: '生成资产', value: '3 个' },
+      { key: 'frame_count', label: '帧数', value: '9 → 3' }
+    ]
+  );
+});
+
+
 test('omits processing metrics that are unavailable', async () => {
   const { buildProcessingMetricRows } = await import(
     '../src/utils/processingMetrics.js'

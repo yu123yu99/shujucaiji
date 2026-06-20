@@ -1087,6 +1087,34 @@ export const apiService = {
     return readJsonResponse(response, 'Failed to load system health status');
   },
 
+  async getDatabaseBackups() {
+    const response = await fetchWithTimeout(`${BASE_URL}/recovery/database/backups`);
+    return readJsonResponse(response, 'Failed to load database backups');
+  },
+
+  async createDatabaseBackup() {
+    const response = await fetchWithTimeout(`${BASE_URL}/recovery/database/backups`, {
+      method: 'POST'
+    });
+    return readJsonResponse(response, 'Failed to create database backup');
+  },
+
+  async verifyDatabaseBackup(filename) {
+    const response = await fetchWithTimeout(
+      `${BASE_URL}/recovery/database/backups/${encodeURIComponent(filename)}/verify`,
+      { method: 'POST' }
+    );
+    return readJsonResponse(response, 'Failed to verify database backup');
+  },
+
+  async getDatabaseRestorePreflight(filename) {
+    const response = await fetchWithTimeout(
+      `${BASE_URL}/recovery/database/backups/${encodeURIComponent(filename)}/restore-preflight`,
+      { method: 'POST' }
+    );
+    return readJsonResponse(response, 'Failed to preflight database restore');
+  },
+
   /**
    * 基于非线性 CTRV 卡尔曼滤波的时序外推
    */
@@ -1383,6 +1411,15 @@ export const apiService = {
     return readJsonResponse(response, 'Failed to create asset processing job');
   },
 
+  async createAssetProcessingJobsBatch(payload) {
+    const response = await fetchWithTimeout(`${BASE_URL}/assets/processing-jobs/batch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    return readJsonResponse(response, 'Failed to create asset processing jobs batch');
+  },
+
   async getAssetProcessingJobs(options = {}) {
     const response = await fetchWithTimeout(
       `${BASE_URL}/assets/processing-jobs${buildQueryString(options)}`
@@ -1445,6 +1482,14 @@ export const apiService = {
     return readJsonResponse(response, 'Failed to execute queued local asset processing jobs');
   },
 
+  async recoverExpiredAssetProcessingJobs() {
+    const response = await fetchWithTimeout(
+      `${BASE_URL}/assets/processing-jobs/recover-expired`,
+      { method: 'POST' }
+    );
+    return readJsonResponse(response, 'Failed to recover expired asset processing jobs');
+  },
+
   async heartbeatAssetProcessingJob(jobId, payload) {
     const response = await fetchWithTimeout(
       `${BASE_URL}/assets/processing-jobs/${encodeURIComponent(jobId)}/heartbeat`,
@@ -1479,6 +1524,14 @@ export const apiService = {
       }
     );
     return readJsonResponse(response, 'Failed to fail asset processing job');
+  },
+
+  async retryAssetProcessingJob(jobId) {
+    const response = await fetchWithTimeout(
+      `${BASE_URL}/assets/processing-jobs/${encodeURIComponent(jobId)}/retry`,
+      { method: 'POST' }
+    );
+    return readJsonResponse(response, 'Failed to retry asset processing job');
   },
 
   /**

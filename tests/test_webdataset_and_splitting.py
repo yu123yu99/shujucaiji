@@ -17,6 +17,7 @@ class TestWebDatasetAndSplitting(unittest.TestCase):
         self.config_data = {
             "storage.export_dir": self.temp_export_base.name,
             "storage.export_temp_dir": os.path.join(self.temp_export_base.name, "temp"),
+            "export.archive_temp_suffix": ".partial",
             "export.split_ratio.train": 0.6,
             "export.split_ratio.val": 0.2,
             "export.split_ratio.test": 0.2,

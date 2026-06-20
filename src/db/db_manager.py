@@ -968,6 +968,14 @@ class DBManager:
             **kwargs,
         )
 
+    def recover_expired_asset_processing_jobs(self, **kwargs) -> Dict[str, Any]:
+        return self._repo_call(
+            self._asset_processing_job_repo,
+            "recover_expired_jobs",
+            write=True,
+            **kwargs,
+        )
+
     def heartbeat_asset_processing_job(self, **kwargs) -> Dict[str, Any]:
         return self._repo_call(
             self._asset_processing_job_repo,
@@ -988,6 +996,14 @@ class DBManager:
         return self._repo_call(
             self._asset_processing_job_repo,
             "fail_job",
+            write=True,
+            **kwargs,
+        )
+
+    def retry_asset_processing_job(self, **kwargs) -> Dict[str, Any]:
+        return self._repo_call(
+            self._asset_processing_job_repo,
+            "retry_job",
             write=True,
             **kwargs,
         )

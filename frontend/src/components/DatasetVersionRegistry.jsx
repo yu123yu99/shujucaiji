@@ -140,6 +140,43 @@ function PackageVerification({ summary }) {
   );
 }
 
+function HandoffManifest({ summary }) {
+  const handoff = summary?.handoff_artifact || {};
+  const stateClass = handoff.exists ? 'is-ready' : 'is-missing';
+  const platformTrainingState = handoff.in_platform_training === true
+    ? '平台内训练'
+    : '仅准备交付';
+
+  return (
+    <div className={`model-dataset-handoff-manifest ${stateClass}`}>
+      <div>
+        <span>训练交付清单</span>
+        <strong>{handoff.exists ? '已生成' : '未生成'}</strong>
+      </div>
+      <div>
+        <span>Schema</span>
+        <strong>{handoff.schema_version || '—'}</strong>
+      </div>
+      <div>
+        <span>文件</span>
+        <code title={handoff.path || ''}>{handoff.filename || '—'}</code>
+      </div>
+      <div>
+        <span>用途</span>
+        <strong title={handoff.purpose || ''}>{handoff.purpose || '—'}</strong>
+      </div>
+      <div>
+        <span>平台角色</span>
+        <strong title={handoff.platform_role || ''}>{handoff.platform_role || '—'}</strong>
+      </div>
+      <div>
+        <span>平台内训练</span>
+        <strong>{platformTrainingState}</strong>
+      </div>
+    </div>
+  );
+}
+
 export default function DatasetVersionRegistry({
   datasetWorkspaces,
   datasetWorkspacesStatus,
@@ -273,9 +310,11 @@ export default function DatasetVersionRegistry({
               <div><span>格式</span><strong>{datasetVersionSummary.export_format || '未导出'}</strong></div>
               <div><span>来源</span><strong>{getDatasetVersionSourceLabel(datasetVersionSummary.source_type)}</strong></div>
               <div><span>导出包</span><strong>{datasetVersionSummary.export_artifact?.exists ? '存在' : '缺失'}</strong></div>
+              <div><span>交付清单</span><strong>{datasetVersionSummary.handoff_artifact?.exists ? '存在' : '缺失'}</strong></div>
               <div><span>交付</span><strong>{datasetVersionSummary.training_ready ? '就绪' : '未就绪'}</strong></div>
             </div>
             <PackageVerification summary={datasetVersionSummary} />
+            <HandoffManifest summary={datasetVersionSummary} />
             <div className="model-dataset-version-chip-row">
               <span>数据模态</span>
               <DistributionChips distribution={datasetVersionSummary.modality_distribution} emptyText="暂无模态分布" />

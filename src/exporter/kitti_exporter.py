@@ -206,9 +206,7 @@ class KittiDatasetExporter(BaseDatasetExporter):
     """
     def export(self) -> str:
         # 1. 建立临时导出物理工作区，防止并发冲突
-        import uuid
-        task_uuid = str(uuid.uuid4())
-        temp_work_dir = os.path.join(self.export_dir, f"kitti_{task_uuid}")
+        temp_work_dir = self._make_temp_export_dir("kitti")
 
         image_dir = os.path.join(temp_work_dir, "training", "image_2")
         label_dir = os.path.join(temp_work_dir, "training", "label_2")
@@ -227,11 +225,16 @@ class KittiDatasetExporter(BaseDatasetExporter):
             if not image_ids:
                 print("[KITTI Export] Warning: No labeled images found to export.")
                 # 即使为空也建立基础的 zip 压缩包，维持一致的行为接口
-                zip_filename = f"kitti_dataset_{task_uuid}.zip"
-                zip_path = os.path.join(self.export_dir, zip_filename)
-                with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as zip_file:
-                    pass
-                shutil.rmtree(temp_work_dir, ignore_errors=True)
+                with self._atomic_export_zip_paths("kitti") as (
+                    temp_zip_path,
+                    zip_path,
+                ):
+                    with zipfile.ZipFile(
+                        temp_zip_path,
+                        'w',
+                        zipfile.ZIP_DEFLATED,
+                    ):
+                        pass
                 return zip_path
 
             # 3. 批量查询 Lidar 标注与 2D 检测标注，用 Python Map 在内存中极速关联
@@ -354,19 +357,19 @@ class KittiDatasetExporter(BaseDatasetExporter):
             print(f"[KITTI Export] Successfully exported {success_count}/{len(task_list)} frames.")
 
             # 7. 打包为 ZIP 物理存档包
-            zip_filename = f"kitti_dataset_{task_uuid}.zip"
-            zip_path = os.path.join(self.export_dir, zip_filename)
+            with self._atomic_export_zip_paths("kitti") as (
+                temp_zip_path,
+                zip_path,
+            ):
+                with zipfile.ZipFile(temp_zip_path, 'w', zipfile.ZIP_DEFLATED) as zip_file:
+                    for root, dirs, files in os.walk(temp_work_dir):
+                        for file in files:
+                            file_path = os.path.join(root, file)
+                            arcname = os.path.relpath(file_path, temp_work_dir)
+                            zip_file.write(file_path, arcname)
 
-            with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as zip_file:
-                for root, dirs, files in os.walk(temp_work_dir):
-                    for file in files:
-                        file_path = os.path.join(root, file)
-                        arcname = os.path.relpath(file_path, temp_work_dir)
-                        zip_file.write(file_path, arcname)
-
-            # 8. 清扫物理工作区
-            shutil.rmtree(temp_work_dir, ignore_errors=True)
             return zip_path
 
         finally:
             session.close()
+            shutil.rmtree(temp_work_dir, ignore_errors=True)

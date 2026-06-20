@@ -52,15 +52,22 @@ class ManifestDatasetExporter(BaseDatasetExporter):
                 packaged_samples,
             )
 
-            zip_path = self._new_export_zip_path("manifest")
-            with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as archive:
-                for root, _, files in os.walk(export_root):
-                    for filename in files:
-                        file_path = os.path.join(root, filename)
-                        archive.write(
-                            file_path,
-                            os.path.relpath(file_path, export_root),
-                        )
+            with self._atomic_export_zip_paths("manifest") as (
+                temp_zip_path,
+                zip_path,
+            ):
+                with zipfile.ZipFile(
+                    temp_zip_path,
+                    "w",
+                    zipfile.ZIP_DEFLATED,
+                ) as archive:
+                    for root, _, files in os.walk(export_root):
+                        for filename in files:
+                            file_path = os.path.join(root, filename)
+                            archive.write(
+                                file_path,
+                                os.path.relpath(file_path, export_root),
+                            )
             return zip_path
         finally:
             shutil.rmtree(temp_dir, ignore_errors=True)

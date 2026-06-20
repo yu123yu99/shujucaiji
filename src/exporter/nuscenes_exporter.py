@@ -19,9 +19,7 @@ class NuscenesDatasetExporter(BaseDatasetExporter):
 
     def export(self) -> str:
         # 1. 建立临时物理工作区
-        import uuid
-        task_uuid = str(uuid.uuid4())
-        temp_work_dir = os.path.join(self.export_dir, f"nuscenes_{task_uuid}")
+        temp_work_dir = self._make_temp_export_dir("nuscenes")
 
         samples_dir = os.path.join(temp_work_dir, "samples")
         os.makedirs(samples_dir, exist_ok=True)
@@ -178,19 +176,19 @@ class NuscenesDatasetExporter(BaseDatasetExporter):
                 json.dump(calibration_data, f_cal, indent=2, ensure_ascii=False)
 
             # 5. 一键物理打包为 ZIP
-            zip_filename = f"nuscenes_dataset_{task_uuid}.zip"
-            zip_path = os.path.join(self.export_dir, zip_filename)
+            with self._atomic_export_zip_paths("nuscenes") as (
+                temp_zip_path,
+                zip_path,
+            ):
+                with zipfile.ZipFile(temp_zip_path, 'w', zipfile.ZIP_DEFLATED) as zip_file:
+                    for root, dirs, files in os.walk(temp_work_dir):
+                        for file in files:
+                            file_path = os.path.join(root, file)
+                            arcname = os.path.relpath(file_path, temp_work_dir)
+                            zip_file.write(file_path, arcname)
 
-            with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as zip_file:
-                for root, dirs, files in os.walk(temp_work_dir):
-                    for file in files:
-                        file_path = os.path.join(root, file)
-                        arcname = os.path.relpath(file_path, temp_work_dir)
-                        zip_file.write(file_path, arcname)
-
-            # 清理临时物理目录
-            shutil.rmtree(temp_work_dir, ignore_errors=True)
             return zip_path
 
         finally:
             session.close()
+            shutil.rmtree(temp_work_dir, ignore_errors=True)

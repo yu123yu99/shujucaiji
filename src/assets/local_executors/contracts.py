@@ -17,6 +17,9 @@ class LocalProcessingOutput:
     metrics: Dict[str, Any] = field(default_factory=dict)
 
 
+LocalProcessingResult = LocalProcessingOutput | list[LocalProcessingOutput]
+
+
 class LocalExecutor(Protocol):
     def execute(
         self,
@@ -25,5 +28,5 @@ class LocalExecutor(Protocol):
         job: Dict[str, Any],
         binding: Dict[str, Any],
         output_dir: Path,
-    ) -> LocalProcessingOutput:
+    ) -> LocalProcessingResult:
         ...

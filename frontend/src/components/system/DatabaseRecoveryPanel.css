@@ -1,0 +1,195 @@
+.database-recovery-panel {
+  display: grid;
+  grid-column: span 12;
+  gap: 14px;
+}
+
+.database-recovery-header,
+.database-recovery-header h4,
+.database-recovery-actions,
+.database-recovery-detail-head,
+.database-recovery-detail-head strong,
+.database-recovery-detail-actions {
+  display: flex;
+  align-items: center;
+}
+
+.database-recovery-header {
+  justify-content: space-between;
+  gap: 16px;
+  border-bottom: 1px solid var(--border-color);
+  padding-bottom: 10px;
+}
+
+.database-recovery-header span {
+  color: var(--text-muted);
+  font-size: 0.68rem;
+}
+
+.database-recovery-header h4 {
+  gap: 7px;
+  margin: 3px 0 0;
+  color: var(--text-primary);
+  font-size: 0.88rem;
+}
+
+.database-recovery-actions,
+.database-recovery-detail-actions {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.database-recovery-panel button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 7px 10px;
+  background: color-mix(in srgb, var(--text-primary) 3%, transparent);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+
+.database-recovery-panel button:hover:not(:disabled),
+.database-recovery-panel button.is-selected {
+  border-color: color-mix(in srgb, var(--accent-color) 55%, var(--border-color));
+  color: var(--text-primary);
+}
+
+.database-recovery-panel button.is-primary {
+  border-color: color-mix(in srgb, var(--cyber-green) 42%, var(--border-color));
+  color: var(--cyber-green);
+}
+
+.database-recovery-panel button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.database-recovery-body {
+  display: grid;
+  grid-template-columns: minmax(250px, 0.8fr) minmax(0, 1.2fr);
+  gap: 12px;
+}
+
+.database-recovery-list,
+.database-recovery-detail {
+  min-width: 0;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--text-primary) 2%, transparent);
+  padding: 10px;
+}
+
+.database-recovery-list {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+}
+
+.database-recovery-list button {
+  display: grid;
+  justify-items: start;
+  gap: 3px;
+  width: 100%;
+  text-align: left;
+}
+
+.database-recovery-list button span,
+.database-recovery-preflight code {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.database-recovery-list button small,
+.database-recovery-empty,
+.database-recovery-preflight span,
+.database-recovery-preflight small {
+  color: var(--text-muted);
+  font-size: 0.66rem;
+}
+
+.database-recovery-detail {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+}
+
+.database-recovery-detail-head {
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.database-recovery-detail-head > span {
+  overflow: hidden;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.database-recovery-detail-head strong {
+  gap: 5px;
+  border-radius: 999px;
+  padding: 4px 8px;
+  font-size: 0.66rem;
+}
+
+.database-recovery-detail-head strong.is-ready {
+  background: color-mix(in srgb, var(--cyber-green) 10%, transparent);
+  color: var(--cyber-green);
+}
+
+.database-recovery-detail-head strong.is-invalid,
+.database-recovery-error {
+  color: var(--danger);
+}
+
+.database-recovery-preflight {
+  display: grid;
+  gap: 6px;
+  border: 1px solid color-mix(in srgb, var(--warning) 35%, var(--border-color));
+  border-radius: 9px;
+  padding: 10px;
+  background: color-mix(in srgb, var(--warning) 5%, transparent);
+}
+
+.database-recovery-preflight strong {
+  color: var(--warning);
+  font-size: 0.72rem;
+}
+
+.database-recovery-preflight code {
+  display: block;
+  max-height: 90px;
+  overflow: auto;
+  border-radius: 6px;
+  padding: 8px;
+  background: var(--bg-deep);
+  color: var(--text-secondary);
+  font-size: 0.66rem;
+  white-space: pre-wrap;
+}
+
+.database-recovery-error {
+  font-size: 0.7rem;
+}
+
+@media screen and (max-width: 768px) {
+  .database-recovery-header,
+  .database-recovery-detail-head {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .database-recovery-body {
+    grid-template-columns: 1fr;
+  }
+}
+

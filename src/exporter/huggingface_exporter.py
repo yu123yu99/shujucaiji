@@ -127,13 +127,16 @@ class HuggingFaceDatasetExporter(BaseDatasetExporter):
 
         # 4. 打包为 ZIP
         try:
-            zip_path = self._new_export_zip_path("huggingface")
-            with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as zip_file:
-                for root, _, files in os.walk(hf_dir):
-                    for file in files:
-                        file_path = os.path.join(root, file)
-                        rel_path = os.path.relpath(file_path, hf_dir)
-                        zip_file.write(file_path, rel_path)
+            with self._atomic_export_zip_paths("huggingface") as (
+                temp_zip_path,
+                zip_path,
+            ):
+                with zipfile.ZipFile(temp_zip_path, 'w', zipfile.ZIP_DEFLATED) as zip_file:
+                    for root, _, files in os.walk(hf_dir):
+                        for file in files:
+                            file_path = os.path.join(root, file)
+                            rel_path = os.path.relpath(file_path, hf_dir)
+                            zip_file.write(file_path, rel_path)
         finally:
             shutil.rmtree(temp_dir, ignore_errors=True)
             

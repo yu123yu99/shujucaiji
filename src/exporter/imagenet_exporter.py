@@ -79,13 +79,16 @@ class ImagenetDatasetExporter(BaseDatasetExporter):
 
             self._write_class_index(imagenet_dir, label_to_dir, class_counts, records)
 
-            zip_path = self._new_export_zip_path("imagenet")
-            with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zip_file:
-                for root, _, files in os.walk(imagenet_dir):
-                    for filename in files:
-                        file_path = os.path.join(root, filename)
-                        rel_path = os.path.relpath(file_path, imagenet_dir)
-                        zip_file.write(file_path, rel_path.replace(os.sep, "/"))
+            with self._atomic_export_zip_paths("imagenet") as (
+                temp_zip_path,
+                zip_path,
+            ):
+                with zipfile.ZipFile(temp_zip_path, "w", zipfile.ZIP_DEFLATED) as zip_file:
+                    for root, _, files in os.walk(imagenet_dir):
+                        for filename in files:
+                            file_path = os.path.join(root, filename)
+                            rel_path = os.path.relpath(file_path, imagenet_dir)
+                            zip_file.write(file_path, rel_path.replace(os.sep, "/"))
         finally:
             shutil.rmtree(temp_dir, ignore_errors=True)
 

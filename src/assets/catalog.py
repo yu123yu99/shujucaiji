@@ -361,6 +361,11 @@ class AssetCatalogService:
                 "max_lease_seconds": int(
                     self._required_config("assets.processing_jobs.max_lease_seconds")
                 ),
+                "batch_create_limit": int(
+                    self._required_config(
+                        "assets.processing_jobs.batch_create_limit"
+                    )
+                ),
             },
             "upload": {
                 "auto_register": bool(
@@ -903,6 +908,21 @@ class AssetCatalogService:
             "max_batch_limit": (
                 int(self.config.get("assets.local_processing.max_batch_limit"))
                 if self.config.get("assets.local_processing.max_batch_limit") is not None
+                else None
+            ),
+            "max_batch_run_seconds": (
+                float(self.config.get("assets.local_processing.max_batch_run_seconds"))
+                if self.config.get("assets.local_processing.max_batch_run_seconds") is not None
+                else None
+            ),
+            "default_concurrency": (
+                int(self.config.get("assets.local_processing.default_concurrency"))
+                if self.config.get("assets.local_processing.default_concurrency") is not None
+                else None
+            ),
+            "max_concurrency": (
+                int(self.config.get("assets.local_processing.max_concurrency"))
+                if self.config.get("assets.local_processing.max_concurrency") is not None
                 else None
             ),
         }

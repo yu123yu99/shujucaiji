@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import './SystemHealthPanel.css';
 
 import { apiService } from '../services/api';
+import DatabaseRecoveryPanel from './system/DatabaseRecoveryPanel';
 
 /**
  * 赛博朋克风格的大模型API熔断器、限流器及分布式 Worker 节点大盘 HUD 监控组件
@@ -62,6 +63,18 @@ export default function SystemHealthPanel({ showToast }) {
   }
 
   const { rate_limiter, circuit_breakers } = statusData;
+  const runtimePreflight = statusData.runtime_environment || {};
+  const runtimeStatusLabel = {
+    ready: '就绪',
+    warning: '需确认',
+    blocked: '阻塞'
+  }[runtimePreflight.status] || '未检测';
+  const secretExposureBlocked = runtimePreflight.database?.connection_secret_exposed === false;
+  const recoveryToolsReady = Boolean(
+    runtimePreflight.postgresql?.psql_exists
+    && runtimePreflight.postgresql?.pg_dump_exists
+    && runtimePreflight.postgresql?.pg_restore_exists
+  );
 
   return (
     <div className="system-health-panel-container">
@@ -185,7 +198,57 @@ export default function SystemHealthPanel({ showToast }) {
         </div>
       </div>
 
+      <div className={`health-hud-card runtime-preflight-card is-${runtimePreflight.status || 'unknown'}`}>
+        <div className="runtime-preflight-header">
+          <div>
+            <span>平台运行环境预检</span>
+            <h4>Python / PostgreSQL / 数据库配置</h4>
+          </div>
+          <strong>{runtimeStatusLabel}</strong>
+        </div>
+        <div className="runtime-preflight-grid">
+          <div>
+            <span>Python</span>
+            <strong>{runtimePreflight.python?.configured_exists ? '路径可用' : '路径缺失'}</strong>
+            <small title={runtimePreflight.python?.configured_path || ''}>
+              {runtimePreflight.python?.matches_current ? '当前解释器匹配' : '解释器需确认'}
+            </small>
+          </div>
+          <div>
+            <span>PostgreSQL</span>
+            <strong>{recoveryToolsReady ? '客户端与恢复工具可用' : '客户端工具不完整'}</strong>
+            <small title={runtimePreflight.postgresql?.psql_path || ''}>
+              {runtimePreflight.postgresql?.install_dir_exists ? '安装目录存在' : '安装目录缺失'}
+            </small>
+          </div>
+          <div>
+            <span>数据库</span>
+            <strong>
+              {runtimePreflight.database?.configured_type || '未配置'}
+              {' / '}
+              {runtimePreflight.database?.expected_type || '未指定'}
+            </strong>
+            <small>
+              密码{runtimePreflight.database?.password_configured ? '已配置' : '未配置'}
+              {secretExposureBlocked ? ' · 未回显密钥' : ''}
+            </small>
+          </div>
+        </div>
+        {(runtimePreflight.blockers?.length > 0 || runtimePreflight.warnings?.length > 0) && (
+          <div className="runtime-preflight-messages">
+            {runtimePreflight.blockers?.map((message) => (
+              <span className="is-blocker" key={`blocker-${message}`}>{message}</span>
+            ))}
+            {runtimePreflight.warnings?.map((message) => (
+              <span className="is-warning" key={`warning-${message}`}>{message}</span>
+            ))}
+          </div>
+        )}
+      </div>
+
       {/* 3. Celery 分布式 Worker 节点大盘 (Distributed Workers HUD) - 占 12/12 列 */}
+      <DatabaseRecoveryPanel showToast={showToast} />
+
       <div className="health-hud-card health-hud-card-workers">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', borderBottom: '1px solid var(--border-color)', paddingBottom: '6px' }}>
           <h4 style={{ margin: 0, fontSize: '0.85rem', color: 'var(--cyber-green)', fontFamily: 'var(--font-sans)', letterSpacing: '0.02em' }}>

@@ -13,6 +13,7 @@ from .assets import router as assets_router
 from .crawler_sessions import router as crawler_sessions_router
 from .crawler_site_profiles import router as crawler_site_profiles_router
 from .integration import router as integration_router
+from .recovery import router as recovery_router
 from src.security.auth import require_api_access
 
 # 在聚合路由边界统一认证，避免后续新增接口漏加安全依赖。
@@ -32,4 +33,5 @@ router.include_router(assets_router)
 router.include_router(crawler_sessions_router)
 router.include_router(crawler_site_profiles_router)
 router.include_router(integration_router)
+router.include_router(recovery_router)
 

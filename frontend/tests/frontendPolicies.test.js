@@ -597,6 +597,26 @@ test('dashboard surfaces workspace lifecycle summary from backend', async () => 
   assert.match(styles, /\.dashboard-lifecycle-stage-grid/);
 });
 
+test('dashboard presents one unified data preparation overview instead of repeated metric cards', async () => {
+  const [dashboard, styles] = await Promise.all([
+    readSource('src/components/DashboardTab.jsx'),
+    readSource('src/App.css')
+  ]);
+
+  assert.match(dashboard, /function PlatformOverview/);
+  assert.match(dashboard, /dashboard-overview-panel/);
+  assert.match(dashboard, /dashboard-overview-metrics/);
+  assert.match(dashboard, /ready_dataset_version_count/);
+  assert.match(dashboard, /可交付版本/);
+  assert.doesNotMatch(dashboard, /function StatCard|<StatCard/);
+  assert.doesNotMatch(dashboard, /dashboard-lifecycle-kicker|Workspace Lifecycle/);
+
+  assert.match(styles, /\.dashboard-overview-panel/);
+  assert.match(styles, /\.dashboard-overview-metrics/);
+  assert.match(styles, /\.dashboard-overview-metric/);
+  assert.match(styles, /@media screen and \(max-width: 768px\)[\s\S]*?\.dashboard-overview-metrics/);
+});
+
 test('dashboard background refresh keeps the asset workbench mounted', async () => {
   const dashboardTab = await readSource('src/components/DashboardTab.jsx');
 
@@ -799,6 +819,39 @@ test('generic asset workbench offers config-driven annotation templates', async 
   assert.match(workbench, /必填字段/);
 });
 
+test('generic asset workbench uses a modular structured payload editor', async () => {
+  const workbench = await readSource('src/components/GenericAssetWorkbench.jsx');
+
+  assert.match(workbench, /import AnnotationPayloadEditor from '\.\/asset\/AnnotationPayloadEditor';/);
+  assert.match(workbench, /<AnnotationPayloadEditor/);
+  assert.match(workbench, /onValidityChange/);
+
+  const [editor, styles] = await Promise.all([
+    readSource('src/components/asset/AnnotationPayloadEditor.jsx'),
+    readSource('src/App.css')
+  ]);
+  assert.match(editor, /结构化表单/);
+  assert.match(editor, /JSON 模式/);
+  assert.match(editor, /template\.fields/);
+  assert.match(editor, /const EMPTY_FIELDS = \[\];/);
+  assert.match(editor, /\? template\.fields : EMPTY_FIELDS/);
+  assert.match(editor, /aria-pressed/);
+  assert.match(styles, /\.annotation-payload-editor/);
+  assert.match(styles, /\.annotation-payload-mode-switch/);
+});
+
+test('generic asset workbench refreshes lineage after local processing jobs change', async () => {
+  const workbench = await readSource('src/components/GenericAssetWorkbench.jsx');
+  const handler = workbench.match(
+    /const handleProcessingJobChanged = useCallback\(async \(\) => \{[\s\S]*?\}, \[[^\]]+\]\);/
+  );
+
+  assert.ok(handler, 'processing job change handler should be present');
+  assert.match(handler[0], /loadAssets\(selectedAssetId\)/);
+  assert.match(handler[0], /loadAssetDetails\(selectedAssetId\)/);
+  assert.match(handler[0], /onChanged\(\)/);
+});
+
 test('generic asset workbench exposes annotation quality and atomic batch annotation flow', async () => {
   const [apiService, workbench, styles] = await Promise.all([
     readSource('src/services/api.js'),
@@ -849,6 +902,24 @@ test('health panel uses the authenticated API client instead of EventSource', as
   const source = await readSource('src/components/SystemHealthPanel.jsx');
   assert.doesNotMatch(source, /new EventSource/);
   assert.match(source, /apiService\.getCeleryWorkers/);
+});
+
+test('health panel surfaces runtime environment preflight without secrets', async () => {
+  const [source, styles] = await Promise.all([
+    readSource('src/components/SystemHealthPanel.jsx'),
+    readSource('src/components/SystemHealthPanel.css')
+  ]);
+
+  assert.match(source, /runtime_environment/);
+  assert.match(source, /runtimePreflight/);
+  assert.match(source, /runtime-preflight-card/);
+  assert.match(source, /Python/);
+  assert.match(source, /PostgreSQL/);
+  assert.match(source, /password_configured/);
+  assert.match(source, /connection_secret_exposed/);
+  assert.doesNotMatch(source, /database\.password|password:\s*runtimePreflight/);
+  assert.match(styles, /\.runtime-preflight-card/);
+  assert.match(styles, /\.runtime-preflight-grid/);
 });
 
 test('labeler keeps the loaded image alive when only switching annotation mode', async () => {
@@ -1125,6 +1196,26 @@ test('dataset version registry surfaces export package verification evidence', a
   assert.match(styles, /\.model-dataset-package-verification/);
   assert.match(styles, /\.model-dataset-package-verification\.is-valid/);
   assert.match(styles, /\.model-dataset-package-verification\.is-invalid/);
+});
+
+test('dataset version registry surfaces training handoff manifest evidence', async () => {
+  const [registry, styles] = await Promise.all([
+    readSource('src/components/DatasetVersionRegistry.jsx'),
+    readSource('src/components/ModelTab.css')
+  ]);
+
+  assert.match(registry, /handoff_artifact/);
+  assert.match(registry, /HandoffManifest/);
+  assert.match(registry, /model-dataset-handoff-manifest/);
+  assert.match(registry, /handoff\.schema_version/);
+  assert.match(registry, /handoff\.filename/);
+  assert.match(registry, /handoff\.path/);
+  assert.match(registry, /handoff\.purpose/);
+  assert.match(registry, /handoff\.platform_role/);
+  assert.match(registry, /handoff\.in_platform_training/);
+  assert.match(styles, /\.model-dataset-handoff-manifest/);
+  assert.match(styles, /\.model-dataset-handoff-manifest\.is-ready/);
+  assert.match(styles, /\.model-dataset-handoff-manifest\.is-missing/);
 });
 
 test('dataset version lineage exposes workspace, modality, and export provenance', async () => {
@@ -1441,6 +1532,9 @@ test('generic asset job queue exposes config-driven local execution', async () =
   assert.match(apiService, /\/assets\/processing-jobs\/execute-queued/);
   assert.match(jobQueue, /capabilities\?\.local_processing\?\.enabled/);
   assert.match(jobQueue, /localProcessingBatchLimit/);
+  assert.match(jobQueue, /localProcessingTimeBudgetSeconds/);
+  assert.match(jobQueue, /localProcessingDefaultConcurrency/);
+  assert.match(jobQueue, /max_concurrency/);
   assert.match(jobQueue, /handleExecuteNext/);
   assert.match(jobQueue, /handleExecuteQueued/);
   assert.match(jobQueue, /apiService\.executeNextAssetProcessingJob/);
@@ -1451,7 +1545,16 @@ test('generic asset job queue exposes config-driven local execution', async () =
   assert.match(jobQueue, /processed_count/);
   assert.match(jobQueue, /completed_count/);
   assert.match(jobQueue, /failed_count/);
+  assert.match(jobQueue, /STOP_REASON_LABELS/);
+  assert.match(jobQueue, /stop_reason/);
+  assert.match(jobQueue, /concurrency/);
+  assert.match(jobQueue, /并发/);
+  assert.match(jobQueue, /elapsed_seconds/);
+  assert.match(jobQueue, /达到时间预算/);
   assert.match(jobQueue, /output_asset/);
+  assert.match(jobQueue, /output_assets/);
+  assert.match(jobQueue, /outputAssets/);
+  assert.match(jobQueue, /outputAssets\.length/);
   assert.match(jobQueue, /executionResultItems\.map/);
   assert.match(jobQueue, /buildProcessingMetricRows/);
   assert.match(jobQueue, /generic-asset-processing-quality-metrics/);
@@ -1459,4 +1562,12 @@ test('generic asset job queue exposes config-driven local execution', async () =
   assert.match(appStyles, /\.generic-asset-processing-result-metrics/);
   assert.match(appStyles, /\.generic-asset-processing-result-item/);
   assert.match(appStyles, /\.generic-asset-processing-quality-metrics/);
+  assert.match(
+    appStyles,
+    /\.generic-asset-job-queue-head\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\);/s
+  );
+  assert.match(
+    appStyles,
+    /\.generic-asset-job-queue-head button\s*\{[^}]*white-space:\s*nowrap;/s
+  );
 });

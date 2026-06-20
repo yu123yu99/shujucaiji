@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Cpu, ListChecks, Loader2, Play, RefreshCw, Send } from 'lucide-react';
+import { Cpu, ListChecks, Loader2, Play, RefreshCw, RotateCcw, Send } from 'lucide-react';
 
 import { apiService } from '../services/api';
 import { buildOperatorParameterDefaults } from '../utils/processingOperatorSchema';
@@ -15,6 +15,12 @@ const DEFAULT_FORM = {
   parameters: '{}',
   priority: '',
   maxAttempts: ''
+};
+
+const STOP_REASON_LABELS = {
+  limit_reached: '达到数量上限',
+  queue_empty: '队列已空',
+  time_budget_exhausted: '达到时间预算'
 };
 
 const parseParameters = value => {
@@ -33,6 +39,11 @@ const parseParameters = value => {
 const numberOrDefault = (value, fallback) => {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : fallback;
+};
+
+const formatDurationSeconds = value => {
+  const seconds = Number(value);
+  return Number.isFinite(seconds) ? `${seconds}s` : '未配置';
 };
 
 const normalizeExecutionResult = (result, mode) => {
@@ -60,9 +71,26 @@ const normalizeExecutionResult = (result, mode) => {
 const buildExecutionResultItems = executionResult =>
   Array.isArray(executionResult?.items) ? executionResult.items : [];
 
+const buildOutputAssets = item => {
+  const outputAssets = Array.isArray(item?.output_assets) ? item.output_assets : [];
+  if (outputAssets.length > 0) return outputAssets;
+  return item?.output_asset ? [item.output_asset] : [];
+};
+
+const describeOutputAssets = outputAssets => {
+  if (outputAssets.length === 0) return '';
+  if (outputAssets.length === 1) {
+    const asset = outputAssets[0];
+    return `派生资产 ${asset.asset_id || asset.name}`;
+  }
+  const firstAsset = outputAssets[0]?.asset_id || outputAssets[0]?.name;
+  return `派生资产 ${outputAssets.length} 个${firstAsset ? ` · 首个 ${firstAsset}` : ''}`;
+};
+
 
 export default function GenericAssetJobQueue({
   selectedAssetId,
+  selectedBatchAssetIds = [],
   selectedModality,
   workspaceId = '',
   capabilities = null,
@@ -73,6 +101,10 @@ export default function GenericAssetJobQueue({
   const defaultMaxAttempts = capabilities?.processing_jobs?.default_max_attempts;
   const localProcessingEnabled = Boolean(capabilities?.local_processing?.enabled);
   const localProcessingBatchLimit = capabilities?.local_processing?.default_batch_limit;
+  const localProcessingTimeBudgetSeconds = capabilities?.local_processing?.max_batch_run_seconds;
+  const localProcessingDefaultConcurrency = capabilities?.local_processing?.default_concurrency;
+  const localProcessingMaxConcurrency = capabilities?.local_processing?.max_concurrency;
+  const processingJobBatchCreateLimit = capabilities?.processing_jobs?.batch_create_limit;
   const [form, setForm] = useState({
     ...DEFAULT_FORM,
     priority: String(defaultPriority),
@@ -83,9 +115,13 @@ export default function GenericAssetJobQueue({
   const [allowUnregistered, setAllowUnregistered] = useState(true);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [batchSubmitting, setBatchSubmitting] = useState(false);
   const [executing, setExecuting] = useState(false);
   const [executingQueued, setExecutingQueued] = useState(false);
+  const [recoveringExpired, setRecoveringExpired] = useState(false);
+  const [retryingJobId, setRetryingJobId] = useState('');
   const [executionResult, setExecutionResult] = useState(null);
+  const [batchCreateResult, setBatchCreateResult] = useState(null);
   const [error, setError] = useState('');
   const [eventJobId, setEventJobId] = useState('');
   const [summaryRefreshKey, setSummaryRefreshKey] = useState(0);
@@ -96,6 +132,10 @@ export default function GenericAssetJobQueue({
   const executionResultItems = useMemo(
     () => buildExecutionResultItems(executionResult),
     [executionResult]
+  );
+  const batchAssetIds = useMemo(
+    () => selectedBatchAssetIds.filter(assetId => String(assetId || '').trim()),
+    [selectedBatchAssetIds]
   );
 
   const loadJobs = useCallback(async () => {
@@ -180,6 +220,29 @@ export default function GenericAssetJobQueue({
     }));
   };
 
+  const buildJobPayload = () => {
+    const parameters = parseParameters(form.parameters);
+    const maxAttempts = Number.parseInt(form.maxAttempts, 10);
+    return {
+      operation: {
+        name: form.operator.trim(),
+        version: form.version.trim() || null,
+        parameters,
+        metrics: {}
+      },
+      priority: Number.parseInt(form.priority, 10),
+      ...(Number.isInteger(maxAttempts) ? { max_attempts: maxAttempts } : {})
+    };
+  };
+
+  const resetJobForm = () => {
+    setForm({
+      ...DEFAULT_FORM,
+      priority: String(defaultPriority),
+      maxAttempts: String(defaultMaxAttempts ?? '')
+    });
+  };
+
   const handleSubmit = async event => {
     event.preventDefault();
     if (!selectedAssetId || !form.operator.trim()) {
@@ -188,27 +251,13 @@ export default function GenericAssetJobQueue({
     }
     setSubmitting(true);
     try {
-      const parameters = parseParameters(form.parameters);
-      const maxAttempts = Number.parseInt(form.maxAttempts, 10);
-      await apiService.createAssetProcessingJob(selectedAssetId, {
-        operation: {
-          name: form.operator.trim(),
-          version: form.version.trim() || null,
-          parameters,
-          metrics: {}
-        },
-        priority: Number.parseInt(form.priority, 10),
-        ...(Number.isInteger(maxAttempts) ? { max_attempts: maxAttempts } : {})
-      });
-      setForm({
-        ...DEFAULT_FORM,
-        priority: String(defaultPriority),
-        maxAttempts: String(defaultMaxAttempts ?? '')
-      });
+      await apiService.createAssetProcessingJob(selectedAssetId, buildJobPayload());
+      resetJobForm();
       await Promise.all([loadJobs(), onChanged()]);
       setSummaryRefreshKey(previous => previous + 1);
       setError('');
       setExecutionResult(null);
+      setBatchCreateResult(null);
       showToast?.('处理任务已进入持久化队列', 'success');
     } catch (requestError) {
       const message = requestError.message || '处理任务创建失败。';
@@ -216,6 +265,44 @@ export default function GenericAssetJobQueue({
       showToast?.(message, 'error');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleBatchSubmit = async () => {
+    if (!batchAssetIds.length || !form.operator.trim()) {
+      setError('请先选择资产并填写处理算子名称。');
+      return;
+    }
+    if (
+      processingJobBatchCreateLimit
+      && batchAssetIds.length > processingJobBatchCreateLimit
+    ) {
+      const message = `单次最多提交 ${processingJobBatchCreateLimit} 个处理任务。`;
+      setError(message);
+      showToast?.(message, 'error');
+      return;
+    }
+    setBatchSubmitting(true);
+    try {
+      const result = await apiService.createAssetProcessingJobsBatch({
+        asset_ids: batchAssetIds,
+        ...buildJobPayload()
+      });
+      setBatchCreateResult(result);
+      await Promise.all([loadJobs(), onChanged()]);
+      setSummaryRefreshKey(previous => previous + 1);
+      setError('');
+      setExecutionResult(null);
+      showToast?.(
+        `批量提交完成：新建 ${result.created_count || 0} 个，跳过 ${result.skipped_count || 0} 个，错误 ${result.error_count || 0} 个`,
+        result.error_count > 0 ? 'error' : 'success'
+      );
+    } catch (requestError) {
+      const message = requestError.message || '批量处理任务创建失败。';
+      setError(message);
+      showToast?.(message, 'error');
+    } finally {
+      setBatchSubmitting(false);
     }
   };
 
@@ -258,7 +345,8 @@ export default function GenericAssetJobQueue({
     try {
       const result = await apiService.executeQueuedAssetProcessingJobs({
         operator_name: form.operator.trim() || undefined,
-        limit: localProcessingBatchLimit || undefined
+        limit: localProcessingBatchLimit || undefined,
+        concurrency: localProcessingDefaultConcurrency || undefined
       });
       setExecutionResult(normalizeExecutionResult(result, 'batch'));
       await Promise.all([loadJobs(), onChanged()]);
@@ -279,6 +367,51 @@ export default function GenericAssetJobQueue({
       showToast?.(message, 'error');
     } finally {
       setExecutingQueued(false);
+    }
+  };
+
+  const handleRecoverExpired = async () => {
+    if (recoveringExpired) return;
+    setRecoveringExpired(true);
+    try {
+      const result = await apiService.recoverExpiredAssetProcessingJobs();
+      await Promise.all([loadJobs(), onChanged()]);
+      setSummaryRefreshKey(previous => previous + 1);
+      setError('');
+      const recoveredCount = Number(result.recovered_count || 0);
+      if (recoveredCount === 0) {
+        showToast?.('未发现租约已过期的处理任务', 'info');
+      } else {
+        showToast?.(
+          `已恢复 ${recoveredCount} 个过期任务：${result.requeued_count || 0} 个重新排队，${result.failed_count || 0} 个标记失败`,
+          'success'
+        );
+      }
+    } catch (requestError) {
+      const message = requestError.message || '过期处理任务恢复失败。';
+      setError(message);
+      showToast?.(message, 'error');
+    } finally {
+      setRecoveringExpired(false);
+    }
+  };
+
+  const handleRetryJob = async jobId => {
+    if (retryingJobId) return;
+    setRetryingJobId(jobId);
+    try {
+      await apiService.retryAssetProcessingJob(jobId);
+      await Promise.all([loadJobs(), onChanged()]);
+      setEventJobId(jobId);
+      setSummaryRefreshKey(previous => previous + 1);
+      setError('');
+      showToast?.('失败任务已重新排队', 'success');
+    } catch (requestError) {
+      const message = requestError.message || '失败任务重新排队失败。';
+      setError(message);
+      showToast?.(message, 'error');
+    } finally {
+      setRetryingJobId('');
     }
   };
 
@@ -309,10 +442,24 @@ export default function GenericAssetJobQueue({
           className="btn-secondary"
           onClick={handleExecuteQueued}
           disabled={!localProcessingEnabled || executing || executingQueued}
-          title={localProcessingEnabled ? `最多执行 ${localProcessingBatchLimit || 0} 个本地队列任务` : '本地执行器未启用'}
+          title={localProcessingEnabled
+            ? `最多执行 ${localProcessingBatchLimit || 0} 个本地队列任务；并发 ${localProcessingDefaultConcurrency || 1}/${localProcessingMaxConcurrency || 1}；单次请求预算 ${formatDurationSeconds(localProcessingTimeBudgetSeconds)}`
+            : '本地执行器未启用'}
         >
           {executingQueued ? <Loader2 size={13} className="spin" /> : <ListChecks size={13} />}
           本地执行队列
+        </button>
+        <button
+          type="button"
+          className="btn-secondary"
+          onClick={handleRecoverExpired}
+          disabled={recoveringExpired || executing || executingQueued}
+          title="扫描租约已过期的运行中任务，并按剩余尝试次数重新排队或标记失败"
+        >
+          {recoveringExpired
+            ? <Loader2 size={13} className="spin" />
+            : <RotateCcw size={13} />}
+          恢复过期任务
         </button>
       </div>
 
@@ -377,11 +524,55 @@ export default function GenericAssetJobQueue({
           <span>参数 JSON</span>
           <textarea name="parameters" value={form.parameters} onChange={updateField} rows={2} spellCheck="false" />
         </label>
-        <button type="submit" className="btn-premium-action" disabled={submitting || !selectedAssetId}>
-          {submitting ? <Loader2 size={14} className="spin" /> : <Send size={14} />}
-          提交任务
-        </button>
+        <div className="generic-asset-job-actions">
+          <button type="submit" className="btn-premium-action" disabled={submitting || !selectedAssetId}>
+            {submitting ? <Loader2 size={14} className="spin" /> : <Send size={14} />}
+            提交任务
+          </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={handleBatchSubmit}
+            disabled={batchSubmitting || batchAssetIds.length === 0}
+            title={
+              batchAssetIds.length > 0
+                ? `为已选 ${batchAssetIds.length} 个资产批量提交同一处理任务`
+                : '请先在左侧资产列表勾选要批量处理的资产'
+            }
+          >
+            {batchSubmitting ? <Loader2 size={14} className="spin" /> : <ListChecks size={14} />}
+            批量提交任务 ({batchAssetIds.length})
+          </button>
+        </div>
       </form>
+
+      {batchCreateResult && (
+        <div className="generic-asset-batch-job-result">
+          <div>
+            <strong>批量入队结果</strong>
+            <span>{batchCreateResult.status || 'unknown'}</span>
+          </div>
+          <div className="generic-asset-batch-job-result-metrics">
+            <span>
+              <strong>{batchCreateResult.created_count || 0}</strong>
+              新建
+            </span>
+            <span>
+              <strong>{batchCreateResult.skipped_count || 0}</strong>
+              跳过
+            </span>
+            <span>
+              <strong>{batchCreateResult.error_count || 0}</strong>
+              错误
+            </span>
+          </div>
+          {(batchCreateResult.skipped || []).length > 0 && (
+            <small>
+              已跳过 {(batchCreateResult.skipped || []).length} 个已有活跃任务的资产。
+            </small>
+          )}
+        </div>
+      )}
 
       {selectedOperator && (
         <div className="generic-asset-operator-summary">
@@ -415,6 +606,24 @@ export default function GenericAssetJobQueue({
               <strong>{executionResult.failed_count}</strong>
               失败
             </span>
+            {executionResult.mode === 'batch' && executionResult.stop_reason && (
+              <span>
+                <strong>{STOP_REASON_LABELS[executionResult.stop_reason] || executionResult.stop_reason}</strong>
+                停止原因
+              </span>
+            )}
+            {executionResult.mode === 'batch' && executionResult.concurrency !== undefined && (
+              <span>
+                <strong>{executionResult.concurrency}</strong>
+                并发
+              </span>
+            )}
+            {executionResult.mode === 'batch' && executionResult.elapsed_seconds !== undefined && (
+              <span>
+                <strong>{formatDurationSeconds(executionResult.elapsed_seconds)}</strong>
+                本次耗时
+              </span>
+            )}
           </div>
           {executionResult.message && (
             <p className="generic-asset-processing-result-message">
@@ -425,10 +634,16 @@ export default function GenericAssetJobQueue({
             <div className="generic-asset-processing-result-items">
               {executionResultItems.map(item => {
                 const metricRows = buildProcessingMetricRows(item.job?.metrics);
+                const outputAssets = buildOutputAssets(item);
+                const outputDescription = describeOutputAssets(outputAssets);
                 return (
                   <div
                     className={`generic-asset-processing-result-item is-${item.status || item.job?.status}`}
-                    key={item.job?.job_id || item.output_asset?.asset_id || item.message}
+                    key={
+                      item.job?.job_id
+                      || outputAssets.map(asset => asset.asset_id || asset.name).join('-')
+                      || item.message
+                    }
                   >
                     <div>
                       <strong>{item.job?.operator_name || 'local_processing'}</strong>
@@ -436,10 +651,22 @@ export default function GenericAssetJobQueue({
                     </div>
                     <code>{item.job?.job_id || 'no-job-id'}</code>
                     <span>
-                      {item.output_asset
-                        ? `派生资产 ${item.output_asset.asset_id || item.output_asset.name}`
+                      {outputDescription
+                        ? outputDescription
                         : item.message || '未生成派生资产'}
                     </span>
+                    {outputAssets.length > 1 && (
+                      <div className="generic-asset-processing-output-assets">
+                        {outputAssets.slice(0, 6).map(asset => (
+                          <code key={asset.asset_id || asset.name}>
+                            {asset.asset_id || asset.name}
+                          </code>
+                        ))}
+                        {outputAssets.length > 6 && (
+                          <small>+{outputAssets.length - 6}</small>
+                        )}
+                      </div>
+                    )}
                     {metricRows.length > 0 && (
                       <div className="generic-asset-processing-quality-metrics">
                         {metricRows.map(metric => (
@@ -503,6 +730,19 @@ export default function GenericAssetJobQueue({
             >
               事件
             </button>
+            {job.status === 'failed' && (
+              <button
+                type="button"
+                className="generic-asset-job-retry-button"
+                onClick={() => handleRetryJob(job.job_id)}
+                disabled={Boolean(retryingJobId)}
+              >
+                {retryingJobId === job.job_id
+                  ? <Loader2 size={12} className="spin" />
+                  : <RotateCcw size={12} />}
+                重新排队
+              </button>
+            )}
           </div>
         ))}
       </div>

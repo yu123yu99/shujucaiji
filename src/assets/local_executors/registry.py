@@ -8,6 +8,7 @@ from src.assets.local_executors.pointcloud import PointcloudNormalizeExecutor
 from src.assets.local_executors.table import TableNormalizeExecutor
 from src.assets.local_executors.text import TextNormalizeExecutor
 from src.assets.local_executors.video import VideoNormalizeExecutor
+from src.assets.local_executors.video_keyframes import VideoKeyframeExtractExecutor
 
 
 class LocalExecutorRegistry:
@@ -19,6 +20,7 @@ class LocalExecutorRegistry:
             "document_text_extract": DocumentTextExtractExecutor(),
             "pointcloud_normalize": PointcloudNormalizeExecutor(),
             "video_normalize": VideoNormalizeExecutor(),
+            "video_keyframe_extract": VideoKeyframeExtractExecutor(),
         }
 
     def create(self, kind: str) -> LocalExecutor:

@@ -117,13 +117,16 @@ class VocDatasetExporter(BaseDatasetExporter):
             tree.write(xml_path, encoding="utf-8", xml_declaration=True)
 
         try:
-            zip_path = self._new_export_zip_path("voc")
-            with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as zip_file:
-                for root, _, files in os.walk(voc_dir):
-                    for file in files:
-                        file_path = os.path.join(root, file)
-                        rel_path = os.path.relpath(file_path, voc_dir)
-                        zip_file.write(file_path, rel_path)
+            with self._atomic_export_zip_paths("voc") as (
+                temp_zip_path,
+                zip_path,
+            ):
+                with zipfile.ZipFile(temp_zip_path, 'w', zipfile.ZIP_DEFLATED) as zip_file:
+                    for root, _, files in os.walk(voc_dir):
+                        for file in files:
+                            file_path = os.path.join(root, file)
+                            rel_path = os.path.relpath(file_path, voc_dir)
+                            zip_file.write(file_path, rel_path)
         finally:
             shutil.rmtree(temp_dir, ignore_errors=True)
             

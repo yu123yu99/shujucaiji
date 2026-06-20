@@ -16,6 +16,7 @@ class TestVLMDatasetExport(unittest.TestCase):
         self.config_data = {
             "storage.export_dir": self.temp_export_base.name,
             "storage.export_temp_dir": os.path.join(self.temp_export_base.name, "temp"),
+            "export.archive_temp_suffix": ".partial",
             "models.api.prompts.default_export_caption_prompt": "Describe this image in detail.",
             "export.split_ratio.train": 1.0,
             "export.split_ratio.val": 0.0,

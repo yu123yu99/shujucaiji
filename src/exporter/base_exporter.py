@@ -72,3 +72,39 @@ class BaseDatasetExporter(ABC):
         except Exception as e:
             print(f"Failed to read image dimensions: {e}")
         return 640, 480
+
+    def _get_dataset_splits(self, images: List[Any]) -> Dict[str, List[Any]]:
+        """
+        根据配置的 split_ratio 和 random_seed 将图像列表随机划分为 train/val/test 集合。
+        """
+        import random
+        # 严格从配置文件读取，避免任何硬编码
+        ratio_train = float(self.config.get("export.split_ratio.train", 0.8))
+        ratio_val = float(self.config.get("export.split_ratio.val", 0.1))
+        ratio_test = float(self.config.get("export.split_ratio.test", 0.1))
+        seed = int(self.config.get("export.random_seed", 42))
+
+        # 归一化比例
+        total = ratio_train + ratio_val + ratio_test
+        if total <= 0:
+            ratio_train, ratio_val, ratio_test = 0.8, 0.1, 0.1
+            total = 1.0
+        ratio_train /= total
+        ratio_val /= total
+        ratio_test /= total
+
+        # 拷贝并随机打乱
+        shuffled = list(images)
+        random.seed(seed)
+        random.shuffle(shuffled)
+
+        n = len(shuffled)
+        n_train = int(n * ratio_train)
+        n_val = int(n * ratio_val)
+
+        splits = {
+            "train": shuffled[:n_train],
+            "val": shuffled[n_train:n_train + n_val],
+            "test": shuffled[n_train + n_val:]
+        }
+        return splits

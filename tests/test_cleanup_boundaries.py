@@ -42,6 +42,11 @@ def _base_cleanup_values(tmp_path, developer_artifacts_enabled=False):
         "storage.cleanup.preview_max_age_seconds": 60,
         "storage.cleanup.orphan_safe_age_seconds": 60,
         "storage.cleanup.temp_upload_max_age_seconds": 60,
+        "storage.cleanup.preview_sample_limit": 20,
+        "storage.cleanup.preview_rules.export_package_extensions": [".zip"],
+        "storage.cleanup.preview_rules.processed_preview_prefixes": ["proc_"],
+        "storage.cleanup.preview_rules.video_status_prefixes": ["video_status_"],
+        "storage.cleanup.preview_rules.video_status_extensions": [".json"],
         "storage.cleanup.developer_artifacts.enabled": developer_artifacts_enabled,
         "storage.cleanup.developer_artifacts.cache_enabled": False,
         "storage.raw_data_dir": str(tmp_path / "data" / "raw"),
@@ -49,8 +54,9 @@ def _base_cleanup_values(tmp_path, developer_artifacts_enabled=False):
         "storage.export_dir": str(tmp_path / "data" / "exports"),
         "storage.runs_dir": str(tmp_path / "data" / "runs"),
         "storage.temp_upload_dir": str(tmp_path / "data" / "temp_uploads"),
-        "storage.temp_yolo_train_dir": str(tmp_path / "data" / "temp_yolo_train"),
-        "training.gpu_lock_file": str(tmp_path / "data" / "locks" / "finetune.lock"),
+        "storage.reports_dir": str(tmp_path / "data" / "reports"),
+        "storage.cleanup.reports_to_keep": 3,
+        "prelabel.lock_file": str(tmp_path / "data" / "locks" / "prelabel.lock"),
         "storage.logs_dir": str(tmp_path / "data" / "logs"),
         "storage.cleanup.quarantine.enabled": True,
         "storage.cleanup.quarantine.dir": str(tmp_path / "data" / "quarantine"),
@@ -62,7 +68,6 @@ def _base_cleanup_values(tmp_path, developer_artifacts_enabled=False):
             "storage.export_dir",
             "storage.runs_dir",
             "storage.temp_upload_dir",
-            "storage.temp_yolo_train_dir",
             "storage.reports_dir",
         ],
     }
@@ -155,6 +160,50 @@ def test_cleanup_does_not_remove_source_test_files_matching_residue_markers(tmp_
     assert not stale_db.exists()
 
 
+def test_cleanup_report_retention_uses_configured_extensions(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    reports_dir = tmp_path / "data" / "reports"
+    reports_dir.mkdir(parents=True)
+    fresh_report = reports_dir / "fresh_report.md"
+    stale_screenshot = reports_dir / "old_ui_capture.png"
+    ignored_note = reports_dir / "manual_note.txt"
+    fresh_report.write_text("fresh", encoding="utf-8")
+    stale_screenshot.write_bytes(b"png")
+    ignored_note.write_text("keep", encoding="utf-8")
+
+    now = time.time()
+    os.utime(fresh_report, (now, now))
+    os.utime(stale_screenshot, (now - 1000, now - 1000))
+    os.utime(ignored_note, (now - 2000, now - 2000))
+
+    values = _base_cleanup_values(tmp_path, developer_artifacts_enabled=False)
+    values.update(
+        {
+            "storage.cleanup.reports_to_keep": 1,
+            "storage.cleanup.report_extensions": [".md", ".png"],
+        }
+    )
+
+    from src.processor.cleanup_worker import do_cleanup
+
+    cleaned_count = do_cleanup(_FakeConfig(values), db=_FakeDB())
+
+    assert cleaned_count == 1
+    assert fresh_report.exists()
+    assert ignored_note.exists()
+    assert not stale_screenshot.exists()
+    assert list((tmp_path / "data" / "quarantine").rglob("old_ui_capture.png"))
+
+
+def test_default_cleanup_report_extensions_include_crawler_json_reports():
+    import yaml
+    from pathlib import Path
+
+    config = yaml.safe_load(Path("config.yaml").read_text(encoding="utf-8"))
+
+    assert ".json" in config["storage"]["cleanup"]["report_extensions"]
+
+
 def test_cleanup_logs_through_logger_without_stdout(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     export_dir = tmp_path / "data" / "exports"
@@ -178,6 +227,17 @@ def test_cleanup_logs_through_logger_without_stdout(tmp_path, monkeypatch, capsy
     assert list((tmp_path / "data" / "quarantine").rglob("old_export.zip"))
     audit_log = tmp_path / "data" / "logs" / "cleanup_audit.jsonl"
     assert "expired_export" in audit_log.read_text(encoding="utf-8")
+
+
+def test_cleanup_log_event_formats_logger_style_arguments(caplog):
+    import logging
+    from src.processor.cleanup_worker import _log_cleanup_event
+
+    with caplog.at_level(logging.INFO, logger="src.processor.cleanup_worker"):
+        _log_cleanup_event("released %s stale locks", 2)
+
+    assert "released 2 stale locks" in caplog.text
+    assert "released %s stale locks 2" not in caplog.text
 
 
 def test_quarantine_rejects_files_outside_managed_roots(tmp_path):
@@ -238,3 +298,90 @@ def test_quarantine_retention_starts_when_old_source_is_quarantined(tmp_path):
 
     assert manager.purge_expired(now=time.time()) == 0
     assert target.exists()
+
+
+def test_storage_hygiene_preview_reports_candidates_without_removing_files(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    now = time.time()
+
+    export_dir = tmp_path / "data" / "exports"
+    processed_dir = tmp_path / "data" / "processed"
+    reports_dir = tmp_path / "data" / "reports"
+    export_dir.mkdir(parents=True)
+    processed_dir.mkdir(parents=True)
+    reports_dir.mkdir(parents=True)
+
+    stale_export = export_dir / "stale_dataset.zip"
+    fresh_export = export_dir / "fresh_dataset.zip"
+    stale_preview = processed_dir / "proc_stale_preview.png"
+    user_processed_asset = processed_dir / "manual_asset.png"
+    fresh_report = reports_dir / "latest_health.md"
+    stale_report = reports_dir / "old_health.md"
+
+    stale_export.write_bytes(b"old-export")
+    fresh_export.write_bytes(b"fresh-export")
+    stale_preview.write_bytes(b"old-preview")
+    user_processed_asset.write_bytes(b"user-asset")
+    fresh_report.write_text("fresh", encoding="utf-8")
+    stale_report.write_text("stale", encoding="utf-8")
+
+    old_time = now - 1000
+    for path in (stale_export, stale_preview, stale_report):
+        os.utime(path, (old_time, old_time))
+    os.utime(fresh_export, (now, now))
+    os.utime(user_processed_asset, (old_time, old_time))
+    os.utime(fresh_report, (now, now))
+
+    values = _base_cleanup_values(tmp_path, developer_artifacts_enabled=False)
+    values.update(
+        {
+            "storage.cleanup.preview_sample_limit": 5,
+            "storage.cleanup.reports_to_keep": 1,
+            "storage.cleanup.report_extensions": [".md"],
+        }
+    )
+
+    from src.processor.storage_hygiene import build_storage_hygiene_preview
+
+    preview = build_storage_hygiene_preview(_FakeConfig(values), now=now)
+
+    assert preview["read_only"] is True
+    assert preview["total_candidates"] == 3
+    assert preview["total_bytes"] == (
+        stale_export.stat().st_size
+        + stale_preview.stat().st_size
+        + stale_report.stat().st_size
+    )
+
+    categories = {item["key"]: item for item in preview["categories"]}
+    assert categories["expired_exports"]["count"] == 1
+    assert categories["expired_processed_previews"]["count"] == 1
+    assert categories["expired_reports"]["count"] == 1
+
+    assert stale_export.exists()
+    assert stale_preview.exists()
+    assert stale_report.exists()
+    assert fresh_export.exists()
+    assert user_processed_asset.exists()
+    assert fresh_report.exists()
+
+
+def test_archive_route_exposes_readonly_storage_hygiene_preview(tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    values = _base_cleanup_values(tmp_path, developer_artifacts_enabled=False)
+    values["storage.cleanup.preview_sample_limit"] = 5
+
+    from src.api.routes.archive import router
+
+    app = FastAPI()
+    app.state.config = _FakeConfig(values)
+    app.include_router(router)
+
+    response = TestClient(app).get("/archive/storage-hygiene/preview")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["read_only"] is True
+    assert payload["total_candidates"] == 0

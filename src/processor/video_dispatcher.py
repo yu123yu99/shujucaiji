@@ -167,7 +167,17 @@ def run_video_processing_logic(video_path: str, pipeline_configs: list, task_id:
 
     try:
         # 1. 组装预处理管道
-        pipeline = ImageProcessingPipeline.from_config_list(config, pipeline_configs, db=db)
+        # 自适应识别并支持 DAG 拓扑管道或传统链式预处理管道
+        is_dag = False
+        if pipeline_configs and isinstance(pipeline_configs, list):
+            is_dag = any(isinstance(item, dict) and "id" in item for item in pipeline_configs)
+
+        if is_dag:
+            from src.processor.pipeline import DAGImageProcessingPipeline
+            pipeline = DAGImageProcessingPipeline.from_dag_config(config, pipeline_configs, db=db)
+        else:
+            from src.processor.pipeline import ImageProcessingPipeline
+            pipeline = ImageProcessingPipeline.from_config_list(config, pipeline_configs, db=db)
 
         # 2. 确定输出视频保存目录及路径
         processed_dir = config.get("storage.processed_data_dir")
@@ -305,7 +315,7 @@ class VideoTaskDispatcher:
         if use_celery:
             try:
                 # 动态导入，防止本地环境中 Celery 相关依赖未完全拉起导致的引用问题
-                from src.trainer.celery_app import run_celery_video_task
+                from src.runtime.celery_app import run_celery_video_task
                 task = run_celery_video_task.delay(video_path, pipeline_configs, task_id)
                 print(f"Video task {task_id} dispatched to Celery. Celery ID: {task.id}")
                 return "celery"

@@ -46,9 +46,13 @@ class PyTorchModelAdapter(BaseModelAdapter):
         self.model.eval()
 
         # 4. 初始化图像预处理，参数从 config 动态读取，消除硬编码
-        img_size = int(self.config.get("training.classification_img_size", 224))
-        norm_mean = self.config.get("training.normalization_mean", [0.485, 0.456, 0.406])
-        norm_std = self.config.get("training.normalization_std", [0.229, 0.224, 0.225])
+        img_size = int(self.config.get("inference.classification.image_size", 224))
+        norm_mean = self.config.get(
+            "inference.classification.normalization_mean", [0.485, 0.456, 0.406]
+        )
+        norm_std = self.config.get(
+            "inference.classification.normalization_std", [0.229, 0.224, 0.225]
+        )
         
         self.transform = transforms.Compose([
             transforms.ToPILImage(),
@@ -178,6 +182,6 @@ class PyTorchModelAdapter(BaseModelAdapter):
             raise ValueError("Model is not set to detection mode.")
             
         with self.inference_lock:
-            # 简易提示：在后续训练微调模块中我们会看到 YOLOv8 PyTorch 的集成
+            # PyTorch 预标注适配器仅负责加载已有模型资产并执行推理。
             print("For PyTorch Detection, please deploy ONNX format or use ultralytics wrapper.")
             return []

@@ -12,7 +12,7 @@ export function getAsyncServiceNotice(status) {
   if (redisOffline && celeryOffline) {
     return {
       services: ['Redis', 'Celery'],
-      message: 'Redis、Celery 服务离线，分布式锁、异步训练与批处理任务暂不可用。'
+      message: 'Redis、Celery 服务离线，分布式锁、任务队列与依赖队列的异步能力暂不可用；仅不依赖队列的本地轻量操作可继续。'
     };
   }
   if (redisOffline) {
@@ -23,6 +23,6 @@ export function getAsyncServiceNotice(status) {
   }
   return {
     services: ['Celery'],
-    message: 'Celery 服务离线，异步训练与批处理任务暂不可用。'
+    message: 'Celery Worker 离线；已支持的轻量任务会尝试本地降级通道，大批量采集、处理、预标注与导出建议启动 Worker 后执行。'
   };
 }

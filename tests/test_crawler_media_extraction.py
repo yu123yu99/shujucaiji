@@ -20,7 +20,7 @@ class DummyConfig:
             "crawler.security.allow_private_networks": False,
             "crawler.security.allowed_ports": [80, 443],
             "crawler.allowed_image_extensions": [".jpg", ".jpeg", ".png", ".webp", ".bmp"],
-            "crawler.allowed_video_extensions": [".mp4", ".webm", ".avi", ".mov", ".mkv", ".ogg", ".m3u8"],
+            "crawler.allowed_video_extensions": [".mp4", ".webm", ".avi", ".mov", ".mkv", ".ogg", ".m3u8", ".mpd"],
             "crawler.ua_pool": [],
             "crawler.proxies": [],
             "crawler.browser_fallback.enabled": False,
@@ -38,6 +38,115 @@ class DummyConfig:
 
     def get(self, key, default=None):
         return self.values.get(key, default)
+
+
+class EmptyCrawlerDB:
+    bk_tree = None
+
+    def __init__(self, _config):
+        pass
+
+    def get_all_video_tasks(self):
+        return []
+
+
+def _enable_request_credentials(config):
+    config.values.update(
+        {
+            "crawler.request_headers": {
+                "Authorization": "Bearer media-secret",
+            },
+            "crawler.request_cookies": [
+                {
+                    "name": "session",
+                    "value": "cookie-secret",
+                    "domain": "cdn.example.test",
+                }
+            ],
+            "crawler.request_credential_allowed_domains": [
+                "cdn.example.test",
+            ],
+        }
+    )
+
+
+def test_image_download_sends_scoped_credentials_to_media_request(
+    tmp_path,
+    monkeypatch,
+):
+    import src.db.db_manager as db_manager_module
+
+    config = DummyConfig()
+    _enable_request_credentials(config)
+    crawler = GeneralImageCrawler(config)
+    crawler._check_image_quality = lambda _path: True
+    monkeypatch.setattr(db_manager_module, "DBManager", EmptyCrawlerDB)
+    captured_headers = {}
+
+    class FakeResponse:
+        status_code = 200
+        headers = {"content-length": "15"}
+
+        def iter_content(self, chunk_size):
+            del chunk_size
+            yield b"image payload"
+
+        def close(self):
+            return None
+
+    def fake_get(_url, **kwargs):
+        captured_headers.update(kwargs["headers"])
+        return FakeResponse()
+
+    crawler.http_client.get = fake_get
+
+    saved_path = crawler._download_image(
+        "https://cdn.example.test/protected.jpg",
+        str(tmp_path),
+    )
+
+    assert saved_path
+    assert captured_headers["Authorization"] == "Bearer media-secret"
+    assert captured_headers["Cookie"] == "session=cookie-secret"
+
+
+def test_video_download_sends_scoped_credentials_to_media_request(
+    tmp_path,
+    monkeypatch,
+):
+    import src.db.db_manager as db_manager_module
+
+    config = DummyConfig()
+    _enable_request_credentials(config)
+    crawler = GeneralVideoCrawler(config)
+    monkeypatch.setattr(db_manager_module, "DBManager", EmptyCrawlerDB)
+    captured_headers = {}
+
+    class FakeResponse:
+        status_code = 200
+        headers = {"content-length": "13"}
+
+        def iter_content(self, chunk_size):
+            del chunk_size
+            yield b"video payload"
+
+        def close(self):
+            return None
+
+    def fake_get(_url, **kwargs):
+        captured_headers.update(kwargs["headers"])
+        return FakeResponse()
+
+    crawler.http_client.get = fake_get
+
+    saved_path = crawler._download_video(
+        "https://cdn.example.test/protected.mp4",
+        str(tmp_path),
+    )
+
+    assert saved_path
+    assert captured_headers["Authorization"] == "Bearer media-secret"
+    assert captured_headers["Cookie"] == "session=cookie-secret"
 
 
 def test_crawl_manifest_writer_never_overwrites_same_second_runs(tmp_path, monkeypatch):
@@ -363,6 +472,60 @@ def test_image_crawler_extracts_modern_static_image_candidates():
     assert "https://example.test/lazy-b.jpg" in urls
 
 
+def test_image_crawler_extracts_background_poster_and_structured_candidates():
+    crawler = GeneralImageCrawler(DummyConfig())
+    html = """
+    <html>
+      <head>
+        <script type="application/ld+json">
+        {
+          "@context": "https://schema.org",
+          "@type": "ImageObject",
+          "contentUrl": "/structured/photo.jpeg"
+        }
+        </script>
+      </head>
+      <body>
+        <section style="background-image: url('/hero/background.webp')"></section>
+        <article data-bg="//cdn.example.test/cards/lazy-card.png"></article>
+        <div data-background-image="/tiles/tile.jpg"></div>
+        <video poster="/posters/clip-poster.jpg"></video>
+      </body>
+    </html>
+    """
+
+    urls = set(crawler._extract_image_urls("https://example.test/gallery/", html))
+
+    assert "https://example.test/structured/photo.jpeg" in urls
+    assert "https://example.test/hero/background.webp" in urls
+    assert "https://cdn.example.test/cards/lazy-card.png" in urls
+    assert "https://example.test/tiles/tile.jpg" in urls
+    assert "https://example.test/posters/clip-poster.jpg" in urls
+
+
+def test_image_crawler_extracts_script_embedded_relative_image_candidates():
+    crawler = GeneralImageCrawler(DummyConfig())
+    html = """
+    <html>
+      <body>
+        <script>
+          window.__MEDIA__ = {
+            hero: "/media/hero.webp",
+            card: "./cards/card.jpg",
+            api: "/api/gallery"
+          };
+        </script>
+      </body>
+    </html>
+    """
+
+    urls = set(crawler._extract_image_urls("https://example.test/gallery/index.html", html))
+
+    assert "https://example.test/media/hero.webp" in urls
+    assert "https://example.test/gallery/cards/card.jpg" in urls
+    assert "https://example.test/api/gallery" not in urls
+
+
 def test_video_crawler_extracts_modern_static_video_candidates():
     crawler = GeneralVideoCrawler(DummyConfig())
     html = """
@@ -390,6 +553,147 @@ def test_video_crawler_extracts_modern_static_video_candidates():
     assert "https://media.example.test/hls/master.m3u8" in urls
     assert "https://media.example.test/fallback.webm" in urls
     assert "https://media.example.test/download/movie.mov" in urls
+
+
+def test_video_crawler_extracts_structured_and_script_video_candidates():
+    crawler = GeneralVideoCrawler(DummyConfig())
+    html = """
+    <html>
+      <head>
+        <script type="application/ld+json">
+        {
+          "@context": "https://schema.org",
+          "@type": "VideoObject",
+          "contentUrl": "/structured/clip.mp4",
+          "embedUrl": "/players/clip"
+        }
+        </script>
+      </head>
+      <body>
+        <script>
+          window.__VIDEO__ = {
+            hls: "https://cdn.example.test/streams/master.m3u8",
+            preview: "https://cdn.example.test/thumbs/poster.jpg"
+          };
+        </script>
+      </body>
+    </html>
+    """
+
+    urls = set(crawler._extract_video_urls("https://media.example.test/watch", html))
+
+    assert "https://media.example.test/structured/clip.mp4" in urls
+    assert "https://cdn.example.test/streams/master.m3u8" in urls
+    assert "https://cdn.example.test/thumbs/poster.jpg" not in urls
+
+
+def test_video_crawler_extracts_script_embedded_relative_video_candidates():
+    crawler = GeneralVideoCrawler(DummyConfig())
+    html = """
+    <html>
+      <body>
+        <script>
+          window.__PLAYER__ = {
+            source: "/videos/clip.mp4",
+            hls: "../streams/master.m3u8",
+            poster: "/thumbs/poster.jpg",
+            api: "/api/player"
+          };
+        </script>
+      </body>
+    </html>
+    """
+
+    urls = set(crawler._extract_video_urls("https://media.example.test/watch/item", html))
+
+    assert "https://media.example.test/videos/clip.mp4" in urls
+    assert "https://media.example.test/streams/master.m3u8" in urls
+    assert "https://media.example.test/thumbs/poster.jpg" not in urls
+    assert "https://media.example.test/api/player" not in urls
+
+
+def test_video_crawler_detects_dash_manifest_in_player_config():
+    crawler = GeneralVideoCrawler(DummyConfig())
+    html = """
+    <html>
+      <body>
+        <script>
+          window.__PLAYER_CONFIG__ = {
+            dash: "/streams/manifest.mpd",
+            hls: "/streams/master.m3u8",
+            poster: "/thumbs/poster.jpg"
+          };
+        </script>
+      </body>
+    </html>
+    """
+
+    urls = set(crawler._extract_video_urls("https://media.example.test/watch/item", html))
+
+    assert "https://media.example.test/streams/manifest.mpd" in urls
+    assert "https://media.example.test/streams/master.m3u8" in urls
+    assert "https://media.example.test/thumbs/poster.jpg" not in urls
+
+
+def test_video_crawler_reports_dash_manifest_without_downloading(tmp_path, monkeypatch):
+    import src.db.db_manager as db_manager_module
+
+    config = DummyConfig()
+    config.values["crawler.dash.enabled"] = False
+    crawler = GeneralVideoCrawler(config)
+    manifest_url = "https://cdn.example.test/dash/manifest.mpd"
+    monkeypatch.setattr(db_manager_module, "DBManager", EmptyCrawlerDB)
+
+    def fail_if_downloaded(*_args, **_kwargs):
+        raise AssertionError("DASH manifests should not be fetched as plain videos")
+
+    crawler.http_client.get = fail_if_downloaded
+
+    saved_path = crawler._download_video(manifest_url, str(tmp_path))
+
+    assert saved_path == ""
+    assert crawler._download_metadata_by_url[manifest_url]["unsupported_manifest"] is True
+    assert crawler._download_metadata_by_url[manifest_url]["manifest_type"] == "dash"
+    assert crawler._download_metadata_by_url[manifest_url]["download_supported"] is False
+
+
+def test_video_crawler_diagnostics_include_unsupported_dash_manifest(tmp_path, monkeypatch):
+    import src.db.db_manager as db_manager_module
+
+    config = DummyConfig()
+    config.values["crawler.dash.enabled"] = False
+    crawler = GeneralVideoCrawler(config)
+    manifest_url = "https://cdn.example.test/dash/manifest.mpd"
+    html = f"""
+    <html>
+      <body>
+        <script>window.player = {{ dash: "{manifest_url}" }};</script>
+      </body>
+    </html>
+    """
+
+    class AllowingRobotsChecker:
+        def evaluate(self, _url):
+            return {"allowed": True, "robots_allowed": True, "stage": "robots"}
+
+    monkeypatch.setattr(db_manager_module, "DBManager", EmptyCrawlerDB)
+    crawler.robots_checker = AllowingRobotsChecker()
+    crawler._fetch_html = lambda _url: html
+    crawler.http_client.get = lambda *_args, **_kwargs: (_ for _ in ()).throw(
+        AssertionError("DASH manifests should not be fetched as plain videos")
+    )
+
+    result = crawler.crawl_with_diagnostics(
+        "https://example.test/watch",
+        str(tmp_path),
+    )
+
+    assert result["saved_paths"] == []
+    assert result["diagnostics"]["status"] == "empty"
+    assert result["diagnostics"]["unsupported_manifest_count"] == 1
+    assert result["diagnostics"]["unsupported_manifests"][0]["source_url"] == manifest_url
+    assert result["diagnostics"]["unsupported_manifests"][0]["manifest_type"] == "dash"
+    assert "DASH" in result["diagnostics"]["message"]
 
 
 def test_image_crawler_reports_robots_blocked_diagnostics():
@@ -468,6 +772,105 @@ def test_image_crawler_uses_browser_fallback_when_static_page_has_no_media(tmp_p
     assert "https://cdn.example.test/rendered-network.webp" in downloaded
 
 
+def test_image_crawler_uses_browser_content_type_media_urls_without_extensions(tmp_path):
+    config = DummyConfig()
+    config.values["crawler.browser_fallback.enabled"] = True
+    crawler = GeneralImageCrawler(config)
+    downloaded = []
+
+    class AllowingRobotsChecker:
+        def evaluate(self, _url):
+            return {"allowed": True, "robots_allowed": True, "stage": "robots"}
+
+    class FakeRenderer:
+        def render(self, _url):
+            return {
+                "html": "<html><body><main>No rendered DOM media</main></body></html>",
+                "resource_urls": ["https://cdn.example.test/asset?id=image"],
+                "media_urls": {
+                    "image": ["https://cdn.example.test/asset?id=image"],
+                    "video": [],
+                },
+            }
+
+    def fake_download(url, save_dir):
+        downloaded.append(url)
+        target = tmp_path / "extensionless-image.jpg"
+        target.write_bytes(b"fake image")
+        return str(target)
+
+    crawler.robots_checker = AllowingRobotsChecker()
+    crawler.browser_renderer = FakeRenderer()
+    crawler._fetch_html = lambda _url: "<html><body><main>No static media</main></body></html>"
+    crawler._download_image = fake_download
+
+    result = crawler.crawl_with_diagnostics("https://example.test/dynamic-gallery")
+
+    assert result["diagnostics"]["status"] == "success"
+    assert result["assets"][0]["source_url"] == "https://cdn.example.test/asset?id=image"
+    assert downloaded == ["https://cdn.example.test/asset?id=image"]
+
+
+def test_image_crawler_reports_browser_candidate_diagnostics(tmp_path):
+    config = DummyConfig()
+    config.values["crawler.browser_fallback.enabled"] = True
+    crawler = GeneralImageCrawler(config)
+    downloaded = []
+
+    class AllowingRobotsChecker:
+        def evaluate(self, _url):
+            return {"allowed": True, "robots_allowed": True, "stage": "robots"}
+
+    class FakeRenderer:
+        def render(self, _url):
+            return {
+                "html": "<html><body><img src='/rendered-dom.jpg'></body></html>",
+                "resource_urls": [
+                    "https://cdn.example.test/network.webp",
+                    "https://api.example.test/feed.json",
+                ],
+                "media_urls": {
+                    "image": ["https://cdn.example.test/asset?id=image"],
+                    "video": [],
+                },
+            }
+
+    def fake_download(url, _save_dir):
+        downloaded.append(url)
+        target = tmp_path / f"{len(downloaded)}.jpg"
+        target.write_bytes(b"fake image")
+        return str(target)
+
+    crawler.robots_checker = AllowingRobotsChecker()
+    crawler.browser_renderer = FakeRenderer()
+    crawler._fetch_html = lambda _url: "<html><body><main>No static media</main></body></html>"
+    crawler._download_image = fake_download
+
+    result = crawler.crawl_with_diagnostics("https://example.test/dynamic-gallery")
+    browser_probe = result["diagnostics"]["browser_probe"]
+
+    assert browser_probe["status"] == "completed"
+    assert browser_probe["resource_count"] == 2
+    assert browser_probe["dom_candidate_count"] == 1
+    assert browser_probe["sniffed_media_count"] == 1
+    assert browser_probe["resource_candidate_count"] == 1
+    assert browser_probe["candidate_count"] == 3
+    assert browser_probe["candidate_preview"] == [
+        {
+            "url": "https://example.test/rendered-dom.jpg",
+            "source": "rendered_dom",
+        },
+        {
+            "url": "https://cdn.example.test/asset?id=image",
+            "source": "sniffed_media",
+        },
+        {
+            "url": "https://cdn.example.test/network.webp",
+            "source": "network_resource",
+        },
+    ]
+
+
 def test_video_crawler_uses_browser_fallback_when_static_page_has_no_media(tmp_path):
     config = DummyConfig()
     config.values["crawler.browser_fallback.enabled"] = True
@@ -520,3 +923,102 @@ def test_video_crawler_uses_browser_fallback_when_static_page_has_no_media(tmp_p
     ]
     assert "https://example.test/rendered-dom.mp4" in downloaded
     assert "https://cdn.example.test/rendered-stream.m3u8" in downloaded
+
+
+def test_video_crawler_uses_browser_content_type_media_urls_without_extensions(tmp_path):
+    config = DummyConfig()
+    config.values["crawler.browser_fallback.enabled"] = True
+    crawler = GeneralVideoCrawler(config)
+    downloaded = []
+
+    class AllowingRobotsChecker:
+        def evaluate(self, _url):
+            return {"allowed": True, "robots_allowed": True, "stage": "robots"}
+
+    class FakeRenderer:
+        def render(self, _url):
+            return {
+                "html": "<html><body><main>No rendered DOM media</main></body></html>",
+                "resource_urls": ["https://cdn.example.test/asset?id=video"],
+                "media_urls": {
+                    "image": [],
+                    "video": ["https://cdn.example.test/asset?id=video"],
+                },
+            }
+
+    def fake_download(url, save_dir):
+        downloaded.append(url)
+        target = tmp_path / "extensionless-video.mp4"
+        target.write_bytes(b"fake video")
+        return str(target)
+
+    crawler.robots_checker = AllowingRobotsChecker()
+    crawler.browser_renderer = FakeRenderer()
+    crawler._fetch_html = lambda _url: "<html><body><main>No static media</main></body></html>"
+    crawler._download_video = fake_download
+
+    result = crawler.crawl_with_diagnostics("https://example.test/dynamic-video")
+
+    assert result["diagnostics"]["status"] == "success"
+    assert result["assets"][0]["source_url"] == "https://cdn.example.test/asset?id=video"
+    assert downloaded == ["https://cdn.example.test/asset?id=video"]
+
+
+def test_video_crawler_reports_browser_candidate_diagnostics(tmp_path):
+    config = DummyConfig()
+    config.values["crawler.browser_fallback.enabled"] = True
+    crawler = GeneralVideoCrawler(config)
+    downloaded = []
+
+    class AllowingRobotsChecker:
+        def evaluate(self, _url):
+            return {"allowed": True, "robots_allowed": True, "stage": "robots"}
+
+    class FakeRenderer:
+        def render(self, _url):
+            return {
+                "html": "<html><body><video src='/rendered-dom.mp4'></video></body></html>",
+                "resource_urls": [
+                    "https://cdn.example.test/rendered-stream.m3u8",
+                    "https://api.example.test/player.json",
+                ],
+                "media_urls": {
+                    "image": [],
+                    "video": ["https://cdn.example.test/asset?id=video"],
+                },
+            }
+
+    def fake_download(url, _save_dir):
+        downloaded.append(url)
+        target = tmp_path / f"{len(downloaded)}.mp4"
+        target.write_bytes(b"fake video")
+        return str(target)
+
+    crawler.robots_checker = AllowingRobotsChecker()
+    crawler.browser_renderer = FakeRenderer()
+    crawler._fetch_html = lambda _url: "<html><body><main>No static media</main></body></html>"
+    crawler._download_video = fake_download
+
+    result = crawler.crawl_with_diagnostics("https://example.test/dynamic-video")
+    browser_probe = result["diagnostics"]["browser_probe"]
+
+    assert browser_probe["status"] == "completed"
+    assert browser_probe["resource_count"] == 2
+    assert browser_probe["dom_candidate_count"] == 1
+    assert browser_probe["sniffed_media_count"] == 1
+    assert browser_probe["resource_candidate_count"] == 1
+    assert browser_probe["candidate_count"] == 3
+    assert browser_probe["candidate_preview"] == [
+        {
+            "url": "https://example.test/rendered-dom.mp4",
+            "source": "rendered_dom",
+        },
+        {
+            "url": "https://cdn.example.test/asset?id=video",
+            "source": "sniffed_media",
+        },
+        {
+            "url": "https://cdn.example.test/rendered-stream.m3u8",
+            "source": "network_resource",
+        },
+    ]

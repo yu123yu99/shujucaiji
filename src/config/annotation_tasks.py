@@ -10,16 +10,11 @@ TASK_LIDAR_3D = "3d_lidar"
 PREDICTION_CLASSIFICATION = "classification"
 PREDICTION_DETECTION = "detection"
 
-FINETUNE_TRAINER_CLASSIFICATION = "classification"
-FINETUNE_TRAINER_DETECTION = "detection"
-
-
 @dataclass(frozen=True)
 class AnnotationTaskSpec:
     key: str
     display_name: str
     prelabel_prediction_mode: Optional[str] = None
-    finetune_trainer_mode: Optional[str] = None
     active_learning_mode: Optional[str] = None
 
 
@@ -28,20 +23,17 @@ ANNOTATION_TASKS: Dict[str, AnnotationTaskSpec] = {
         key=TASK_CLASSIFICATION,
         display_name="Image classification",
         prelabel_prediction_mode=PREDICTION_CLASSIFICATION,
-        finetune_trainer_mode=FINETUNE_TRAINER_CLASSIFICATION,
         active_learning_mode=TASK_CLASSIFICATION,
     ),
     TASK_DETECTION: AnnotationTaskSpec(
         key=TASK_DETECTION,
         display_name="Object detection",
         prelabel_prediction_mode=PREDICTION_DETECTION,
-        finetune_trainer_mode=FINETUNE_TRAINER_DETECTION,
         active_learning_mode=TASK_DETECTION,
     ),
     TASK_SEGMENTATION: AnnotationTaskSpec(
         key=TASK_SEGMENTATION,
         display_name="Instance segmentation",
-        finetune_trainer_mode=FINETUNE_TRAINER_DETECTION,
     ),
     TASK_LIDAR_3D: AnnotationTaskSpec(
         key=TASK_LIDAR_3D,
@@ -88,22 +80,9 @@ def get_prelabel_task_keys() -> Set[str]:
     }
 
 
-def get_finetune_task_keys() -> Set[str]:
-    return {
-        task.key
-        for task in ANNOTATION_TASKS.values()
-        if task.finetune_trainer_mode is not None
-    }
-
-
 def get_prelabel_prediction_mode(task_type: str) -> Optional[str]:
     task = get_annotation_task(task_type)
     return task.prelabel_prediction_mode if task else None
-
-
-def get_finetune_trainer_mode(task_type: str) -> Optional[str]:
-    task = get_annotation_task(task_type)
-    return task.finetune_trainer_mode if task else None
 
 
 def get_api_prediction_prompt(prediction_mode: str) -> str:

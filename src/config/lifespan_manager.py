@@ -57,11 +57,11 @@ def kill_project_python_zombies(config: ConfigManager) -> None:
         import psutil
 
         current_pid = os.getpid()
-        gpu_lock_path = _configured_path(config, "training.gpu_lock_file")
-        if not gpu_lock_path:
+        lock_anchor_path = _configured_path(config, "prelabel.lock_file")
+        if not lock_anchor_path:
             return
 
-        locks_dir = os.path.dirname(os.path.abspath(gpu_lock_path))
+        locks_dir = os.path.dirname(os.path.abspath(lock_anchor_path))
         if not os.path.exists(locks_dir):
             return
 
@@ -138,8 +138,6 @@ def initialize_runtime_services(app: FastAPI, *, start_background_workers: bool 
         from src.processor.cleanup_worker import start_cleanup_worker
 
         start_cleanup_worker(config, db=db)
-        if config.get("server.reset_training_status_on_startup"):
-            _dispatch_cold_reset()
         if config.get("server.run_startup_health_checks"):
             _run_startup_checks(app)
         app.state.background_services_started = True
@@ -165,30 +163,6 @@ def _recover_persistent_state(config: ConfigManager, db) -> None:
             f"[Startup] Deleted {deleted_missing_exports} export status record(s) "
             "whose archive is missing."
         )
-
-
-def _dispatch_cold_reset() -> None:
-    def async_cold_reset():
-        try:
-            from src.trainer.celery_app import write_training_status
-
-            write_training_status(
-                {
-                    "status": "idle",
-                    "current_epoch": 0,
-                    "total_epochs": 0,
-                    "loss": 0.0,
-                    "accuracy": 0.0,
-                    "val_loss": 0.0,
-                    "val_accuracy": 0.0,
-                    "message": "System is idle.",
-                    "save_path": "",
-                }
-            )
-        except Exception as exc:
-            print(f"Warning: async cold reset failed: {exc}")
-
-    threading.Thread(target=async_cold_reset, daemon=True, name="AsyncColdReset").start()
 
 
 def _run_startup_checks(app: FastAPI) -> None:
@@ -252,17 +226,16 @@ def on_shutdown(app: FastAPI) -> None:
 
     _cleanup_idle_locks(config)
     _rollback_processing_video_tasks(db_mgr)
-    _rollback_training_status()
     _close_shared_memory(db_mgr)
 
 
 def _cleanup_idle_locks(config: ConfigManager) -> None:
     try:
-        gpu_lock_path = _configured_path(config, "training.gpu_lock_file")
-        if not gpu_lock_path:
+        lock_anchor_path = _configured_path(config, "prelabel.lock_file")
+        if not lock_anchor_path:
             return
 
-        locks_dir = os.path.dirname(os.path.abspath(gpu_lock_path))
+        locks_dir = os.path.dirname(os.path.abspath(lock_anchor_path))
         if not os.path.exists(locks_dir):
             return
 
@@ -299,29 +272,6 @@ def _rollback_processing_video_tasks(db_mgr) -> None:
                 )
     except Exception as exc:
         print(f"Warning: failed to rollback video tasks during shutdown: {exc}")
-
-
-def _rollback_training_status() -> None:
-    try:
-        from src.trainer.celery_app import read_training_status, write_training_status
-
-        train_status = read_training_status()
-        if train_status and train_status.get("status") == "training":
-            write_training_status(
-                {
-                    "status": "failed",
-                    "current_epoch": train_status.get("current_epoch", 0),
-                    "total_epochs": train_status.get("total_epochs", 0),
-                    "loss": train_status.get("loss", 0.0),
-                    "accuracy": train_status.get("accuracy", 0.0),
-                    "val_loss": train_status.get("val_loss", 0.0),
-                    "val_accuracy": train_status.get("val_accuracy", 0.0),
-                    "message": "Server shut down abruptly. Fine-tuning terminated.",
-                    "save_path": "",
-                }
-            )
-    except Exception as exc:
-        print(f"Warning: failed to reset training status during shutdown: {exc}")
 
 
 def _close_shared_memory(db_mgr) -> None:

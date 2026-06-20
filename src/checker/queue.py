@@ -75,7 +75,11 @@ class QueueDiagnoser:
 
             status = "HEALTHY" if registered_workers else "WARNING"
             if not registered_workers:
-                details = "No Celery worker processes detected online. Defaulting to local background thread mode."
+                details = (
+                    "No Celery worker processes detected online; supported lightweight "
+                    "background tasks may use local fallback, but start Celery Worker "
+                    "before async training and large batch jobs."
+                )
             else:
                 details = f"Detected {len(registered_workers)} active worker nodes. Registered: {', '.join(registered_workers)}"
 
@@ -94,7 +98,11 @@ class QueueDiagnoser:
                 "registered_workers": [],
                 "active_tasks": 0,
                 "status": "WARNING",
-                "details": "celery package not imported or configured. Running in local fallback mode."
+                "details": (
+                    "celery package not imported or configured; supported lightweight "
+                    "background tasks may use local fallback, but configure Celery before "
+                    "async training and large batch jobs."
+                )
             }
         except Exception as e:
             return {
@@ -103,7 +111,12 @@ class QueueDiagnoser:
                 "registered_workers": [],
                 "active_tasks": 0,
                 "status": "WARNING",
-                "details": f"Celery health check error: {str(e)}"
+                "details": (
+                    f"Celery health check error: {str(e)}. Treating worker cluster as "
+                    "unavailable; supported lightweight background tasks may use local "
+                    "fallback, but start Celery Worker before async training and large "
+                    "batch jobs."
+                )
             }
 
     def run_all(self) -> dict:

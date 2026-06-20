@@ -61,6 +61,17 @@ async function readJsonResponse(response, fallbackMessage) {
   return response.json();
 }
 
+function buildQueryString(params = {}) {
+  const query = new URLSearchParams();
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== '') {
+      query.set(key, String(value));
+    }
+  });
+  const serialized = query.toString();
+  return serialized ? `?${serialized}` : '';
+}
+
 export const apiService = {
   // 快速计算浏览器上传指纹（前 10MB SHA-256 + 文件大小）
   async _calculateFileHash(file) {
@@ -77,7 +88,7 @@ export const apiService = {
   },
 
   // 核心分片上传与秒传调度控制机
-  async _uploadFileChunks(file, fileType, onProgress = () => {}) {
+  async _uploadFileChunks(file, fileType, onProgress = () => {}, options = {}) {
     const fileHash = await this._calculateFileHash(file);
 
     // 1. 初始化上传会话与秒传碰撞
@@ -88,7 +99,8 @@ export const apiService = {
         filename: file.name,
         total_size: file.size,
         file_md5: fileHash,
-        file_type: fileType
+        file_type: fileType,
+        workspace_id: options.workspaceId || undefined
       })
     });
     if (!initRes.ok) throw new Error('初始化上传会话失败');
@@ -138,7 +150,8 @@ export const apiService = {
       body: JSON.stringify({
         upload_id,
         filename: file.name,
-        file_type: fileType
+        file_type: fileType,
+        workspace_id: options.workspaceId || undefined
       })
     });
     if (!completeRes.ok) throw new Error('合并文件分片失败');
@@ -156,6 +169,226 @@ export const apiService = {
     });
     if (!response.ok) throw await createApiError(response, 'Crawl failed');
     return response.json();
+  },
+
+  async getCrawlerProfiles() {
+    const response = await fetch(`${BASE_URL}/config/crawler-profiles`);
+    return readJsonResponse(response, 'Failed to load crawler profiles');
+  },
+
+  async getCrawlerCredentialProfiles() {
+    const response = await fetch(`${BASE_URL}/config/crawler-credential-profiles`);
+    return readJsonResponse(response, 'Failed to load crawler credential profiles');
+  },
+
+  async getCrawlerSessions() {
+    const response = await fetch(`${BASE_URL}/crawler-sessions`);
+    return readJsonResponse(response, 'Failed to load crawler sessions');
+  },
+
+  async importCrawlerSession(payload) {
+    const response = await fetch(`${BASE_URL}/crawler-sessions/import`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    return readJsonResponse(response, 'Failed to import crawler session');
+  },
+
+  async startInteractiveCrawlerSession(payload) {
+    const response = await fetch(`${BASE_URL}/crawler-sessions/interactive/start`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    return readJsonResponse(response, 'Failed to start interactive crawler session');
+  },
+
+  async getInteractiveCrawlerSession(operationId) {
+    const response = await fetch(`${BASE_URL}/crawler-sessions/interactive/${encodeURIComponent(operationId)}`);
+    return readJsonResponse(response, 'Failed to load interactive crawler session');
+  },
+
+  async captureInteractiveCrawlerSession(operationId, payload = {}) {
+    const response = await fetch(`${BASE_URL}/crawler-sessions/interactive/${encodeURIComponent(operationId)}/capture`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    return readJsonResponse(response, 'Failed to capture interactive crawler session');
+  },
+
+  async cancelInteractiveCrawlerSession(operationId) {
+    const response = await fetch(`${BASE_URL}/crawler-sessions/interactive/${encodeURIComponent(operationId)}/cancel`, {
+      method: 'POST'
+    });
+    return readJsonResponse(response, 'Failed to cancel interactive crawler session');
+  },
+
+  async verifyCrawlerSession(profileId, targetUrl = null) {
+    const response = await fetch(`${BASE_URL}/crawler-sessions/${encodeURIComponent(profileId)}/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ target_url: targetUrl || undefined })
+    });
+    return readJsonResponse(response, 'Failed to verify crawler session');
+  },
+
+  async updateCrawlerSession(profileId, enabled) {
+    const response = await fetch(`${BASE_URL}/crawler-sessions/${encodeURIComponent(profileId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled })
+    });
+    return readJsonResponse(response, 'Failed to update crawler session');
+  },
+
+  async deleteCrawlerSession(profileId) {
+    const response = await fetch(`${BASE_URL}/crawler-sessions/${encodeURIComponent(profileId)}`, {
+      method: 'DELETE'
+    });
+    return readJsonResponse(response, 'Failed to delete crawler session');
+  },
+
+  async preflightCrawl(url, crawlOptions = {}) {
+    const response = await fetch(`${BASE_URL}/crawl-preflight`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url, ...crawlOptions })
+    });
+    return readJsonResponse(response, 'Failed to run crawl preflight');
+  },
+
+  async saveCrawlerSiteProfile(payload) {
+    const response = await fetch(`${BASE_URL}/crawler-site-profiles`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    return readJsonResponse(response, 'Failed to save crawler site profile');
+  },
+
+  async getCrawlerSiteProfiles(options = {}) {
+    const response = await fetch(`${BASE_URL}/crawler-site-profiles${buildQueryString(options)}`);
+    return readJsonResponse(response, 'Failed to load crawler site profiles');
+  },
+
+  async updateCrawlerSiteProfile(profileId, payload) {
+    const response = await fetch(`${BASE_URL}/crawler-site-profiles/${encodeURIComponent(profileId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    return readJsonResponse(response, 'Failed to update crawler site profile');
+  },
+
+  async deleteCrawlerSiteProfile(profileId) {
+    const response = await fetch(`${BASE_URL}/crawler-site-profiles/${encodeURIComponent(profileId)}`, {
+      method: 'DELETE'
+    });
+    return readJsonResponse(response, 'Failed to delete crawler site profile');
+  },
+
+  async getCrawlJobs(options = {}) {
+    const response = await fetch(`${BASE_URL}/crawl-jobs${buildQueryString(options)}`);
+    return readJsonResponse(response, 'Failed to load crawl jobs');
+  },
+
+  async getCrawlJob(jobId, options = {}) {
+    const response = await fetch(`${BASE_URL}/crawl-jobs/${encodeURIComponent(jobId)}${buildQueryString(options)}`);
+    return readJsonResponse(response, 'Failed to load crawl job');
+  },
+
+  async getCrawlJobRetryRequest(jobId) {
+    const response = await fetch(`${BASE_URL}/crawl-jobs/${encodeURIComponent(jobId)}/retry-request`);
+    return readJsonResponse(response, 'Failed to load crawl job retry request');
+  },
+
+  async retryCrawlJob(jobId) {
+    const response = await fetch(`${BASE_URL}/crawl-jobs/${encodeURIComponent(jobId)}/retry`, {
+      method: 'POST'
+    });
+    return readJsonResponse(response, 'Failed to requeue crawl job');
+  },
+
+  async retryCrawlJobs(jobIds) {
+    const response = await fetch(`${BASE_URL}/crawl-jobs/retry-batch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ job_ids: jobIds })
+    });
+    return readJsonResponse(response, 'Failed to requeue crawl jobs');
+  },
+
+  async createCrawlBatch(payload) {
+    const response = await fetch(`${BASE_URL}/crawl-batch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    return readJsonResponse(response, 'Failed to create crawl batch');
+  },
+
+  async discoverCrawlLinks(payload) {
+    const response = await fetch(`${BASE_URL}/crawl-discover`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    return readJsonResponse(response, 'Failed to discover crawl links');
+  },
+
+  async executeCrawlJob(jobId) {
+    const response = await fetch(`${BASE_URL}/crawl-jobs/${encodeURIComponent(jobId)}/execute`, {
+      method: 'POST'
+    });
+    return readJsonResponse(response, 'Failed to execute crawl job');
+  },
+
+  async cancelCrawlJob(jobId) {
+    const response = await fetch(`${BASE_URL}/crawl-jobs/${encodeURIComponent(jobId)}/cancel`, {
+      method: 'POST'
+    });
+    return readJsonResponse(response, 'Failed to cancel crawl job');
+  },
+
+  async executeNextCrawlJob(options = {}) {
+    const response = await fetch(`${BASE_URL}/crawl-jobs/execute-next`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(options)
+    });
+    return readJsonResponse(response, 'Failed to execute next crawl job');
+  },
+
+  async executeQueuedCrawlJobs(options = {}) {
+    const response = await fetch(`${BASE_URL}/crawl-jobs/execute-queued`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(options)
+    });
+    return readJsonResponse(response, 'Failed to execute queued crawl jobs');
+  },
+
+  async startCrawlerQueueWorker(options = {}) {
+    const response = await fetch(`${BASE_URL}/crawl-jobs/queue-worker/start`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(options)
+    });
+    return readJsonResponse(response, 'Failed to start crawler queue worker');
+  },
+
+  async getCrawlerQueueWorkerStatus() {
+    const response = await fetch(`${BASE_URL}/crawl-jobs/queue-worker/status`);
+    return readJsonResponse(response, 'Failed to load crawler queue worker status');
+  },
+
+  async stopCrawlerQueueWorker() {
+    const response = await fetch(`${BASE_URL}/crawl-jobs/queue-worker/stop`, {
+      method: 'POST'
+    });
+    return readJsonResponse(response, 'Failed to stop crawler queue worker');
   },
 
   /**
@@ -334,23 +567,62 @@ export const apiService = {
   },
 
   /**
-   * 检查当前标注数据是否满足微调启动条件
+   * 检查当前标注数据与数据集版本是否满足训练准备交付条件
    */
-  async getFineTuneReadiness(taskType, labelMap) {
-    const response = await fetch(`${BASE_URL}/finetune/readiness`, {
+  async getTrainingDataReadiness(taskType, labelMap, datasetVersionId = '', workspaceId = '') {
+    const response = await fetch(`${BASE_URL}/integration/training-preparation/readiness`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         task_type: taskType,
-        label_map: labelMap
+        label_map: labelMap,
+        dataset_version_id: datasetVersionId || null,
+        workspace_id: workspaceId || null
       })
     });
-    return readJsonResponse(response, 'Failed to check fine-tuning dataset readiness');
+    return readJsonResponse(response, 'Failed to check training data readiness');
   },
 
-  /**
-   * 启动模型微调
-   */
+  async getDatasetVersions(options = {}) {
+    const response = await fetch(
+      `${BASE_URL}/integration/dataset-versions${buildQueryString(options)}`
+    );
+    return readJsonResponse(response, 'Failed to load dataset versions');
+  },
+
+  async getDatasetVersionTrainingSummary(versionId) {
+    const response = await fetch(
+      `${BASE_URL}/integration/dataset-versions/${encodeURIComponent(versionId)}/training-summary`
+    );
+    return readJsonResponse(response, 'Failed to load dataset version training summary');
+  },
+
+  async getDatasetVersionLineageSummary(versionId) {
+    const response = await fetch(
+      `${BASE_URL}/integration/dataset-versions/${encodeURIComponent(versionId)}/lineage-summary`
+    );
+    return readJsonResponse(response, 'Failed to load dataset version lineage summary');
+  },
+
+  async createDatasetVersionFromCurrentDataset({
+    name,
+    description = '',
+    exportFormat = 'yolo',
+    workspaceId = ''
+  }) {
+    const response = await fetch(`${BASE_URL}/integration/dataset-versions/from-current-dataset`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name,
+        description,
+        export_format: exportFormat,
+        workspace_id: workspaceId || null
+      })
+    });
+    return readJsonResponse(response, 'Failed to create dataset version from current dataset');
+  },
+
   /**
    * Check whether the current library can be packaged in the requested export format.
    */
@@ -367,23 +639,6 @@ export const apiService = {
     return readJsonResponse(response, 'Failed to start dataset export');
   },
 
-  async startFineTune(modelPath, backbone, labelMap, taskType = 'classification', augment = false, augmentFactor = 5, device = null) {
-    const response = await fetch(`${BASE_URL}/finetune`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model_path: modelPath,
-        backbone,
-        label_map: labelMap,
-        task_type: taskType,
-        augment,
-        augment_factor: augmentFactor,
-        device
-      })
-    });
-    return readJsonResponse(response, 'Failed to start fine-tuning');
-  },
-
   /**
    * 视频上传接口
    */
@@ -393,6 +648,15 @@ export const apiService = {
 
   async uploadImage(file, onProgress = () => {}) {
     return this._uploadFileChunks(file, 'image', onProgress);
+  },
+
+  async uploadAsset(file, modality, workspaceId = '', onProgress = () => {}) {
+    return this._uploadFileChunks(
+      file,
+      modality,
+      onProgress,
+      { workspaceId }
+    );
   },
 
   /**
@@ -441,11 +705,6 @@ export const apiService = {
   async getModels() {
     const response = await fetchWithTimeout(`${BASE_URL}/models`);
     return readJsonResponse(response, 'Failed to load models');
-  },
-
-  async getModelRoles() {
-    const response = await fetchWithTimeout(`${BASE_URL}/config/model-roles`);
-    return readJsonResponse(response, 'Failed to load model role metadata');
   },
 
   /**
@@ -552,24 +811,6 @@ export const apiService = {
   async getVideoTasks() {
     const response = await fetchWithTimeout(`${BASE_URL}/video-tasks`);
     return readJsonResponse(response, 'Failed to load video tasks');
-  },
-
-  /**
-   * 获取模型微调实时进度与状态
-   */
-  async getFineTuneStatus() {
-    const response = await fetch(`${BASE_URL}/finetune/status`);
-    if (!response.ok) throw new Error('Failed to load fine-tuning status');
-    return response.json();
-  },
-
-  /**
-   * 获取模型微调实时进度与日志
-   */
-  async getFineTuneLogs(lines = 50) {
-    const response = await fetch(`${BASE_URL}/finetune/logs?lines=${lines}`);
-    if (!response.ok) throw new Error('Failed to load fine-tuning logs');
-    return response.json();
   },
 
   /**
@@ -761,6 +1002,11 @@ export const apiService = {
     return response.json();
   },
 
+  async getStorageHygienePreview() {
+    const response = await fetch(`${BASE_URL}/archive/storage-hygiene/preview`);
+    return readJsonResponse(response, 'Failed to load storage hygiene preview');
+  },
+
   /**
    * 激光雷达点云高性能直通滤波与体素下采样处理接口
    */
@@ -930,64 +1176,6 @@ export const apiService = {
   },
 
   /**
-   * 模型一键式 INT8 动态量化与精度评估
-   */
-  async quantizeModel(modelPath, taskType = 'detection', testImageIds = []) {
-    const response = await fetch(`${BASE_URL}/models/quantize`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model_path: modelPath,
-        task_type: taskType,
-        test_image_ids: testImageIds
-      })
-    });
-    if (!response.ok) {
-      const err = await response.json();
-      throw new Error(err.detail || 'Quantization failed');
-    }
-    return response.json();
-  },
-
-  /**
-   * 在轨秒级 LoRA/分类头适配器热部署秒级挂载
-   */
-  async hotSwapModel(modelKey, adapterName, adapterPath) {
-    const response = await fetch(`${BASE_URL}/models/hot-swap`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model_key: modelKey,
-        adapter_name: adapterName,
-        adapter_path: adapterPath
-      })
-    });
-    if (!response.ok) {
-      const err = await response.json();
-      throw new Error(err.detail || 'Model hot swapping failed');
-    }
-    return response.json();
-  },
-
-  /**
-   * 获取系统中所有历史微调训练 Runs 列表
-   */
-  async getFineTuneRuns() {
-    const response = await fetch(`${BASE_URL}/finetune/runs`);
-    if (!response.ok) throw new Error('Failed to load fine-tuning runs');
-    return response.json();
-  },
-
-  /**
-   * 获取指定训练 Run 的详细指标历史
-   */
-  async getFineTuneRunDetail(taskId) {
-    const response = await fetch(`${BASE_URL}/finetune/runs/${taskId}`);
-    if (!response.ok) throw new Error('Failed to load fine-tuning run details');
-    return response.json();
-  },
-
-  /**
    * 获取全局图像处理算子配置参数
    */
   async getProcessorSettings() {
@@ -1029,5 +1217,279 @@ export const apiService = {
     const response = await fetch(`${BASE_URL}/images/active-learning/clustering`);
     if (!response.ok) throw new Error('Failed to load active learning clustering data');
     return response.json();
+  },
+
+  /**
+   * 启动一键数据集流水线（采集 -> DAG处理 -> 预标注 -> 导出）
+   */
+  async runIntegrationPipeline(payload) {
+    const response = await fetch(`${BASE_URL}/integration/run-pipeline`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    return readJsonResponse(response, 'Failed to start integration pipeline');
+  },
+
+  /**
+   * 获取一键数据集流水线的执行进度与结果
+   */
+  async getIntegrationPipelineStatus(taskId) {
+    const response = await fetch(`${BASE_URL}/integration/run-pipeline/status?task_id=${encodeURIComponent(taskId)}`);
+    return readJsonResponse(response, 'Failed to fetch integration pipeline status');
+  },
+
+  async getWorkspaceLifecycleSummary() {
+    const response = await fetchWithTimeout(`${BASE_URL}/integration/workspace-lifecycle/summary`);
+    return readJsonResponse(response, 'Failed to load workspace lifecycle summary');
+  },
+
+  async getTrainingPreparationSummary() {
+    const response = await fetchWithTimeout(`${BASE_URL}/integration/training-preparation/summary`);
+    return readJsonResponse(response, 'Failed to load training preparation summary');
+  },
+
+  async refreshTrainingPreparationSummary() {
+    const response = await fetchWithTimeout(`${BASE_URL}/integration/training-preparation/summary/refresh`, {
+      method: 'POST'
+    });
+    return readJsonResponse(response, 'Failed to refresh training preparation summary');
+  },
+
+  async startStorageIntegrityScan() {
+    const response = await fetchWithTimeout(`${BASE_URL}/assets/storage-integrity/scans`, {
+      method: 'POST'
+    });
+    return readJsonResponse(response, 'Failed to start storage integrity scan');
+  },
+
+  async getStorageIntegrityStatus() {
+    const response = await fetchWithTimeout(`${BASE_URL}/assets/storage-integrity/status`);
+    return readJsonResponse(response, 'Failed to load storage integrity status');
+  },
+
+  async getAssetCapabilities() {
+    const response = await fetchWithTimeout(`${BASE_URL}/assets/capabilities`);
+    return readJsonResponse(response, 'Failed to load asset capabilities');
+  },
+
+  async getAssetWorkspaces(options = {}) {
+    const response = await fetchWithTimeout(
+      `${BASE_URL}/assets/workspaces${buildQueryString(options)}`
+    );
+    return readJsonResponse(response, 'Failed to load asset workspaces');
+  },
+
+  async createAssetWorkspace(payload) {
+    const response = await fetchWithTimeout(`${BASE_URL}/assets/workspaces`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    return readJsonResponse(response, 'Failed to create asset workspace');
+  },
+
+  async registerAsset(payload) {
+    const response = await fetchWithTimeout(`${BASE_URL}/assets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    return readJsonResponse(response, 'Failed to register asset');
+  },
+
+  async getAssets(options = {}) {
+    const response = await fetchWithTimeout(
+      `${BASE_URL}/assets${buildQueryString(options)}`
+    );
+    return readJsonResponse(response, 'Failed to load assets');
+  },
+
+  async getAssetAnnotations(assetId, options = {}) {
+    const response = await fetchWithTimeout(
+      `${BASE_URL}/assets/${encodeURIComponent(assetId)}/annotations${buildQueryString(options)}`
+    );
+    return readJsonResponse(response, 'Failed to load asset annotations');
+  },
+
+  async getAssetAnnotationQuality(options = {}) {
+    const response = await fetchWithTimeout(
+      `${BASE_URL}/assets/annotation-quality${buildQueryString(options)}`
+    );
+    return readJsonResponse(response, 'Failed to load annotation quality');
+  },
+
+  async addAssetAnnotation(assetId, payload) {
+    const response = await fetchWithTimeout(
+      `${BASE_URL}/assets/${encodeURIComponent(assetId)}/annotations`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      }
+    );
+    return readJsonResponse(response, 'Failed to add asset annotation');
+  },
+
+  async addAssetAnnotationsBatch(items) {
+    const response = await fetchWithTimeout(`${BASE_URL}/assets/annotations/batch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items })
+    });
+    return readJsonResponse(response, 'Failed to add asset annotations batch');
+  },
+
+  async updateAssetStatus(assetId, status) {
+    const response = await fetchWithTimeout(
+      `${BASE_URL}/assets/${encodeURIComponent(assetId)}/status`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status })
+      }
+    );
+    return readJsonResponse(response, 'Failed to update asset status');
+  },
+
+  async createAssetDerivation(assetId, payload) {
+    const response = await fetchWithTimeout(
+      `${BASE_URL}/assets/${encodeURIComponent(assetId)}/derivations`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      }
+    );
+    return readJsonResponse(response, 'Failed to register derived asset');
+  },
+
+  async getAssetLineage(assetId) {
+    const response = await fetchWithTimeout(
+      `${BASE_URL}/assets/${encodeURIComponent(assetId)}/lineage`
+    );
+    return readJsonResponse(response, 'Failed to load asset lineage');
+  },
+
+  async createAssetProcessingJob(assetId, payload) {
+    const response = await fetchWithTimeout(
+      `${BASE_URL}/assets/${encodeURIComponent(assetId)}/processing-jobs`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      }
+    );
+    return readJsonResponse(response, 'Failed to create asset processing job');
+  },
+
+  async getAssetProcessingJobs(options = {}) {
+    const response = await fetchWithTimeout(
+      `${BASE_URL}/assets/processing-jobs${buildQueryString(options)}`
+    );
+    return readJsonResponse(response, 'Failed to load asset processing jobs');
+  },
+
+  async getAssetProcessingJobSummary(options = {}) {
+    const response = await fetchWithTimeout(
+      `${BASE_URL}/assets/processing-jobs/summary${buildQueryString(options)}`
+    );
+    return readJsonResponse(response, 'Failed to load asset processing job summary');
+  },
+
+  async getAssetProcessingJobEvents(jobId, options = {}) {
+    const response = await fetchWithTimeout(
+      `${BASE_URL}/assets/processing-jobs/${encodeURIComponent(jobId)}/events${buildQueryString(options)}`
+    );
+    return readJsonResponse(response, 'Failed to load asset processing job events');
+  },
+
+  async getProcessingOperators(options = {}) {
+    const response = await fetchWithTimeout(
+      `${BASE_URL}/assets/processing-operators${buildQueryString(options)}`
+    );
+    return readJsonResponse(response, 'Failed to load processing operators');
+  },
+
+  async getProcessingWorkers(options = {}) {
+    const response = await fetchWithTimeout(
+      `${BASE_URL}/assets/processing-workers${buildQueryString(options)}`
+    );
+    return readJsonResponse(response, 'Failed to load processing workers');
+  },
+
+  async claimAssetProcessingJob(payload) {
+    const response = await fetchWithTimeout(`${BASE_URL}/assets/processing-jobs/claim`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    return readJsonResponse(response, 'Failed to claim asset processing job');
+  },
+
+  async executeNextAssetProcessingJob(payload = {}) {
+    const response = await fetchWithTimeout(`${BASE_URL}/assets/processing-jobs/execute-next`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    return readJsonResponse(response, 'Failed to execute local asset processing job');
+  },
+
+  async executeQueuedAssetProcessingJobs(payload = {}) {
+    const response = await fetchWithTimeout(`${BASE_URL}/assets/processing-jobs/execute-queued`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    return readJsonResponse(response, 'Failed to execute queued local asset processing jobs');
+  },
+
+  async heartbeatAssetProcessingJob(jobId, payload) {
+    const response = await fetchWithTimeout(
+      `${BASE_URL}/assets/processing-jobs/${encodeURIComponent(jobId)}/heartbeat`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      }
+    );
+    return readJsonResponse(response, 'Failed to renew asset processing lease');
+  },
+
+  async completeAssetProcessingJob(jobId, payload) {
+    const response = await fetchWithTimeout(
+      `${BASE_URL}/assets/processing-jobs/${encodeURIComponent(jobId)}/complete`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      }
+    );
+    return readJsonResponse(response, 'Failed to complete asset processing job');
+  },
+
+  async failAssetProcessingJob(jobId, payload) {
+    const response = await fetchWithTimeout(
+      `${BASE_URL}/assets/processing-jobs/${encodeURIComponent(jobId)}/fail`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      }
+    );
+    return readJsonResponse(response, 'Failed to fail asset processing job');
+  },
+
+  /**
+   * 测试单张图片的 AI 预标注效果（用于 Prompt 调试预览）
+   */
+  async testPrelabel(payload) {
+    const response = await fetch(`${BASE_URL}/integration/test-prelabel`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    return readJsonResponse(response, 'Failed to run prelabel test');
   }
 };

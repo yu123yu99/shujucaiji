@@ -492,7 +492,7 @@ async def active_learning_loop_endpoint(request: Request):
         status_code=501,
         detail=(
             "The production active-learning orchestration loop is not implemented. "
-            "Use the candidate, export, fine-tune, and evaluation APIs explicitly."
+            "Use the candidate selection, annotation, readiness, and export APIs explicitly."
         ),
     )
 

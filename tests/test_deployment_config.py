@@ -40,6 +40,45 @@ def test_compose_web_service_uses_image_built_frontend_assets():
     assert "./nginx.conf:/etc/nginx/nginx.conf" not in web_section
 
 
+def test_compose_worker_uses_runtime_queue_module():
+    source = Path("docker-compose.yml").read_text(encoding="utf-8")
+    worker_section = source.split("  celery_worker:", 1)[1].split("  web:", 1)[0]
+
+    assert "-A src.runtime.celery_app" in worker_section
+    assert "src.trainer" not in worker_section
+
+
+def test_compose_runs_schema_migrations_before_application_services():
+    source = Path("docker-compose.yml").read_text(encoding="utf-8")
+    migrate_section = source.split("  migrate:", 1)[1].split("  app:", 1)[0]
+    app_section = source.split("  app:", 1)[1].split("  celery_worker:", 1)[0]
+    worker_section = source.split("  celery_worker:", 1)[1].split("  web:", 1)[0]
+
+    assert "python -m alembic upgrade head" in migrate_section
+    assert "migrate:" in app_section
+    assert "condition: service_completed_successfully" in app_section
+    assert "migrate:" in worker_section
+    assert "condition: service_completed_successfully" in worker_section
+
+
+def test_ci_runs_backend_frontend_and_postgres_integration_gates():
+    source = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
+
+    assert "backend-windows:" in source
+    assert "postgres-integration:" in source
+    assert "frontend:" in source
+    assert "actions/setup-node@v4" in source
+    assert "npm ci" in source
+    assert "npm test" in source
+    assert "npm run lint" in source
+    assert "npm run build" in source
+    assert "postgres:" in source
+    assert "redis:" in source
+    assert "DATABASE_DB_TYPE: postgresql" in source
+    assert "python -m alembic upgrade head" in source
+    assert "python -m pytest tests/test_postgres_integration.py" in source
+
+
 def test_dockerignore_keeps_frontend_sources_needed_by_build_stage():
     ignored = _active_dockerignore_lines()
 
@@ -147,6 +186,10 @@ def test_wildcard_cors_origin_disables_credentials(tmp_path, monkeypatch):
                 "server:",
                 "  allow_origins:",
                 '    - "*"',
+                "  openapi:",
+                "    title: Test API",
+                "    description: Test training preparation API",
+                "    version: 1.0.0",
                 f"  static_dir: {static_dir.as_posix()}",
                 "storage:",
                 f"  model_dir: {model_dir.as_posix()}",

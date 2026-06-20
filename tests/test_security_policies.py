@@ -179,6 +179,10 @@ def test_api_router_enforces_configured_credentials(tmp_path):
                 "  host: 127.0.0.1",
                 "  allow_origins:",
                 "    - http://127.0.0.1:5173",
+                "  openapi:",
+                "    title: Test API",
+                "    description: Test training preparation API",
+                "    version: 1.0.0",
                 f"  static_dir: {static_dir.as_posix()}",
                 "  auth:",
                 "    enabled: true",
@@ -284,6 +288,58 @@ def test_safe_http_client_validates_redirect_targets(monkeypatch):
 
     with pytest.raises(ValueError, match="private"):
         SafeHttpClient(config).get("https://example.com/start")
+
+
+def test_safe_http_client_strips_credentials_on_unapproved_redirect_domain(monkeypatch):
+    from src.security.http_client import SafeHttpClient
+
+    calls = []
+
+    class Response:
+        def __init__(self, status_code, headers):
+            self.status_code = status_code
+            self.headers = headers
+
+        def close(self):
+            return None
+
+    responses = iter([
+        Response(302, {"Location": "https://untrusted.example.net/final"}),
+        Response(200, {}),
+    ])
+
+    def fake_get(url, **kwargs):
+        calls.append((url, dict(kwargs.get("headers") or {})))
+        return next(responses)
+
+    config = ConfigManager()
+    config.set("crawler.security.allow_private_networks", False)
+    config.set("crawler.security.allowed_ports", [80, 443])
+    config.set("crawler.security.max_redirects", 2)
+    config.set("crawler.request_credential_allowed_domains", ["example.com"])
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda *_args, **_kwargs: [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))
+        ],
+    )
+    monkeypatch.setattr("requests.get", fake_get)
+
+    SafeHttpClient(config).get(
+        "https://example.com/start",
+        headers={
+            "Authorization": "Bearer secret-token",
+            "Cookie": "session=secret-cookie",
+            "Accept": "text/html",
+        },
+    )
+
+    assert calls[0][1]["Authorization"] == "Bearer secret-token"
+    assert calls[0][1]["Cookie"] == "session=secret-cookie"
+    assert "Authorization" not in calls[1][1]
+    assert "Cookie" not in calls[1][1]
+    assert calls[1][1]["Accept"] == "text/html"
 
 
 def test_limited_response_iterator_rejects_oversized_body():

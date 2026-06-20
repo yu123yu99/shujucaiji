@@ -6,17 +6,7 @@ from src.config.config_manager import ConfigManager
 
 
 MODEL_SOURCE_ONNX = "onnx"
-MODEL_SOURCE_PYTORCH = "pytorch"
 MODEL_ROLE_VIDEO_FRAME_PRELABEL = "video_frame_prelabel"
-MODEL_ROLE_CLASSIFICATION_FINETUNE_BASE = "classification_finetune_base"
-MODEL_ROLE_DETECTION_FINETUNE_BASE = "detection_finetune_base"
-MODEL_ROLE_SEGMENTATION_FINETUNE_BASE = "segmentation_finetune_base"
-
-FINE_TUNE_BASE_ROLE_BY_TASK = {
-    "classification": MODEL_ROLE_CLASSIFICATION_FINETUNE_BASE,
-    "detection": MODEL_ROLE_DETECTION_FINETUNE_BASE,
-    "segmentation": MODEL_ROLE_SEGMENTATION_FINETUNE_BASE,
-}
 
 
 @dataclass(frozen=True)
@@ -69,32 +59,8 @@ def get_model_role(config: ConfigManager, role: str) -> ModelRoleSpec:
     )
 
 
-def get_finetune_base_model_role(config: ConfigManager, task_type: str) -> ModelRoleSpec:
-    role = FINE_TUNE_BASE_ROLE_BY_TASK.get(task_type)
-    if not role:
-        raise ValueError(f"Unsupported fine-tuning base model role for task type: {task_type}")
-    return get_model_role(config, role)
-
-
-def resolve_finetune_model_defaults(
-    config: ConfigManager,
-    task_type: str,
-    model_path: Optional[str] = None,
-    backbone: Optional[str] = None,
-) -> tuple[str, str]:
-    if model_path and backbone:
-        return model_path, backbone
-
-    role = get_finetune_base_model_role(config, task_type)
-    return model_path or role.model_path, backbone or role.backbone or ""
-
-
 def get_public_model_roles(config: ConfigManager) -> dict[str, Any]:
     return {
-        "fine_tuning": {
-            task_type: get_model_role(config, role).to_public_dict()
-            for task_type, role in FINE_TUNE_BASE_ROLE_BY_TASK.items()
-        },
         "prelabel": {
             "video_frame": get_model_role(config, MODEL_ROLE_VIDEO_FRAME_PRELABEL).to_public_dict()
         },

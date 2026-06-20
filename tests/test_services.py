@@ -1,14 +1,12 @@
 import os
-import time
-import json
 import pytest
 import numpy as np
 from fastapi import HTTPException
 from src.config.config_manager import ConfigManager
 from src.db.db_manager import DBManager
 from src.db.models import Base
+from src.inference.model_asset_service import ModelAssetService
 from src.processor.lidar_service import LidarService
-from src.trainer.finetune_service import FinetuneService
 
 @pytest.fixture(scope="module", autouse=True)
 def setup_test_environment():
@@ -68,10 +66,10 @@ def test_lidar_service_pointcloud_and_cache():
     except Exception:
         pass
 
-def test_finetune_service_sandbox_path_validation():
-    """测试 FinetuneService：沙箱路径防穿越安全校验"""
+def test_model_asset_service_sandbox_path_validation():
+    """测试模型资产服务的路径防穿越安全校验。"""
     config = ConfigManager()
-    service = FinetuneService(config)
+    service = ModelAssetService(config)
 
     # 1. 测试安全路径 (处于 data/models 之下)
     model_dir = config.get("storage.model_dir", "data/models")
@@ -86,10 +84,10 @@ def test_finetune_service_sandbox_path_validation():
     assert exc_info.value.status_code == 403
     assert "Access denied" in exc_info.value.detail
 
-def test_finetune_service_model_list():
-    """测试 FinetuneService：获取模型列表"""
+def test_model_asset_service_model_list():
+    """测试模型资产服务列出可用于预标注和推理的模型。"""
     config = ConfigManager()
-    service = FinetuneService(config)
+    service = ModelAssetService(config)
 
     # 制造一个虚拟的模型权重文件以供检测
     model_dir = config.get("storage.model_dir", "data/models")
@@ -108,56 +106,3 @@ def test_finetune_service_model_list():
         os.remove(temp_model)
     except Exception:
         pass
-
-def test_finetune_service_logs_and_watchdog():
-    """测试 FinetuneService：日志读取及超时看门狗原子重置"""
-    config = ConfigManager()
-    service = FinetuneService(config)
-
-    # 1. 测试日志读取
-    logs = service.read_tail_logs(lines=10)
-    assert isinstance(logs, list)
-
-    # 2. 测试活性看门狗，制造一个非超时的状态进行读取 (不应被重置)
-    from src.trainer.celery_app import write_training_status
-    write_training_status({
-        "status": "training",
-        "current_epoch": 1,
-        "total_epochs": 10,
-        "loss": 0.5,
-        "accuracy": 0.8,
-        "val_loss": 0.4,
-        "val_accuracy": 0.85,
-        "message": "running",
-        "save_path": "",
-        "last_active_time": time.time()
-    })
-
-    status = service.check_and_reset_stale_task()
-    assert status.get("status") == "training"
-
-    # 3. 制造一个超时的状态进行读取 (应被重置为 idle)
-    status_dict = {
-        "status": "training",
-        "current_epoch": 1,
-        "total_epochs": 10,
-        "loss": 0.5,
-        "accuracy": 0.8,
-        "val_loss": 0.4,
-        "val_accuracy": 0.85,
-        "message": "running",
-        "save_path": "",
-        "last_active_time": time.time() - 100.0  # 超期 100 秒
-    }
-    db = DBManager(config)
-    db.set_system_status("training_status", json.dumps(status_dict, ensure_ascii=False))
-
-    # 同步写入 Redis (如果启用/降级 Mock 存在)，规避内存缓存过期判定屏蔽了数据库的问题
-    from src.config.redis_client import get_redis_client
-    r = get_redis_client()
-    if r is not None:
-        r.set("shujucaiji:training_status", json.dumps(status_dict, ensure_ascii=False))
-
-    status = service.check_and_reset_stale_task()
-    assert status.get("status") == "idle"
-    assert "watch-dog reset" in status.get("message")

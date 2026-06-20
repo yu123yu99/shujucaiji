@@ -3,8 +3,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from src.config.annotation_tasks import (
-    FINETUNE_TRAINER_CLASSIFICATION,
-    FINETUNE_TRAINER_DETECTION,
     PREDICTION_CLASSIFICATION,
     PREDICTION_DETECTION,
     TASK_CLASSIFICATION,
@@ -12,12 +10,10 @@ from src.config.annotation_tasks import (
     TASK_LIDAR_3D,
     TASK_SEGMENTATION,
     get_api_prediction_prompt,
-    get_finetune_task_keys,
-    get_finetune_trainer_mode,
     get_prelabel_prediction_mode,
     get_prelabel_task_keys,
 )
-from src.trainer.prelabel_dispatcher import AutoPrelabelRequest, validate_auto_prelabel_request
+from src.inference.prelabel_dispatcher import AutoPrelabelRequest, validate_auto_prelabel_request
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -29,22 +25,10 @@ def read_source(relative_path: str) -> str:
 
 def test_annotation_task_registry_captures_current_capabilities():
     assert get_prelabel_task_keys() == {TASK_CLASSIFICATION, TASK_DETECTION}
-    assert get_finetune_task_keys() == {
-        TASK_CLASSIFICATION,
-        TASK_DETECTION,
-        TASK_SEGMENTATION,
-    }
-
     assert get_prelabel_prediction_mode(TASK_CLASSIFICATION) == PREDICTION_CLASSIFICATION
     assert get_prelabel_prediction_mode(TASK_DETECTION) == PREDICTION_DETECTION
     assert get_prelabel_prediction_mode(TASK_SEGMENTATION) is None
     assert get_prelabel_prediction_mode(TASK_LIDAR_3D) is None
-
-    assert get_finetune_trainer_mode(TASK_CLASSIFICATION) == FINETUNE_TRAINER_CLASSIFICATION
-    assert get_finetune_trainer_mode(TASK_DETECTION) == FINETUNE_TRAINER_DETECTION
-    assert get_finetune_trainer_mode(TASK_SEGMENTATION) == FINETUNE_TRAINER_DETECTION
-    assert get_finetune_trainer_mode(TASK_LIDAR_3D) is None
-
 
 def test_api_prediction_prompts_are_generic_and_registered():
     classification_prompt = get_api_prediction_prompt(PREDICTION_CLASSIFICATION)
@@ -69,9 +53,9 @@ def test_auto_prelabel_validation_uses_task_registry():
 
 
 def test_predict_prelabel_routes_through_registered_prediction_mode(monkeypatch):
-    from src.api.routes import finetune
+    from src.api.routes import inference
 
-    class FakeFinetuneService:
+    class FakeModelAssetService:
         def __init__(self, config):
             self.config = config
 
@@ -93,14 +77,14 @@ def test_predict_prelabel_routes_through_registered_prediction_mode(monkeypatch)
         def get_model(self, model_key, factory):
             return FakeAdapter()
 
-    monkeypatch.setattr(finetune, "FinetuneService", FakeFinetuneService)
-    monkeypatch.setattr(finetune, "ModelPool", FakePool)
+    monkeypatch.setattr(inference, "ModelAssetService", FakeModelAssetService)
+    monkeypatch.setattr(inference, "ModelPool", FakePool)
 
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(config=object(), db=FakeDB())))
 
     classification_response = asyncio.run(
-        finetune.predict_prelabel(
-            finetune.PredictRequest(
+        inference.predict_prelabel(
+            inference.PredictRequest(
                 image_id=1,
                 model_source="api",
                 task_type=TASK_CLASSIFICATION,
@@ -109,8 +93,8 @@ def test_predict_prelabel_routes_through_registered_prediction_mode(monkeypatch)
         )
     )
     detection_response = asyncio.run(
-        finetune.predict_prelabel(
-            finetune.PredictRequest(
+        inference.predict_prelabel(
+            inference.PredictRequest(
                 image_id=1,
                 model_source="api",
                 task_type=TASK_DETECTION,
@@ -130,17 +114,15 @@ def test_predict_prelabel_routes_through_registered_prediction_mode(monkeypatch)
 
 
 def test_task_type_policy_stays_centralized_in_backend_sources():
-    prelabel_source = read_source("src/trainer/prelabel_dispatcher.py")
-    finetune_source = read_source("src/api/routes/finetune.py")
-    local_dispatcher_source = read_source("src/trainer/task_dispatcher.py")
-    celery_source = read_source("src/trainer/celery_app.py")
+    prelabel_source = read_source("src/inference/prelabel_dispatcher.py")
+    inference_source = read_source("src/api/routes/inference.py")
+    celery_source = read_source("src/runtime/celery_app.py")
     api_adapter_source = read_source("src/inference/api_adapter.py")
 
     assert '_ALLOWED_PRELABEL_TASK_TYPES = {"classification", "detection"}' not in prelabel_source
     assert "req.task_type == 'classification'" not in prelabel_source
     assert "req.task_type == 'detection'" not in prelabel_source
-    assert "get_prelabel_prediction_mode" in finetune_source
-    assert 'req.task_type in ["detection", "segmentation"]' not in local_dispatcher_source
+    assert "get_prelabel_prediction_mode" in inference_source
     assert 'task_type in ["detection", "segmentation"]' not in celery_source
     assert "get_api_prediction_prompt" in api_adapter_source
     assert '"cat"' not in api_adapter_source

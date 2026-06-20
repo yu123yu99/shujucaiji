@@ -7,13 +7,28 @@ from urllib.parse import urljoin, urlparse
 from typing import List
 from src.config.config_manager import ConfigManager
 from src.crawler.base_crawler import BaseCrawler
+from src.crawler.browser_probe_diagnostics import (
+    BrowserCandidateSet,
+    browser_probe_not_used,
+    browser_probe_unavailable,
+    build_browser_probe_diagnostics,
+)
 from src.crawler.browser_renderer import BrowserRendererUnavailable, PlaywrightBrowserRenderer
 from src.crawler.content_hash_index import ContentHashIndex
+from src.crawler.dash_downloader import DASHDownloader
 from src.crawler.m3u8_downloader import M3U8Downloader
-from src.crawler.media_url_extractor import collect_attr_urls, filter_urls_by_extensions, to_http_url, unique_preserving_order
+from src.crawler.media_url_extractor import (
+    collect_attr_urls,
+    collect_embedded_media_urls,
+    collect_structured_media_urls,
+    filter_urls_by_extensions,
+    to_http_url,
+    unique_preserving_order,
+)
 from src.crawler.pagination import PaginationNavigator
 from src.crawler.provenance import build_crawl_asset, summarize_crawl_assets
 from src.crawler.robots_policy import RobotsComplianceChecker
+from src.crawler.request_credentials import apply_request_credentials
 from src.security.http_client import SafeHttpClient, iter_content_limited, read_text_limited
 
 class GeneralVideoCrawler(BaseCrawler):
@@ -37,11 +52,17 @@ class GeneralVideoCrawler(BaseCrawler):
         self.browser_renderer = PlaywrightBrowserRenderer(self.config)
         self.content_hash_index = ContentHashIndex(self.config)
         self._download_metadata_by_url = {}
+        self._unsupported_manifest_entries = []
         self.max_html_bytes = int(self.config.get("crawler.security.max_html_bytes"))
         self.max_video_bytes = int(self.config.get("crawler.security.max_video_bytes"))
 
         # 允许的视频扩展名，从配置动态读取，消除硬编码
-        self.allowed_extensions = set(self.config.get("crawler.allowed_video_extensions", ['.mp4', '.webm', '.avi', '.mov', '.mkv', '.ogg']))
+        self.allowed_extensions = set(
+            self.config.get(
+                "crawler.allowed_video_extensions",
+                [".mp4", ".webm", ".avi", ".mov", ".mkv", ".ogg", ".m3u8", ".mpd"],
+            )
+        )
 
     def _get_random_headers(self) -> dict:
         import random
@@ -76,6 +97,10 @@ class GeneralVideoCrawler(BaseCrawler):
         os.makedirs(save_dir, exist_ok=True)
         self._last_crawl_assets = []
         self._download_metadata_by_url = {}
+        self._unsupported_manifest_entries = []
+        self._last_browser_diagnostics = browser_probe_not_used(
+            self._browser_fallback_enabled()
+        )
         saved_paths = []
         max_videos_to_download = int(self.config.get("crawler.max_videos_to_download", 5))
         seen_media_urls = set()
@@ -97,6 +122,9 @@ class GeneralVideoCrawler(BaseCrawler):
                 seen_media_urls.add(video_url)
 
                 local_path = self._download_video(video_url, save_dir)
+                if not local_path:
+                    self._record_unsupported_manifest(page_url, video_url, "static")
+                    continue
                 if local_path:
                     if local_path not in saved_paths:
                         saved_paths.append(local_path)
@@ -125,20 +153,37 @@ class GeneralVideoCrawler(BaseCrawler):
             save_dir = self.config.get("storage.raw_data_dir", "data/raw")
 
         rendered = self.browser_renderer.render(url)
-        candidates = []
-        candidates.extend(self._extract_video_urls(url, rendered.get("html", "")))
-        candidates.extend(filter_urls_by_extensions(
+        dom_candidates = self._extract_video_urls(url, rendered.get("html", ""))
+        sniffed_candidates = (rendered.get("media_urls") or {}).get("video", [])
+        resource_candidates = filter_urls_by_extensions(
             rendered.get("resource_urls", []),
             self.allowed_extensions,
-        ))
+        )
+        candidate_set = BrowserCandidateSet(
+            dom_candidates=dom_candidates,
+            sniffed_media_candidates=sniffed_candidates,
+            resource_candidates=resource_candidates,
+            resource_urls=rendered.get("resource_urls", []),
+        )
+        self._last_browser_diagnostics = build_browser_probe_diagnostics(
+            candidate_set,
+            preview_limit=int(
+                self.config.get("crawler.browser_fallback.candidate_preview_limit", 8)
+            ),
+        )
+        candidates = candidate_set.combined_candidates()
 
         saved_paths = []
         self._last_crawl_assets = []
         self._download_metadata_by_url = {}
+        self._unsupported_manifest_entries = []
         for index, video_url in enumerate(unique_preserving_order(candidates)):
             if index > 0:
                 self._delay_with_jitter()
             local_path = self._download_video(video_url, save_dir)
+            if not local_path:
+                self._record_unsupported_manifest(url, video_url, "browser")
+                continue
             if local_path:
                 if local_path not in saved_paths:
                     saved_paths.append(local_path)
@@ -177,6 +222,7 @@ class GeneralVideoCrawler(BaseCrawler):
                 browser_fallback_used = True
             except BrowserRendererUnavailable as exc:
                 browser_error = str(exc)
+                self._last_browser_diagnostics = browser_probe_unavailable(browser_error)
         if saved_paths:
             status = "success"
             message = f"Downloaded {len(saved_paths)} video asset(s)."
@@ -187,6 +233,18 @@ class GeneralVideoCrawler(BaseCrawler):
             stage = "browser" if browser_error else "extract"
 
         assets = list(getattr(self, "_last_crawl_assets", []))
+        browser_probe = getattr(
+            self,
+            "_last_browser_diagnostics",
+            browser_probe_not_used(self._browser_fallback_enabled()),
+        )
+        unsupported_manifests = list(getattr(self, "_unsupported_manifest_entries", []))
+        if not saved_paths and unsupported_manifests and not browser_error:
+            message = (
+                "DASH MPD manifest(s) were detected, but DASH segment downloading "
+                "is not supported yet. Use HLS or direct video URLs for automated download."
+            )
+            stage = "download"
         pagination_diagnostics = getattr(
             self,
             "_last_pagination_diagnostics",
@@ -208,6 +266,9 @@ class GeneralVideoCrawler(BaseCrawler):
                 "robots_url": robots_result.get("robots_url"),
                 "saved_count": len(saved_paths),
                 "browser_fallback_used": browser_fallback_used,
+                "browser_probe": browser_probe,
+                "unsupported_manifest_count": len(unsupported_manifests),
+                "unsupported_manifests": unsupported_manifests,
                 "duplicate_content_count": sum(
                     1 for asset in assets if asset.get("duplicate_content")
                 ),
@@ -226,7 +287,41 @@ class GeneralVideoCrawler(BaseCrawler):
         }
         return result["local_path"]
 
+    def _unsupported_manifest_type(self, video_url: str) -> str:
+        parsed_url = urlparse(video_url)
+        _, ext = os.path.splitext(parsed_url.path)
+        if ext.lower() == ".mpd":
+            return "dash"
+        return ""
+
+    def _record_unsupported_manifest(
+        self,
+        source_page_url: str,
+        source_url: str,
+        discovery_stage: str,
+    ) -> None:
+        metadata = self._download_metadata_by_url.get(source_url, {})
+        if not metadata.get("unsupported_manifest"):
+            return
+        entry = {
+            "source_page_url": source_page_url,
+            "source_url": source_url,
+            "discovery_stage": discovery_stage,
+            "manifest_type": metadata.get("manifest_type"),
+            "message": metadata.get("message"),
+        }
+        if entry not in self._unsupported_manifest_entries:
+            self._unsupported_manifest_entries.append(entry)
+
     def _inject_cookies_into_headers(self, url: str, headers: dict):
+        if (
+            self.config.get("crawler.request_headers")
+            or self.config.get("crawler.request_cookies") is not None
+            or self.config.get("crawler.request_storage_state")
+        ):
+            apply_request_credentials(self.config, url, headers)
+            return
+
         cookies_list = []
         parsed_url = urlparse(url)
         domain = parsed_url.netloc
@@ -350,7 +445,12 @@ class GeneralVideoCrawler(BaseCrawler):
                 if parsed.scheme in ('http', 'https'):
                     _, ext = os.path.splitext(parsed.path)
                     type_attr = source.get('type', '')
-                    if ext.lower() in self.allowed_extensions or 'video' in type_attr.lower():
+                    type_attr_lower = type_attr.lower()
+                    if (
+                        ext.lower() in self.allowed_extensions
+                        or 'video' in type_attr_lower
+                        or 'dash' in type_attr_lower
+                    ):
                         video_urls.add(full_url)
             for url in collect_attr_urls(base_url, source, ("data-src", "data-original-src")):
                 parsed = urlparse(url)
@@ -360,6 +460,7 @@ class GeneralVideoCrawler(BaseCrawler):
                     ext.lower() in self.allowed_extensions
                     or 'video' in type_attr.lower()
                     or 'mpegurl' in type_attr.lower()
+                    or 'dash' in type_attr.lower()
                 ):
                     video_urls.add(url)
 
@@ -403,6 +504,20 @@ class GeneralVideoCrawler(BaseCrawler):
                         if url:
                             video_urls.add(url)
 
+        soup = BeautifulSoup(html, 'html.parser')
+        for url in filter_urls_by_extensions(
+            collect_structured_media_urls(base_url, soup, "video"),
+            self.allowed_extensions,
+        ):
+            video_urls.add(url)
+        for script in soup.find_all("script"):
+            for url in collect_embedded_media_urls(
+                base_url,
+                script.string or script.get_text("", strip=True),
+                self.allowed_extensions,
+            ):
+                video_urls.add(url)
+
         return unique_preserving_order(video_urls)
 
     def _download_video(self, video_url: str, save_dir: str) -> str:
@@ -411,6 +526,41 @@ class GeneralVideoCrawler(BaseCrawler):
         parsed_url = urlparse(video_url)
         _, ext = os.path.splitext(parsed_url.path)
         ext = ext.lower()
+
+        manifest_type = self._unsupported_manifest_type(video_url)
+        if manifest_type:
+            if bool(self.config.get("crawler.dash.enabled", True)):
+                print(f"[Crawler] Detected DASH MPD manifest. Using DASH downloader: {video_url}")
+                downloader = DASHDownloader(self.config)
+                downloaded_path = downloader.download(video_url, save_dir)
+                if downloaded_path:
+                    registered_path = self._register_downloaded_video(
+                        video_url,
+                        downloaded_path,
+                    )
+                    self._download_metadata_by_url[video_url].update(
+                        {
+                            "manifest_type": manifest_type,
+                            "download_method": "dash",
+                        }
+                    )
+                    return registered_path
+                failure_message = (
+                    downloader.last_error
+                    or "DASH MPD manifest detected, but no downloadable segments were produced."
+                )
+            else:
+                failure_message = (
+                    "DASH MPD manifest detected, but DASH downloading is disabled "
+                    "by crawler.dash.enabled."
+                )
+            self._download_metadata_by_url[video_url] = {
+                "unsupported_manifest": True,
+                "manifest_type": manifest_type,
+                "download_supported": False,
+                "message": failure_message,
+            }
+            return ""
 
         is_m3u8 = (ext == ".m3u8")
         target_ext = ".mp4" if is_m3u8 else ext
@@ -456,6 +606,8 @@ class GeneralVideoCrawler(BaseCrawler):
         for attempt in range(self.max_retries):
             try:
                 headers = self._get_random_headers()
+                self._inject_cookies_into_headers(video_url, headers)
+                apply_request_credentials(self.config, video_url, headers)
                 proxies = self._get_random_proxy()
 
                 # 检查本地是否存在未完成的分片临时文件

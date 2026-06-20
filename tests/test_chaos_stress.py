@@ -120,7 +120,7 @@ def test_stress_deduplication_sync_flushing(tmp_path):
 def test_chaos_physical_lock_recovery(tmp_path):
     """
     用例 2：物理锁过期残留冷启动自愈混沌测试。
-    故意写入过期的残留锁文件(db_write.lock, finetune.lock, prelabel.lock)，
+    故意写入过期的残留锁文件(db_write.lock, prelabel.lock)，
     模拟物理主机瞬间断电强杀进程导致的死锁场景。
     验证系统在冷启动或后续任务拉起时，能否通过 lease 心跳超时判定自愈解锁并正常重新加锁，防范系统挂起。
     """
@@ -136,12 +136,10 @@ def test_chaos_physical_lock_recovery(tmp_path):
 
     # 模拟磁盘残留物理锁路径
     write_lock_file = os.path.join(base_test_dir, "db_write.lock")
-    gpu_lock_file = os.path.join(base_test_dir, "finetune.lock")
     prelabel_lock_file = os.path.join(base_test_dir, "prelabel.lock")
 
     config.set("database.write_lock_file", write_lock_file)
-    config.set("training.gpu_lock_file", gpu_lock_file)
-    config.set("training.prelabel_lock_file", prelabel_lock_file)
+    config.set("prelabel.lock_file", prelabel_lock_file)
 
     now = time.time()
 
@@ -152,27 +150,27 @@ def test_chaos_physical_lock_recovery(tmp_path):
         "holder": "CrossPlatformFileLock"
     }
 
-    for l_path in [write_lock_file, gpu_lock_file, prelabel_lock_file]:
+    for l_path in [write_lock_file, prelabel_lock_file]:
         os.makedirs(os.path.dirname(l_path), exist_ok=True)
         with open(l_path, "w", encoding="utf-8") as f:
             json.dump(stale_lease, f, indent=2)
         # 精准强改物理修改时间，触发双重兜底自愈
         os.utime(l_path, (now - 10.0, now - 10.0))
 
-    # 2. 物理尝试获取 GPU 微调排他锁，验证其瞬间自愈清除并重新加锁
-    gpu_lock = CrossPlatformFileLock(gpu_lock_file)
-    acquired = gpu_lock.acquire()
+    # 2. 物理尝试获取预标注排他锁，验证其瞬间自愈清除并重新加锁
+    prelabel_lock = CrossPlatformFileLock(prelabel_lock_file)
+    acquired = prelabel_lock.acquire()
     assert acquired is True
 
     # 原地通过句柄读取锁定内容，防止 Windows 下的读写冲突
-    gpu_lock.handle.seek(0)
-    content = gpu_lock.handle.read()
+    prelabel_lock.handle.seek(0)
+    content = prelabel_lock.handle.read()
     new_data = json.loads(content)
     assert new_data["pid"] == os.getpid()
     assert new_data["timestamp"] >= now
 
     # 释放锁并完成自愈校验
-    gpu_lock.release()
+    prelabel_lock.release()
 
     # 3. 物理测试 SQLite db_write.lock 写事务残留锁的自愈落盘
     config.set("database.sqlite_path", os.path.join(base_test_dir, "chaos_write.db"))

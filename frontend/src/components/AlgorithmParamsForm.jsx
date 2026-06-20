@@ -38,7 +38,9 @@ export default function AlgorithmParamsForm({
   houghMode, setHoughMode,
   ocrClipLimit, setOcrClipLimit,
   ocrGridSize, setOcrGridSize,
-  ocrSharpenStrength, setOcrSharpenStrength
+  ocrSharpenStrength, setOcrSharpenStrength,
+  nodeId, setNodeId,
+  nodeDependencies, setNodeDependencies
 }) {
   const containerRef = useRef(null);
 
@@ -505,6 +507,35 @@ export default function AlgorithmParamsForm({
           </div>
         </div>
       )}
+
+      {/* 通用 DAG 配置组 */}
+      <div className="processor-param-group" style={{ marginTop: '15px', paddingTop: '15px', borderTop: '1px solid rgba(255,255,255,0.06)' }}>
+        <div style={{ display: 'flex', gap: '10px' }}>
+          <div style={{ flex: 1 }}>
+            <label className="processor-label-text">节点唯一 ID (Node ID)</label>
+            <input
+              type="text"
+              className="input-field"
+              style={{ fontSize: '11px', height: '28px', marginTop: '4px' }}
+              value={nodeId}
+              placeholder="例如: node_resize"
+              onChange={(e) => setNodeId(e.target.value)}
+            />
+          </div>
+          <div style={{ flex: 1 }}>
+            <label className="processor-label-text">依赖父节点 (Dependencies)</label>
+            <input
+              type="text"
+              className="input-field"
+              style={{ fontSize: '11px', height: '28px', marginTop: '4px' }}
+              value={nodeDependencies}
+              placeholder="例如: node_resize (逗号分隔)"
+              onChange={(e) => setNodeDependencies(e.target.value)}
+            />
+          </div>
+        </div>
+        <span className="processor-param-subdesc">空着代表使用常规流水线串联模式。若指定引用参数，可以在其他算子中通过形如 $node_id 引用。</span>
+      </div>
     </div>
   );
 }

@@ -338,8 +338,16 @@ async def video_feed(
     except Exception:
         configs = []
 
-    # 实例化 pipeline
-    pipeline = ImageProcessingPipeline.from_config_list(config, configs, db=db)
+    # 实例化 pipeline (自适应支持 DAG 与普通链式)
+    is_dag = False
+    if configs and isinstance(configs, list):
+        is_dag = any(isinstance(item, dict) and "id" in item for item in configs)
+
+    if is_dag:
+        from src.processor.pipeline import DAGImageProcessingPipeline
+        pipeline = DAGImageProcessingPipeline.from_dag_config(config, configs, db=db)
+    else:
+        pipeline = ImageProcessingPipeline.from_config_list(config, configs, db=db)
 
     # 如果有指定的模型权重，则加载检测模型
     model_adapter = None
@@ -522,6 +530,9 @@ class FrameImportRequest(BaseModel):
     motion_threshold: float = 5.0  # 动能突变百分比阈值
     auto_prelabel: bool = True     # 是否启用配置的检测模型自动预标注
     scene_threshold: float = 0.5   # 场景直方图判定阈值
+    auto_caption: bool = False     # 是否自动生成多模态详细描述 (Caption)
+    auto_vqa: bool = False         # 是否自动生成视觉问答对
+    vqa_question: Optional[str] = None # VQA提问词，若为 None 则自动生成通用问答
 
 @router.post("/import-frames")
 async def import_frames(req: FrameImportRequest, request: Request):
@@ -550,7 +561,10 @@ async def import_frames(req: FrameImportRequest, request: Request):
         raw_dir=raw_dir,
         max_extract_limit=max_extract_limit,
         auto_prelabel=req.auto_prelabel,
-        scene_threshold=req.scene_threshold
+        scene_threshold=req.scene_threshold,
+        auto_caption=req.auto_caption,
+        auto_vqa=req.auto_vqa,
+        vqa_question=req.vqa_question
     )
 
     return {

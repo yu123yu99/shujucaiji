@@ -240,65 +240,30 @@ def main():
     )
     print(f"{GREEN}[SUCCESS] 标注信息保存入库成功！{RESET}")
 
-    # 6. 微调全局互斥锁（Training Lock）进程安全测试
-    print_step("步骤 6: 微调线程互斥锁 (Training Lock) 安全并发限制检验")
-    os.makedirs("data/models", exist_ok=True)
-    dummy_weight_path = "data/models/resnet50_demo_base.pth"
-    if not os.path.exists(dummy_weight_path):
-        import torchvision.models as tv_models
-        model = tv_models.resnet50(pretrained=False)
-        torch.save(model.state_dict(), dummy_weight_path)
-        
-    finetune_payload = {
-        "model_path": dummy_weight_path,
-        "backbone": "resnet50",
+    # 6. 训练数据就绪检查
+    print_step("步骤 6: 训练数据包就绪条件检验")
+    handoff_payload = {
         "label_map": {"cat": 0, "dog": 1},
-        "device": "cpu"
+        "task_type": "detection",
     }
-    
+
     try:
-        print("正在发送【第一个】微调训练请求（应成功排期）...")
-        ft_resp1 = requests.post(f"{BASE_URL}/finetune", json=finetune_payload)
-        ft_data1 = ft_resp1.json()
-        if ft_resp1.status_code == 200:
-            task_id = ft_data1.get("task_id")
-            print(f"{GREEN}[SUCCESS] 第一个微调任务成功启动！Task ID: {task_id}{RESET}")
-            
-            # 测试状态隔离：不带 task_id 或使用错误 task_id 访问状态接口
-            print("测试隔离：使用无效 Task ID 访问状态接口...")
-            status_invalid_resp = requests.get(f"{BASE_URL}/finetune/status?task_id=wrong-id")
-            status_invalid = status_invalid_resp.json()
-            print(f" -> 隔离返回状态: {status_invalid.get('status')} (信息: {status_invalid.get('message')})")
-            
-            # 使用正确 task_id 访问状态接口
-            print("测试隔离：使用正确 Task ID 访问状态接口...")
-            status_valid_resp = requests.get(f"{BASE_URL}/finetune/status?task_id={task_id}")
-            status_valid = status_valid_resp.json()
-            print(f" -> 真实返回状态: {status_valid.get('status')} (信息: {status_valid.get('message')})")
-            
-            if status_invalid.get("status") == "idle" and status_valid.get("status") == "training":
-                print(f"{GREEN}[SUCCESS] 微调状态隔离与 Session Task ID 限制校验通过！{RESET}")
-            else:
-                print(f"{RED}[ERROR] 微调状态隔离校验失败！无效Task ID状态: {status_invalid.get('status')}, 真实Task ID状态: {status_valid.get('status')}{RESET}")
-                sys.exit(1)
+        print("正在检查当前标注数据是否满足训练数据包交付条件...")
+        handoff_resp = requests.post(
+            f"{BASE_URL}/integration/training-preparation/readiness",
+            json=handoff_payload,
+        )
+        handoff_data = handoff_resp.json()
+
+        if handoff_resp.status_code == 200 and "ready" in handoff_data:
+            print(f"{GREEN}[SUCCESS] 训练数据包就绪报告返回正常。{RESET}")
+            print(f" -> 是否就绪: {handoff_data.get('ready')}")
         else:
-            print(f"{RED}[ERROR] 第一个微调任务报错: {ft_data1.get('detail')}{RESET}")
+            print(f"{RED}[ERROR] 训练数据包就绪检查失败。状态码: {handoff_resp.status_code}, 响应: {handoff_data}{RESET}")
             sys.exit(1)
 
-        print("\n在第一个任务尚未结束时，【立刻发送第二个】微调训练请求（应拒绝执行并提示锁冲突）...")
-        # 立即发第二个微调请求
-        ft_resp2 = requests.post(f"{BASE_URL}/finetune", json=finetune_payload)
-        ft_data2 = ft_resp2.json()
-        
-        if ft_resp2.status_code == 400:
-            print(f"{GREEN}[SUCCESS] 互斥锁检测生效！成功拦截并发训练，返回状态码: 400。{RESET}")
-            print(f" -> 后端拦截信息: {ft_data2.get('detail')}")
-        else:
-            print(f"{RED}[ERROR] 互斥锁失效！第二个任务被成功拉起或未正确拦截。状态码: {ft_resp2.status_code}{RESET}")
-            sys.exit(1)
-            
     except Exception as e:
-        print(f"{RED}[ERROR] 微调校验发生请求异常: {e}{RESET}")
+        print(f"{RED}[ERROR] 训练数据包就绪检查发生请求异常: {e}{RESET}")
         sys.exit(1)
 
     # 7. 一键打包导出数据集测试 (COCO/YOLO)

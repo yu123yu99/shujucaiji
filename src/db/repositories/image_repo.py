@@ -80,7 +80,29 @@ class ImageRepository:
         """获取所有图片列表"""
         session = self.db.Session()
         try:
-            from src.db.models import ImageModel
+            from src.db.models import ImageModel, AnnotationModel
+            from sqlalchemy import func
+
+            drift_thresh = float(self.db.config.get("active_learning.drift_confidence_threshold", 0.5))
+
+            # 首先查出每个 image_id 对应的最大 version
+            max_versions = session.query(
+                AnnotationModel.image_id,
+                func.max(AnnotationModel.version).label("max_v")
+            ).group_by(AnnotationModel.image_id).subquery()
+
+            # 再联表查出最新版本中有漂移标注的 image_id
+            drift_images = session.query(AnnotationModel.image_id).join(
+                max_versions,
+                (AnnotationModel.image_id == max_versions.c.image_id) &
+                (AnnotationModel.version == max_versions.c.max_v)
+            ).filter(
+                AnnotationModel.is_ai_prelabeled == 1,
+                AnnotationModel.confidence < drift_thresh
+            ).distinct().all()
+
+            drift_image_ids = {row[0] for row in drift_images}
+
             rows = session.query(ImageModel).order_by(ImageModel.id.desc()).all()
             if not include_missing:
                 rows = [r for r in rows if r.local_path and os.path.exists(r.local_path)]
@@ -92,6 +114,7 @@ class ImageRepository:
                 "status": r.status,
                 "image_hash": r.image_hash,
                 "uncertainty_score": r.uncertainty_score or 0.0,
+                "has_drift_warning": r.id in drift_image_ids,
                 "created_at": r.created_at.strftime('%Y-%m-%d %H:%M:%S') if r.created_at else "",
                 "locked_by": r.locked_by,
                 "locked_at": r.locked_at.strftime('%Y-%m-%d %H:%M:%S') if r.locked_at else "",
@@ -105,9 +128,22 @@ class ImageRepository:
         """获取单张图片信息"""
         session = self.db.Session()
         try:
-            from src.db.models import ImageModel
+            from src.db.models import ImageModel, AnnotationModel
+            from sqlalchemy import func
             r = session.get(ImageModel, image_id)
             if r:
+                drift_thresh = float(self.db.config.get("active_learning.drift_confidence_threshold", 0.5))
+                has_drift = False
+                max_v = session.query(func.max(AnnotationModel.version)).filter_by(image_id=image_id).scalar()
+                if max_v is not None:
+                    drift_cnt = session.query(AnnotationModel).filter(
+                        AnnotationModel.image_id == image_id,
+                        AnnotationModel.version == max_v,
+                        AnnotationModel.is_ai_prelabeled == 1,
+                        AnnotationModel.confidence < drift_thresh
+                    ).count()
+                    has_drift = drift_cnt > 0
+
                 return {
                     "id": r.id,
                     "filename": r.filename,
@@ -115,6 +151,7 @@ class ImageRepository:
                     "status": r.status,
                     "image_hash": r.image_hash,
                     "uncertainty_score": r.uncertainty_score or 0.0,
+                    "has_drift_warning": has_drift,
                     "created_at": r.created_at.strftime('%Y-%m-%d %H:%M:%S') if r.created_at else "",
                     "locked_by": r.locked_by,
                     "locked_at": r.locked_at.strftime('%Y-%m-%d %H:%M:%S') if r.locked_at else "",

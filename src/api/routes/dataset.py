@@ -2,10 +2,11 @@ import os
 import time
 import uuid
 import json
-from fastapi import APIRouter, HTTPException, BackgroundTasks, Request
+from fastapi import APIRouter, HTTPException, BackgroundTasks, Query, Request
 from fastapi.responses import FileResponse
 
 from src.api.dependencies import get_config, get_db
+from src.assets.catalog import AssetNotFoundError
 from src.config.config_manager import ConfigManager
 from src.db.db_manager import DBManager
 from src.exporter.dataset_exporter import DatasetExporter
@@ -122,7 +123,11 @@ async def start_export_dataset(format: str, background_tasks: BackgroundTasks, r
 
 
 @router.get("/export-dataset/readiness")
-async def get_export_dataset_readiness(format: str, request: Request):
+async def get_export_dataset_readiness(
+    format: str,
+    request: Request,
+    workspace_id: str | None = Query(default=None, max_length=64),
+):
     fmt = (format or "").lower()
     if fmt not in SUPPORTED_EXPORT_FORMATS:
         allowed = "', '".join(SUPPORTED_EXPORT_FORMATS)
@@ -130,7 +135,16 @@ async def get_export_dataset_readiness(format: str, request: Request):
 
     config = get_config(request)
     db = get_db(request)
-    return ExportReadinessService(config).evaluate(db, fmt)
+    try:
+        return ExportReadinessService(config).evaluate(
+            db,
+            fmt,
+            workspace_id=workspace_id,
+        )
+    except AssetNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @router.get("/export-dataset/status")

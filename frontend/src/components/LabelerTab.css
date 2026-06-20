@@ -1456,6 +1456,27 @@
   color: var(--accent-color);
 }
 
+.labeler-export-readiness-item.is-warning {
+  border-color: rgba(245, 158, 11, 0.28);
+  background: rgba(245, 158, 11, 0.06);
+}
+
+.labeler-export-readiness-item.is-warning strong {
+  color: #f59e0b;
+}
+
+.labeler-export-readiness-item.is-blocked {
+  border-color: rgba(248, 113, 113, 0.22);
+}
+
+.labeler-export-readiness-item.is-blocked strong {
+  color: #fca5a5;
+}
+
+.labeler-export-readiness-item.is-checking strong {
+  color: var(--text-muted);
+}
+
 .labeler-export-btn:disabled {
   cursor: not-allowed;
   opacity: 0.62;

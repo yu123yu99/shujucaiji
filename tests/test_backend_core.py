@@ -173,38 +173,22 @@ def test_video_task_dispatcher_concurrency_cap(config):
     # 校验线程池最大工作数限制确实生效
     assert executor._max_workers == 2
 
-def test_disk_expansion_prevention_classification(config):
+def test_prelabel_dispatch_does_not_depend_on_legacy_finetune_lock(
+    config, db, monkeypatch, tmp_path
+):
     """
-    测试在 ClassificationFineTuner 开启 disk_expansion_prevention 时，其成员变量是否被正确初始化。
-    """
-    from src.trainer.fine_tuner import ClassificationFineTuner
-
-    config.set("training.disk_expansion_prevention", True)
-
-    # 我们用一个 Mock Model 实例化它
-    class MockModel:
-        pass
-
-    tuner = ClassificationFineTuner(config, model=MockModel())
-    assert tuner.disk_expansion_prevention is True
-
-def test_prelabel_finetune_mutual_exclusion(config, db):
-    """
-    测试当微调任务占用 GPU 时，批量自动标注任务会因为 GPU 互斥锁定而无法启动并返回错误。
+    站内训练已禁用，批量预标注只应使用自己的任务锁。
     """
     from src.config.file_lock import CrossPlatformFileLock
-    from src.trainer.prelabel_dispatcher import start_auto_prelabel_dispatcher, AutoPrelabelRequest
+    from src.inference import prelabel_dispatcher
+    from src.inference.prelabel_dispatcher import AutoPrelabelRequest
 
-    # 1. 模拟微调任务抢占 GPU 物理文件锁
-    gpu_lock_path = config.get("training.gpu_lock_file", "data/locks/finetune.lock")
+    gpu_lock_path = str(tmp_path / "legacy-finetune.lock")
     gpu_lock = CrossPlatformFileLock(gpu_lock_path)
-
-    # 强制在测试前释放它以确保环境干净
     gpu_lock.release()
-
     acquired = gpu_lock.acquire()
-    assert acquired is True, "Failed to acquire gpu lock for testing exclusion"
-    # 2. 模拟请求批量自动标注
+    assert acquired is True, "Failed to acquire legacy finetune lock for boundary test"
+
     config.set("models.api.openai.api_key", "sk-fake-key-for-concurrency-test")
     req = AutoPrelabelRequest(
         model_source="api",
@@ -213,14 +197,25 @@ def test_prelabel_finetune_mutual_exclusion(config, db):
     )
 
     class DummyBackgroundTasks:
+        scheduled = []
+
         def add_task(self, *args, **kwargs):
-            pass
+            self.scheduled.append((args, kwargs))
 
-    # 3. 调用分发器并验证是否因为 GPU 被微调独占而拦截
-    res = start_auto_prelabel_dispatcher(config, db, req, DummyBackgroundTasks())
+    monkeypatch.setattr(prelabel_dispatcher, "is_redis_available", lambda _url: False)
+    monkeypatch.setattr(prelabel_dispatcher, "get_prelabel_status_dict", lambda: {"status": "idle"})
+    background_tasks = DummyBackgroundTasks()
 
-    assert res["status"] == "error"
-    assert "GPU is currently busy" in res["message"]
+    try:
+        res = prelabel_dispatcher.start_auto_prelabel_dispatcher(
+            config,
+            db,
+            req,
+            background_tasks,
+        )
+    finally:
+        gpu_lock.release()
 
-    # 4. 释放测试持有的锁
-    gpu_lock.release()
+    assert res["status"] == "success"
+    assert res["mode"] == "local"
+    assert len(background_tasks.scheduled) == 1

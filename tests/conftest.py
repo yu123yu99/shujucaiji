@@ -116,17 +116,6 @@ def isolate_config_per_test():
     elif hasattr(app.state, "db"):
         delattr(app.state, "db")
 
-@pytest.fixture(scope="function", autouse=True)
-def isolate_training_dispatcher_queue():
-    """隔离本地微调调度器的类级等待队列，防止后台 worker 跨测试泄漏任务"""
-    from src.trainer.task_dispatcher import TrainingTaskDispatcher
-    reset_queue = getattr(TrainingTaskDispatcher, "reset_local_queue", None)
-    if reset_queue:
-        reset_queue(wait=True, timeout=1.0)
-    yield
-    if reset_queue:
-        reset_queue(wait=True, timeout=1.0)
-
 @pytest.fixture(scope="session", autouse=True)
 def cleanup_global_test_assets():
     """在整个 pytest 测试会话结束后，自动打扫全局测试临时目录"""

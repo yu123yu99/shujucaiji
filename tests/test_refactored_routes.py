@@ -9,6 +9,7 @@ import pytest
 import json
 import hashlib
 import uuid
+from pathlib import Path
 from unittest.mock import MagicMock
 import src.processor.cleanup_worker
 
@@ -282,10 +283,99 @@ def test_chunk_upload_image_registers_database_record(client):
     assert complete_data["status"] == "success"
     assert complete_data["image_id"] > 0
     assert os.path.exists(complete_data["file_path"])
+    assert complete_data["asset"]["asset_id"] == f"image:{complete_data['image_id']}"
+    assert complete_data["asset"]["modality"] == "image"
+    assert complete_data["asset"]["source_type"] == "upload"
+    assert complete_data["asset"]["status"] == "ready"
 
     details_resp = client.get(f"/api/images/{complete_data['image_id']}")
     assert details_resp.status_code == 200
     assert details_resp.json()["image"]["filename"] == filename
+
+
+def test_chunk_upload_text_registers_generic_asset_in_workspace(client):
+    app.state.config.set("storage.upload.chunk_size_bytes", 8)
+    workspace = client.post(
+        "/api/assets/workspaces",
+        json={
+            "name": "Local text imports",
+            "description": "Chunk-uploaded text assets",
+            "metadata": {},
+        },
+    ).json()
+    filename = "support-intents.txt"
+    file_content = "查询订单\n取消订单\n".encode("utf-8")
+    init_response = client.post(
+        "/api/upload/init",
+        json={
+            "filename": filename,
+            "total_size": len(file_content),
+            "file_md5": hashlib.sha256(file_content).hexdigest(),
+            "file_type": "text",
+            "workspace_id": workspace["workspace_id"],
+        },
+    )
+
+    assert init_response.status_code == 200
+    upload = init_response.json()
+    for index, start in enumerate(range(0, len(file_content), upload["chunk_size"])):
+        chunk_response = client.post(
+            f"/api/upload/chunk?upload_id={upload['upload_id']}&chunk_index={index}",
+            files={
+                "file": (
+                    filename,
+                    file_content[start:start + upload["chunk_size"]],
+                    "text/plain",
+                )
+            },
+        )
+        assert chunk_response.status_code == 200
+
+    complete_response = client.post(
+        "/api/upload/complete",
+        json={
+            "upload_id": upload["upload_id"],
+            "filename": filename,
+            "file_type": "text",
+            "workspace_id": workspace["workspace_id"],
+        },
+    )
+
+    assert complete_response.status_code == 200
+    payload = complete_response.json()
+    assert payload["status"] == "success"
+    assert payload["asset"]["modality"] == "text"
+    assert payload["asset"]["source_type"] == "upload"
+    assert payload["asset"]["status"] == "ready"
+    assert payload["asset"]["workspace_ids"] == [workspace["workspace_id"]]
+    assert payload["asset"]["metadata"]["upload"]["upload_id"] == upload["upload_id"]
+    assert Path(payload["file_path"]).read_bytes() == file_content
+
+    scoped_assets = client.get(
+        "/api/assets",
+        params={
+            "include_legacy": "false",
+            "workspace_id": workspace["workspace_id"],
+        },
+    )
+    assert scoped_assets.status_code == 200
+    assert scoped_assets.json()["items"][0]["asset_id"] == payload["asset"]["asset_id"]
+
+
+def test_chunk_upload_rejects_missing_asset_workspace(client):
+    response = client.post(
+        "/api/upload/init",
+        json={
+            "filename": "missing-workspace.txt",
+            "total_size": 4,
+            "file_md5": hashlib.sha256(b"test").hexdigest(),
+            "file_type": "text",
+            "workspace_id": "workspace_missing",
+        },
+    )
+
+    assert response.status_code == 404
+    assert "workspace" in response.json()["detail"].lower()
 
 
 def test_chunk_upload_rejects_unsupported_image_extension(client):
@@ -406,12 +496,12 @@ def test_chunk_upload_rejects_missing_chunks_on_complete(client):
     assert not os.path.exists(target_path)
 
 
-def test_frontend_finetune_websocket_uses_api_prefix():
-    """前端微调状态流应匹配 FastAPI 的 /api 路由前缀。"""
+def test_frontend_model_workspace_does_not_connect_finetune_websocket():
+    """模型页只做训练数据包交付，不再连接站内微调状态流。"""
     with open(os.path.join("frontend", "src", "components", "ModelTab.jsx"), "r", encoding="utf-8") as f:
         source = f.read()
 
-    assert "createAuthenticatedWebSocket('/finetune/status/ws')" in source
+    assert "createAuthenticatedWebSocket('/finetune/status/ws')" not in source
     assert "}//${window.location.host}/finetune/status/ws" not in source
     assert "}//${window.location.host}/api/finetune/status/ws" not in source
 
@@ -474,6 +564,347 @@ def test_crawl_route_reports_robots_blocker(client, monkeypatch):
     assert detail["message"] == "robots.txt disallows this crawler path."
     assert detail["diagnostics"]["stage"] == "robots"
     assert detail["diagnostics"]["robots_allowed"] is False
+
+
+def test_crawl_preflight_reports_auto_applied_site_profile(client, monkeypatch):
+    from src.api.routes import crawler as crawler_route
+
+    previous_auto_apply = app.state.config.get("crawler.site_profile_auto_apply", True)
+    profile_id = f"auto_profile_{uuid.uuid4().hex[:8]}"
+    target_host = f"auto-{uuid.uuid4().hex[:8]}.example.com"
+
+    app.state.db.upsert_crawler_site_profile(
+        profile_id=profile_id,
+        label="Auto Profile",
+        description="from route test",
+        domain=target_host,
+        config={
+            "dom_selectors": ["section.gallery-grid"],
+            "browser_fallback": {"enabled": True},
+        },
+        source="preflight",
+    )
+
+    class FakeAnalyzer:
+        def __init__(self, runtime_config):
+            assert runtime_config.get("crawler.request_dom_selectors") == [
+                "section.gallery-grid"
+            ]
+            assert runtime_config.get("crawler.browser_fallback.enabled") is True
+
+        def analyze(self, url, media_type="image"):
+            return {
+                "status": "ready",
+                "stage": "preflight",
+                "url": url,
+                "media_type": media_type,
+                "robots": {},
+                "page": {},
+                "signals": {},
+                "candidates": {"image": [], "video": []},
+                "recommended_options": {},
+                "recommendations": [],
+            }
+
+    try:
+        app.state.config.set("crawler.site_profile_auto_apply", True)
+        monkeypatch.setattr(crawler_route, "SiteCapabilityAnalyzer", FakeAnalyzer)
+
+        resp = client.post(
+            "/api/crawl-preflight",
+            json={
+                "url": f"https://{target_host}/gallery",
+                "media_type": "image",
+                "source_governance": {
+                    "authorization_status": "permission_granted",
+                    "intended_use": "training_dataset",
+                },
+            },
+        )
+    finally:
+        app.state.config.set(
+            "crawler.site_profile_auto_apply",
+            previous_auto_apply,
+        )
+
+    assert resp.status_code == 200
+    applied = resp.json()["applied_site_profile"]
+    assert applied["id"] == profile_id
+    assert applied["label"] == "Auto Profile"
+    assert applied["domain"] == target_host
+    assert applied["source"] == "preflight"
+    assert applied["auto_applied"] is True
+
+
+def test_crawler_site_profiles_list_can_include_disabled(client):
+    profile_id = f"disabled_profile_{uuid.uuid4().hex[:8]}"
+    app.state.db.upsert_crawler_site_profile(
+        profile_id=profile_id,
+        label="Disabled Profile",
+        description="from route test",
+        domain="disabled.example.com",
+        config={"dom_selectors": ["main.gallery"]},
+        source="preflight",
+    )
+    app.state.db.set_crawler_site_profile_enabled(profile_id, False)
+
+    default_resp = client.get("/api/crawler-site-profiles")
+    include_disabled_resp = client.get("/api/crawler-site-profiles?include_disabled=true")
+
+    assert default_resp.status_code == 200
+    assert include_disabled_resp.status_code == 200
+    assert all(profile["id"] != profile_id for profile in default_resp.json())
+    disabled_profile = next(
+        profile
+        for profile in include_disabled_resp.json()
+        if profile["id"] == profile_id
+    )
+    assert disabled_profile["enabled"] is False
+    assert disabled_profile["config"]["dom_selectors"] == ["main.gallery"]
+
+
+def test_crawl_jobs_can_be_filtered_by_status(client):
+    queued_job = app.state.db.create_crawler_job(
+        media_type="image",
+        target_url=f"https://queued-{uuid.uuid4().hex[:8]}.example.com/gallery",
+        request_options={"batch_id": "filter_status"},
+        source_governance={"authorization_status": "authorized"},
+        status="queued",
+        stage="queued",
+        message="Waiting for queue execution.",
+    )
+    error_job = app.state.db.create_crawler_job(
+        media_type="image",
+        target_url=f"https://error-{uuid.uuid4().hex[:8]}.example.com/gallery",
+        request_options={"batch_id": "filter_status"},
+        source_governance={"authorization_status": "authorized"},
+        status="error",
+        stage="runtime",
+        message="Download failed.",
+    )
+
+    resp = client.get("/api/crawl-jobs?status=queued&limit=50")
+
+    assert resp.status_code == 200
+    job_ids = {job["job_id"] for job in resp.json()}
+    assert queued_job["job_id"] in job_ids
+    assert error_job["job_id"] not in job_ids
+    assert all(job["status"] == "queued" for job in resp.json())
+
+
+def test_crawl_job_detail_can_include_retry_request(client):
+    job = app.state.db.create_crawler_job(
+        media_type="image",
+        target_url=f"https://detail-{uuid.uuid4().hex[:8]}.example.com/gallery",
+        request_options={
+            "site_profile": "detail_profile",
+            "browser_fallback": {"enabled": True, "scroll_steps": 2},
+            "media_filters": {"allow_ext": [".jpg"]},
+        },
+        source_governance={
+            "authorization_status": "authorized",
+            "intended_use": "training_dataset",
+        },
+        status="error",
+        stage="runtime",
+        message="Initial failure",
+    )
+    app.state.db.update_crawler_job(
+        job["job_id"],
+        status="error",
+        stage="runtime",
+        message="Network fetch failed.",
+        diagnostics={
+            "status": "error",
+            "stage": "runtime",
+            "message": "Network fetch failed.",
+        },
+        manifest_path="data/reports/crawl_manifest_detail.json",
+        completed=True,
+    )
+
+    resp = client.get(f"/api/crawl-jobs/{job['job_id']}?include_retry=true")
+
+    assert resp.status_code == 200
+    detail = resp.json()
+    assert detail["job_id"] == job["job_id"]
+    assert detail["diagnostics"]["message"] == "Network fetch failed."
+    assert detail["manifest_path"] == "data/reports/crawl_manifest_detail.json"
+    assert detail["retry_request"]["url"] == job["target_url"]
+    assert detail["retry_request"]["media_type"] == "image"
+    assert detail["retry_request"]["crawl_options"]["site_profile"] == "detail_profile"
+    assert detail["retry_request"]["crawl_options"]["source_governance"]["authorization_status"] == "authorized"
+
+
+def test_failed_crawl_job_can_be_requeued_without_mutating_history(client):
+    job = app.state.db.create_crawler_job(
+        media_type="image",
+        target_url=f"https://retry-{uuid.uuid4().hex[:8]}.example.com/gallery",
+        request_options={
+            "site_profile": "retry_profile",
+            "browser_fallback": {"enabled": True, "scroll_steps": 4},
+            "media_filters": {"allow_ext": [".jpg", ".png"]},
+        },
+        source_governance={
+            "authorization_status": "authorized",
+            "intended_use": "training_dataset",
+        },
+        status="error",
+        stage="runtime",
+        message="Initial failure",
+        max_attempts=2,
+    )
+    original = app.state.db.update_crawler_job(
+        job["job_id"],
+        status="error",
+        stage="runtime",
+        message="Network fetch failed.",
+        diagnostics={
+            "status": "error",
+            "stage": "runtime",
+            "message": "Network fetch failed.",
+        },
+        manifest_path="data/reports/crawl_manifest_retry.json",
+        attempt_count=2,
+        completed=True,
+    )
+
+    resp = client.post(f"/api/crawl-jobs/{job['job_id']}/retry")
+
+    assert resp.status_code == 200
+    payload = resp.json()
+    retried = payload["crawl_job"]
+    assert payload["original_job_id"] == job["job_id"]
+    assert retried["job_id"] != job["job_id"]
+    assert retried["status"] == "queued"
+    assert retried["stage"] == "queued"
+    assert retried["target_url"] == original["target_url"]
+    assert retried["media_type"] == original["media_type"]
+    assert retried["request_options"] == original["request_options"]
+    assert retried["source_governance"] == original["source_governance"]
+    assert retried["attempt_count"] == 0
+    assert job["job_id"] in retried["message"]
+
+    persisted_original = app.state.db.get_crawler_job(job["job_id"])
+    assert persisted_original["status"] == "error"
+    assert persisted_original["diagnostics"] == original["diagnostics"]
+    assert persisted_original["manifest_path"] == original["manifest_path"]
+    assert persisted_original["attempt_count"] == 2
+
+
+def test_active_crawl_job_cannot_be_requeued(client):
+    job = app.state.db.create_crawler_job(
+        media_type="video",
+        target_url=f"https://active-{uuid.uuid4().hex[:8]}.example.com/watch",
+        request_options={"video_processing": {"auto_extract": False}},
+        source_governance={"authorization_status": "authorized"},
+        status="queued",
+        stage="queued",
+        message="Waiting for execution.",
+    )
+
+    resp = client.post(f"/api/crawl-jobs/{job['job_id']}/retry")
+
+    assert resp.status_code == 400
+    assert "terminal" in resp.json()["detail"].lower()
+    assert app.state.db.get_crawler_job(job["job_id"])["status"] == "queued"
+
+
+def test_terminal_crawl_jobs_can_be_requeued_as_atomic_batch(client):
+    source_jobs = [
+        app.state.db.create_crawler_job(
+            media_type="image",
+            target_url=f"https://bulk-error-{uuid.uuid4().hex[:8]}.example.com/gallery",
+            request_options={"site_profile": "bulk_profile"},
+            source_governance={"authorization_status": "authorized"},
+            status="error",
+            stage="runtime",
+            message="Download failed.",
+        ),
+        app.state.db.create_crawler_job(
+            media_type="video",
+            target_url=f"https://bulk-canceled-{uuid.uuid4().hex[:8]}.example.com/watch",
+            request_options={"video_processing": {"auto_extract": False}},
+            source_governance={"authorization_status": "licensed"},
+            status="canceled",
+            stage="canceled",
+            message="Canceled by operator.",
+        ),
+    ]
+
+    resp = client.post(
+        "/api/crawl-jobs/retry-batch",
+        json={
+            "job_ids": [
+                source_jobs[0]["job_id"],
+                source_jobs[0]["job_id"],
+                source_jobs[1]["job_id"],
+            ],
+        },
+    )
+
+    assert resp.status_code == 200
+    payload = resp.json()
+    assert payload["retried_count"] == 2
+    assert [item["original_job_id"] for item in payload["items"]] == [
+        source_jobs[0]["job_id"],
+        source_jobs[1]["job_id"],
+    ]
+    for source, item in zip(source_jobs, payload["items"]):
+        retried = item["crawl_job"]
+        assert retried["job_id"] != source["job_id"]
+        assert retried["status"] == "queued"
+        assert retried["stage"] == "queued"
+        assert retried["target_url"] == source["target_url"]
+        assert retried["request_options"] == source["request_options"]
+        assert retried["source_governance"] == source["source_governance"]
+        assert source["job_id"] in retried["message"]
+        assert app.state.db.get_crawler_job(source["job_id"])["status"] == source["status"]
+
+
+def test_bulk_crawl_job_retry_rejects_mixed_active_batch_without_partial_clones(client):
+    target_suffix = uuid.uuid4().hex[:8]
+    terminal_job = app.state.db.create_crawler_job(
+        media_type="image",
+        target_url=f"https://atomic-terminal-{target_suffix}.example.com/gallery",
+        request_options={},
+        source_governance={"authorization_status": "authorized"},
+        status="error",
+        stage="runtime",
+        message="Failed.",
+    )
+    active_job = app.state.db.create_crawler_job(
+        media_type="image",
+        target_url=f"https://atomic-active-{target_suffix}.example.com/gallery",
+        request_options={},
+        source_governance={"authorization_status": "authorized"},
+        status="queued",
+        stage="queued",
+        message="Waiting.",
+    )
+    before_ids = {
+        job["job_id"]
+        for job in app.state.db.list_crawler_jobs(limit=100)
+        if target_suffix in job["target_url"]
+    }
+
+    resp = client.post(
+        "/api/crawl-jobs/retry-batch",
+        json={"job_ids": [terminal_job["job_id"], active_job["job_id"]]},
+    )
+
+    assert resp.status_code == 400
+    detail = resp.json()["detail"]
+    assert detail["message"] == "Only terminal crawler jobs can be requeued."
+    assert detail["invalid_jobs"] == [
+        {"job_id": active_job["job_id"], "status": "queued"},
+    ]
+    after_ids = {
+        job["job_id"]
+        for job in app.state.db.list_crawler_jobs(limit=100)
+        if target_suffix in job["target_url"]
+    }
+    assert after_ids == before_ids
 
 
 def test_export_route_blocks_unready_dataset(client):
@@ -596,13 +1027,17 @@ def test_coco_export_writes_valid_instances_json(client):
         [{"label": "coco_valid_label", "box": [0.1, 0.2, 0.8, 0.9]}],
     )
 
+    app.state.config.set("export.split_ratio.train", 1.0)
+    app.state.config.set("export.split_ratio.val", 0.0)
+    app.state.config.set("export.split_ratio.test", 0.0)
+    app.state.config.set("export.random_seed", 42)
     exporter = DatasetExporter(app.state.config, app.state.db)
     zip_path = exporter.export_dataset("coco")
 
     with zipfile.ZipFile(zip_path) as archive:
-        payload = json.loads(archive.read("annotations/instances_default.json").decode("utf-8"))
+        payload = json.loads(archive.read("annotations/instances_train.json").decode("utf-8"))
 
-    assert any(item["file_name"] == filename for item in payload["images"])
+    assert any(item["file_name"] == f"images/train/{filename}" for item in payload["images"])
     assert any(item["name"] == "coco_valid_label" for item in payload["categories"])
     assert any(item["image_id"] == image_id for item in payload["annotations"])
 

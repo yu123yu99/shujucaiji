@@ -65,6 +65,33 @@ def extract_video_frames_task(
                 if motion_ratio > motion_threshold:
                     should_save = True
             prev_gray = gray
+        elif method == "optical_flow":
+            small_frame = cv2.resize(frame, (320, 240)) if (width > 320 or height > 240) else frame
+            gray = cv2.cvtColor(small_frame, cv2.COLOR_BGR2GRAY)
+
+            if prev_gray is not None:
+                # 稠密光流 Farneback 算法计算位移向量
+                flow = cv2.calcOpticalFlowFarneback(
+                    prev_gray, gray, None,
+                    pyr_scale=0.5, levels=3, winsize=15,
+                    iterations=3, poly_n=5, poly_sigma=1.2, flags=0
+                )
+
+                # 全局运动补偿：计算中值位移向量，用于过滤相机震动或镜头整体摇移
+                med_x = np.median(flow[..., 0])
+                med_y = np.median(flow[..., 1])
+                flow_x_corrected = flow[..., 0] - med_x
+                flow_y_corrected = flow[..., 1] - med_y
+
+                # 计算每个像素光流的极坐标模长（运动距离）
+                magnitude, _ = cv2.cartToPolar(flow_x_corrected, flow_y_corrected)
+                mean_flow = float(np.mean(magnitude))
+
+                # 自适应映射阈值。例如如果输入的 threshold 依然是 10.0 等大比例值，将其映射至合适的光流距离
+                actual_threshold = motion_threshold / 10.0 if motion_threshold >= 3.0 else motion_threshold
+                if mean_flow > actual_threshold:
+                    should_save = True
+            prev_gray = gray
         elif method == "scene":
             small_frame = cv2.resize(frame, (160, 120)) if (width > 160 or height > 120) else frame
             hsv = cv2.cvtColor(small_frame, cv2.COLOR_BGR2HSV)

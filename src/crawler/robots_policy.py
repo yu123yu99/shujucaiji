@@ -14,6 +14,21 @@ def _as_bool(value, default: bool) -> bool:
     return bool(value)
 
 
+def _extract_sitemap_urls(robots_text: str) -> list[str]:
+    urls = []
+    for line in str(robots_text or "").splitlines():
+        cleaned = line.strip()
+        if not cleaned or cleaned.startswith("#"):
+            continue
+        key, separator, value = cleaned.partition(":")
+        if not separator or key.strip().lower() != "sitemap":
+            continue
+        sitemap_url = value.split("#", 1)[0].strip()
+        if sitemap_url and sitemap_url not in urls:
+            urls.append(sitemap_url)
+    return urls
+
+
 class RobotsComplianceChecker:
     def __init__(self, config, http_client: SafeHttpClient = None):
         self.config = config
@@ -24,6 +39,7 @@ class RobotsComplianceChecker:
             return {
                 "allowed": True,
                 "robots_allowed": True,
+                "sitemap_urls": [],
                 "stage": "robots",
                 "message": "robots.txt check is disabled by configuration.",
             }
@@ -48,6 +64,7 @@ class RobotsComplianceChecker:
                 return {
                     "allowed": True,
                     "robots_allowed": True,
+                    "sitemap_urls": [],
                     "robots_url": robots_url,
                     "stage": "robots",
                     "message": "No robots.txt file was found; continuing with configured crawl limits.",
@@ -68,11 +85,13 @@ class RobotsComplianceChecker:
             parser = urllib.robotparser.RobotFileParser()
             parser.set_url(robots_url)
             parser.parse(robots_text.splitlines())
+            sitemap_urls = _extract_sitemap_urls(robots_text)
             allowed = parser.can_fetch(user_agent, url)
             if allowed:
                 return {
                     "allowed": True,
                     "robots_allowed": True,
+                    "sitemap_urls": sitemap_urls,
                     "robots_url": robots_url,
                     "stage": "robots",
                     "message": "robots.txt allows this crawl target.",
@@ -80,6 +99,7 @@ class RobotsComplianceChecker:
             return {
                 "allowed": False,
                 "robots_allowed": False,
+                "sitemap_urls": sitemap_urls,
                 "robots_url": robots_url,
                 "stage": "robots",
                 "message": "robots.txt disallows this crawler path.",
@@ -98,6 +118,7 @@ class RobotsComplianceChecker:
         return {
             "allowed": not fail_closed,
             "robots_allowed": not fail_closed,
+            "sitemap_urls": [],
             "robots_url": robots_url,
             "stage": "robots",
             "message": message,

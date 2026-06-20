@@ -1,5 +1,6 @@
 import importlib
 import sys
+from pathlib import Path
 from unittest.mock import MagicMock
 
 
@@ -36,7 +37,6 @@ def test_initialize_runtime_services_recovers_stale_state(monkeypatch):
 
     config = ConfigManager()
     config.set("server.clean_zombie_locks_on_startup", False)
-    config.set("server.reset_training_status_on_startup", False)
     config.set("server.run_startup_health_checks", False)
     config.set("storage.cleanup.enabled", False)
     config.set("database.task_recovery_timeout_seconds", 300)
@@ -66,3 +66,14 @@ def test_initialize_runtime_services_recovers_stale_state(monkeypatch):
     db.recover_stale_processing_tasks.assert_called_once()
     db.delete_expired_statuses.assert_called_once()
     db.delete_missing_export_statuses.assert_called_once_with("export_status_")
+
+
+def test_application_lifecycle_has_no_in_platform_training_state_hooks():
+    source = Path("src/config/lifespan_manager.py").read_text(encoding="utf-8")
+
+    assert "reset_training_status_on_startup" not in source
+    assert "_dispatch_cold_reset" not in source
+    assert "_rollback_training_status" not in source
+    assert "read_training_status" not in source
+    assert "write_training_status" not in source
+    assert "training.gpu_lock_file" not in source

@@ -1,5 +1,7 @@
 import os
 import pytest
+import sys
+import types
 from src.config.config_manager import ConfigManager
 from src.db.db_manager import DBManager
 from src.db.models import Base, ImageModel
@@ -70,6 +72,41 @@ def test_queue_diagnoser_safe_fallback():
     assert "redis" in results
     assert "celery" in results
     assert "overall_status" in results
+
+
+def test_queue_diagnoser_celery_offline_describes_limited_local_fallback(monkeypatch):
+    class FakeInspector:
+        def active(self):
+            return {}
+
+        def ping(self):
+            return {}
+
+    class FakeControl:
+        def inspect(self, timeout=None):
+            return FakeInspector()
+
+    class FakeCelery:
+        control = FakeControl()
+
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+    fake_celery_module = types.ModuleType("celery")
+    fake_celery_module.Celery = FakeCelery
+    monkeypatch.setitem(sys.modules, "celery", fake_celery_module)
+
+    class FakeConfig:
+        def get(self, key, default=None):
+            return default
+
+    result = QueueDiagnoser(FakeConfig()).check_celery_workers()
+
+    assert result["status"] == "WARNING"
+    assert result["worker_count"] == 0
+    assert "supported lightweight background tasks" in result["details"]
+    assert "large batch jobs" in result["details"]
+
 
 def test_system_auto_healer_operations():
     """测试自愈清理机制：物理缓存清理与协作僵尸锁强杀流程"""

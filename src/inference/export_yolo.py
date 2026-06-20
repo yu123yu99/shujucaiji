@@ -29,8 +29,8 @@ def main():
         model_dir = _require_config(config, "storage.model_dir")
         model_name = _require_config(config, "models.local.yolo.model_name")
         onnx_model_name = _require_config(config, "models.local.yolo.onnx_model_name")
-        yolo_imgsz = int(_require_config(config, "training.yolo_imgsz"))
-        onnx_opset = int(_require_config(config, "training.onnx_opset_version"))
+        yolo_imgsz = int(_require_config(config, "inference.model_export.yolo_image_size"))
+        onnx_opset = int(_require_config(config, "inference.model_export.onnx_opset_version"))
     except Exception as config_err:
         print(f"[ERROR] Unable to load configured YOLO export settings: {config_err}")
         sys.exit(1)

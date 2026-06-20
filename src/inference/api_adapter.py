@@ -84,7 +84,7 @@ class APIModelAdapter(BaseModelAdapter):
         # 降级：如果实在找不出，原样返回，交给 loads 处理（由外层捕获并回退）
         return text.strip()
 
-    def _call_multimodal_api(self, prompt: str, image_base64: str) -> str:
+    def _call_api(self, payload: dict) -> str:
         if not self.api_key:
             raise ValueError(f"API Key for {self.provider} is not set in config.")
             
@@ -113,25 +113,6 @@ class APIModelAdapter(BaseModelAdapter):
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json"
-        }
-        
-        payload = {
-            "model": self.model_name,
-            "messages": [
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": prompt},
-                        {
-                            "type": "image_url",
-                            "image_url": {
-                                "url": f"data:image/jpeg;base64,{image_base64}"
-                            }
-                        }
-                    ]
-                }
-            ],
-            "temperature": 0.1  # 降低随机性以获取稳定的 JSON 输出
         }
         
         # 3. 带指数退避的自动重试机制
@@ -183,6 +164,43 @@ class APIModelAdapter(BaseModelAdapter):
             
         return response_content
 
+    def _call_multimodal_api(self, prompt: str, image_base64: str) -> str:
+        payload = {
+            "model": self.model_name,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": prompt},
+                        {
+                            "type": "image_url",
+                            "image_url": {
+                                "url": f"data:image/jpeg;base64,{image_base64}"
+                            }
+                        }
+                    ]
+                }
+            ],
+            "temperature": 0.1
+        }
+        return self._call_api(payload)
+
+    def call_text_api(self, prompt: str) -> str:
+        """
+        利用大模型 API 执行纯文本生成
+        """
+        payload = {
+            "model": self.model_name,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": prompt
+                }
+            ],
+            "temperature": 0.1
+        }
+        return self._call_api(payload)
+
     def predict_classification(self, image_path: str) -> Dict[str, Any]:
         """
         利用大模型对图像进行分类
@@ -229,5 +247,41 @@ class APIModelAdapter(BaseModelAdapter):
                     })
             return validated_results
         except Exception as e:
-            print(f"Error parsing API object detection response: {e}. Raw response: {response_text}")
+            print(f"Error parsing API object object detection response: {e}. Raw response: {response_text}")
+            return []
+
+    def predict_caption(self, image_path: str, custom_prompt: str = None) -> str:
+        """
+        利用大模型对图像进行详细描述 (Caption)
+        """
+        image_base64 = self._image_to_base64(image_path)
+        prompt = custom_prompt or self.config.get("models.api.prompts.caption", "Describe this image in detail. Be objective and concise.")
+        response_text = self._call_multimodal_api(prompt, image_base64)
+        return response_text.strip()
+
+    def predict_vqa(self, image_path: str, question: str, custom_prompt: str = None) -> str:
+        """
+        利用大模型进行视觉问答对生成 (VQA)
+        """
+        image_base64 = self._image_to_base64(image_path)
+        base_prompt = custom_prompt or self.config.get("models.api.prompts.vqa", "Based on the image, answer this question: {question}")
+        prompt = base_prompt.format(question=question) if "{question}" in base_prompt else f"{base_prompt} Question: {question}"
+        response_text = self._call_multimodal_api(prompt, image_base64)
+        return response_text.strip()
+
+    def predict_multi_classification(self, image_path: str, custom_prompt: str = None) -> List[str]:
+        """
+        利用大模型对图像提取多个匹配类别标签 (Multi-label classification)
+        """
+        image_base64 = self._image_to_base64(image_path)
+        prompt = custom_prompt or self.config.get("models.api.prompts.multi_classification", "Analyze the image and return a JSON list of all matching category labels. Format: [\"label1\", \"label2\"]")
+        response_text = self._call_multimodal_api(prompt, image_base64)
+        try:
+            cleaned_text = self._extract_json_block(response_text, is_array=True)
+            labels = json.loads(cleaned_text)
+            if isinstance(labels, list):
+                return [str(l).strip() for l in labels]
+            return []
+        except Exception as e:
+            print(f"Error parsing API multi classification response: {e}. Raw response: {response_text}")
             return []

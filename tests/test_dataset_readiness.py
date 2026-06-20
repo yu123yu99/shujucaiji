@@ -5,13 +5,13 @@ import uuid
 
 import pytest
 
-from src.trainer.dataset_readiness import DatasetReadinessService
+from src.integration.dataset_readiness import DatasetReadinessService
 
 
 class FakeConfig:
     def __init__(self, minimum_samples=3):
         self.values = {
-            "training.min_fine_tune_samples": minimum_samples,
+            "training_preparation.minimum_samples": minimum_samples,
         }
 
     def get(self, key, default=None):

@@ -50,15 +50,26 @@ test('crawler surfaces backend diagnostics to operators', async () => {
   assert.match(diagnosticsPanel, /crawler-diagnostics-panel/);
   assert.match(diagnosticsPanel, /robots_allowed/);
   assert.match(diagnosticsPanel, /browser_fallback_used/);
+  assert.match(diagnosticsPanel, /browser_probe/);
+  assert.match(diagnosticsPanel, /candidate_preview/);
+  assert.match(diagnosticsPanel, /dom_candidate_count/);
+  assert.match(diagnosticsPanel, /sniffed_media_count/);
+  assert.match(diagnosticsPanel, /resource_candidate_count/);
   assert.match(diagnosticsPanel, /source_count/);
   assert.match(diagnosticsPanel, /source_url_preview/);
   assert.match(diagnosticsPanel, /duplicate_content_count/);
   assert.match(diagnosticsPanel, /内容重复/);
   assert.match(diagnosticsPanel, /pages_visited/);
   assert.match(diagnosticsPanel, /访问页面/);
+  assert.match(diagnosticsPanel, /source_governance:\s*'来源授权检查'/);
+  assert.match(diagnosticsPanel, /applied_site_profile/);
+  assert.match(diagnosticsPanel, /自动应用站点规则/);
   assert.match(diagnosticsPanel, /diagnostics\.manifest_path/);
   assert.match(crawlerStyles, /\.crawler-diagnostics-panel/);
   assert.match(crawlerStyles, /\.crawler-diagnostics-grid/);
+  assert.match(crawlerStyles, /\.crawler-applied-profile/);
+  assert.match(crawlerStyles, /\.crawler-browser-probe/);
+  assert.match(crawlerStyles, /\.crawler-browser-probe-preview/);
   assert.match(crawlerStyles, /\.crawler-manifest-path/);
 });
 
@@ -72,8 +83,22 @@ test('crawler exposes request-level browser rendering options', async () => {
 
   assert.match(apiService, /async crawlImages\(url, crawlOptions = \{\}\)/);
   assert.match(apiService, /async crawlVideos\(url, crawlOptions = \{\}\)/);
+  assert.match(apiService, /async getCrawlerProfiles\(\)/);
+  assert.match(apiService, /\/config\/crawler-profiles/);
+  assert.match(apiService, /async getCrawlerCredentialProfiles\(\)/);
+  assert.match(apiService, /\/config\/crawler-credential-profiles/);
   assert.match(apiService, /JSON\.stringify\(\{ url, \.\.\.crawlOptions \}\)/);
 
+  assert.match(crawlerTab, /const \[crawlerProfiles, setCrawlerProfiles\] = useState\(\[\]\);/);
+  assert.match(crawlerTab, /const \[crawlSiteProfile, setCrawlSiteProfile\] = useState\(''\);/);
+  assert.match(crawlerTab, /const \[crawlerCredentialProfiles, setCrawlerCredentialProfiles\] = useState\(\[\]\);/);
+  assert.match(crawlerTab, /const \[crawlCredentialProfile, setCrawlCredentialProfile\] = useState\(''\);/);
+  assert.match(crawlerTab, /const \[crawlAuthorizationStatus, setCrawlAuthorizationStatus\] = useState\('unknown'\);/);
+  assert.match(crawlerTab, /const \[crawlIntendedUse, setCrawlIntendedUse\] = useState\('training_dataset'\);/);
+  assert.match(crawlerTab, /source_governance:\s*\{/);
+  assert.match(crawlerTab, /authorization_status:\s*crawlAuthorizationStatus/);
+  assert.match(crawlerTab, /intended_use:\s*crawlIntendedUse/);
+  assert.match(crawlerTab, /apiService\.getCrawlerProfiles\(\)/);
   assert.match(crawlerTab, /const \[crawlBrowserFallbackEnabled, setCrawlBrowserFallbackEnabled\] = useState\(false\);/);
   assert.match(crawlerTab, /const \[crawlBrowserScrollSteps, setCrawlBrowserScrollSteps\] = useState\(3\);/);
   assert.match(crawlerTab, /const \[crawlPaginationEnabled, setCrawlPaginationEnabled\] = useState\(false\);/);
@@ -84,10 +109,24 @@ test('crawler exposes request-level browser rendering options', async () => {
   assert.match(crawlerTab, /pagination:\s*\{/);
   assert.match(crawlerTab, /enabled:\s*crawlPaginationEnabled/);
   assert.match(crawlerTab, /max_pages:\s*crawlPaginationMaxPages/);
+  assert.match(crawlerTab, /site_profile:\s*crawlSiteProfile \|\| undefined/);
+  assert.match(crawlerTab, /credential_profile:\s*crawlCredentialProfile \|\| undefined/);
   assert.match(crawlerTab, /apiService\.crawlImages\(url, crawlOptions\)/);
   assert.match(crawlerTab, /apiService\.crawlVideos\(url, crawlOptions\)/);
 
   assert.match(crawlerForm, /crawler-advanced-crawl-card/);
+  assert.match(crawlerForm, /crawlerProfiles/);
+  assert.match(crawlerForm, /crawlSiteProfile/);
+  assert.match(crawlerForm, /crawler-site-profile-select/);
+  assert.match(crawlerForm, /crawler-credential-profile-select/);
+  assert.match(crawlerForm, /crawlerCredentialProfiles/);
+  assert.match(crawlerForm, /crawlCredentialProfile/);
+  assert.match(crawlerForm, /crawler-source-governance-panel/);
+  assert.match(crawlerForm, /crawlAuthorizationStatus/);
+  assert.match(crawlerForm, /crawlIntendedUse/);
+  assert.match(crawlerForm, /const crawlTrainingAuthorizationBlocked = crawlIntendedUse === 'training_dataset' && crawlAuthorizationStatus === 'unknown';/);
+  assert.match(crawlerForm, /disabled=\{loading \|\| crawlTrainingAuthorizationBlocked\}/);
+  assert.match(crawlerForm, /先确认授权/);
   assert.match(crawlerForm, /crawlBrowserFallbackEnabled/);
   assert.match(crawlerForm, /setCrawlBrowserFallbackEnabled/);
   assert.match(crawlerForm, /crawlBrowserScrollSteps/);
@@ -96,6 +135,418 @@ test('crawler exposes request-level browser rendering options', async () => {
   assert.match(crawlerForm, /crawler-pagination-options/);
   assert.match(crawlerStyles, /\.crawler-advanced-crawl-card/);
   assert.match(crawlerStyles, /\.crawler-pagination-options/);
+  assert.match(crawlerStyles, /\.crawler-governance-warning/);
+});
+
+test('crawler registers collected media into a selected asset workspace', async () => {
+  const [crawlerTab, crawlerForm, diagnosticsPanel, crawlerStyles] = await Promise.all([
+    readSource('src/components/CrawlerTab.jsx'),
+    readSource('src/components/CrawlerForm.jsx'),
+    readSource('src/components/CrawlerDiagnosticsPanel.jsx'),
+    readSource('src/components/CrawlerTab.css')
+  ]);
+
+  assert.match(crawlerTab, /const \[assetWorkspaces, setAssetWorkspaces\] = useState\(\[\]\);/);
+  assert.match(crawlerTab, /const \[crawlWorkspaceId, setCrawlWorkspaceId\] = useState\(''\);/);
+  assert.match(crawlerTab, /apiService\.getAssetWorkspaces\(\{ status: 'active' \}\)/);
+  assert.match(crawlerTab, /workspace_id:\s*crawlWorkspaceId \|\| undefined/);
+  assert.match(crawlerTab, /setCrawlWorkspaceId\(options\.workspace_id \|\| ''\)/);
+  assert.match(crawlerTab, /assetWorkspaces=\{assetWorkspaces\}/);
+  assert.match(crawlerTab, /crawlWorkspaceId=\{crawlWorkspaceId\}/);
+  assert.match(crawlerTab, /setCrawlWorkspaceId=\{setCrawlWorkspaceId\}/);
+  assert.match(crawlerTab, /asset_catalog:\s*response\?\.asset_catalog/);
+  assert.match(crawlerTab, /通用资产目录登记/);
+
+  assert.match(crawlerForm, /assetWorkspaces = \[\]/);
+  assert.match(crawlerForm, /crawlWorkspaceId = ''/);
+  assert.match(crawlerForm, /crawler-workspace-select/);
+  assert.match(crawlerForm, /采集数据工作空间/);
+  assert.match(crawlerForm, /统一资产池/);
+
+  assert.match(diagnosticsPanel, /diagnostics\.asset_catalog/);
+  assert.match(diagnosticsPanel, /通用资产登记/);
+  assert.match(diagnosticsPanel, /工作空间/);
+  assert.match(crawlerStyles, /\.crawler-workspace-select/);
+  assert.match(crawlerStyles, /\.crawler-asset-catalog-summary/);
+});
+
+test('crawler manages encrypted database sessions without exposing raw secrets', async () => {
+  const [crawlerTab, crawlerForm, sessionManager, apiService] = await Promise.all([
+    readSource('src/components/CrawlerTab.jsx'),
+    readSource('src/components/CrawlerForm.jsx'),
+    readSource('src/components/CrawlerSessionManager.jsx'),
+    readSource('src/services/api.js')
+  ]);
+
+  assert.match(apiService, /getCrawlerSessions/);
+  assert.match(apiService, /importCrawlerSession/);
+  assert.match(apiService, /startInteractiveCrawlerSession/);
+  assert.match(apiService, /captureInteractiveCrawlerSession/);
+  assert.match(apiService, /verifyCrawlerSession/);
+  assert.match(apiService, /\/crawler-sessions/);
+  assert.match(crawlerTab, /crawlerSessionProfiles/);
+  assert.match(crawlerTab, /crawlSessionProfile/);
+  assert.match(crawlerTab, /session_profile:\s*crawlSessionProfile/);
+  assert.match(crawlerForm, /CrawlerSessionManager/);
+  assert.match(sessionManager, /storage_state/);
+  assert.match(sessionManager, /打开登录浏览器/);
+  assert.match(sessionManager, /保存当前会话/);
+  assert.doesNotMatch(sessionManager, /Cookie\s*[:=]|access_token\s*[:=]/);
+});
+
+test('crawler preflight recommends settings before downloading assets', async () => {
+  const [apiService, crawlerTab, crawlerForm, crawlerStyles] = await Promise.all([
+    readSource('src/services/api.js'),
+    readSource('src/components/CrawlerTab.jsx'),
+    readSource('src/components/CrawlerForm.jsx'),
+    readSource('src/components/CrawlerTab.css')
+  ]);
+
+  assert.match(apiService, /async preflightCrawl\(url, crawlOptions = \{\}\)/);
+  assert.match(apiService, /\/crawl-preflight/);
+  assert.match(apiService, /async saveCrawlerSiteProfile\(payload\)/);
+  assert.match(apiService, /\/crawler-site-profiles/);
+  assert.match(crawlerTab, /const \[crawlPreflight, setCrawlPreflight\] = useState\(null\);/);
+  assert.match(crawlerTab, /const \[preflightLoading, setPreflightLoading\] = useState\(false\);/);
+  assert.match(crawlerTab, /const \[crawlMediaFilters, setCrawlMediaFilters\] = useState\(null\);/);
+  assert.match(crawlerTab, /crawlDiagnostics=\{crawlDiagnostics\}/);
+  assert.match(crawlerTab, /const buildCrawlOptions = useCallback/);
+  assert.match(crawlerTab, /media_filters:\s*crawlMediaFilters \|\| undefined/);
+  assert.match(crawlerTab, /apiService\.preflightCrawl\(url, \{/);
+  assert.match(crawlerTab, /media_type:\s*crawlMode/);
+  assert.match(crawlerTab, /applyPreflightRecommendation/);
+  assert.match(crawlerTab, /savePreflightAsSiteProfile/);
+  assert.match(crawlerTab, /apiService\.saveCrawlerSiteProfile/);
+  assert.match(crawlerTab, /const sourceUrl = new URL\(url\);/);
+  assert.match(crawlerTab, /domain:\s*sourceUrl\.hostname/);
+  assert.match(crawlerTab, /source_page_url:\s*url/);
+  assert.match(crawlerTab, /preflight_summary:\s*\{/);
+  assert.match(crawlerTab, /countMediaFilterEntries\(options\.media_filters\)/);
+  assert.match(crawlerTab, /setCrawlSiteProfile\(saved\.id \|\| profileId\)/);
+  assert.match(crawlerTab, /setCrawlBrowserFallbackEnabled/);
+  assert.match(crawlerTab, /setCrawlPaginationEnabled/);
+  assert.match(crawlerTab, /setCrawlMediaFilters\(options\.media_filters\)/);
+  assert.match(crawlerForm, /crawler-preflight-panel/);
+  assert.match(crawlerForm, /crawlDiagnostics = null/);
+  assert.match(crawlerForm, /const crawlNeedsSiteRecovery = Boolean/);
+  assert.match(crawlerForm, /crawler-site-recovery-panel/);
+  assert.match(crawlerForm, /诊断到未抓到可用媒体/);
+  assert.match(crawlerForm, /handlePreflight/);
+  assert.match(crawlerForm, /crawlPreflight\?\.candidates\?\.\[crawlMode\]/);
+  assert.match(crawlerForm, /候选资源预览/);
+  assert.match(crawlerForm, /crawler-preflight-candidate-row/);
+  assert.match(crawlerForm, /建议过滤规则/);
+  assert.match(crawlerForm, /recommendedMediaFilters/);
+  assert.match(crawlerForm, /应用预检建议参数/);
+  assert.match(crawlerForm, /保存为站点策略/);
+  assert.match(crawlerForm, /savePreflightAsSiteProfile/);
+  assert.match(crawlerStyles, /\.crawler-preflight-panel/);
+  assert.match(crawlerStyles, /\.crawler-site-recovery-panel/);
+  assert.match(crawlerStyles, /\.crawler-site-recovery-actions/);
+  assert.match(crawlerStyles, /\.crawler-preflight-metrics/);
+  assert.match(crawlerStyles, /\.crawler-preflight-recommendations/);
+  assert.match(crawlerStyles, /\.crawler-preflight-candidates/);
+  assert.match(crawlerStyles, /\.crawler-preflight-candidate-row/);
+  assert.match(crawlerStyles, /\.crawler-media-filter-summary/);
+  assert.match(crawlerStyles, /\.crawler-media-filter-grid/);
+  assert.match(crawlerStyles, /\.crawler-preflight-actions/);
+  assert.match(crawlerStyles, /\.crawler-preflight-save/);
+});
+
+test('crawler applies saved site profiles to current crawl controls', async () => {
+  const [apiService, crawlerTab, crawlerForm, crawlerStyles] = await Promise.all([
+    readSource('src/services/api.js'),
+    readSource('src/components/CrawlerTab.jsx'),
+    readSource('src/components/CrawlerForm.jsx'),
+    readSource('src/components/CrawlerTab.css')
+  ]);
+
+  assert.match(apiService, /async getCrawlerSiteProfiles\(options = \{\}\)/);
+  assert.match(apiService, /\/crawler-site-profiles\$\{buildQueryString\(options\)\}/);
+  assert.match(apiService, /async updateCrawlerSiteProfile\(profileId, payload\)/);
+  assert.match(apiService, /method:\s*'PATCH'/);
+  assert.match(apiService, /async deleteCrawlerSiteProfile\(profileId\)/);
+  assert.match(apiService, /method:\s*'DELETE'/);
+  assert.match(crawlerTab, /const \[crawlerSiteProfiles, setCrawlerSiteProfiles\] = useState\(\[\]\);/);
+  assert.match(crawlerTab, /apiService\.getCrawlerSiteProfiles\(\{ include_disabled: true \}\)/);
+  assert.match(crawlerTab, /setCrawlerSiteProfiles/);
+  assert.match(crawlerTab, /handleToggleCrawlerSiteProfile/);
+  assert.match(crawlerTab, /apiService\.updateCrawlerSiteProfile/);
+  assert.match(crawlerTab, /handleDeleteCrawlerSiteProfile/);
+  assert.match(crawlerTab, /apiService\.deleteCrawlerSiteProfile/);
+  assert.match(crawlerTab, /const applyCrawlerSiteProfile = useCallback/);
+  assert.match(crawlerTab, /crawlerProfiles\.find\(\(profile\) => profile\.id === profileId\)/);
+  assert.match(crawlerTab, /setCrawlBrowserFallbackEnabled\(!!profile\.browser_fallback\?\.enabled\)/);
+  assert.match(crawlerTab, /setCrawlBrowserScrollSteps\(Number\(profile\.browser_fallback\?\.scroll_steps \|\| 3\)\)/);
+  assert.match(crawlerTab, /setCrawlBrowserAutoInteract\(profile\.browser_fallback\?\.auto_interact !== false\)/);
+  assert.match(crawlerTab, /setCrawlBrowserSniffEnabled\(profile\.browser_fallback\?\.response_sniff_enabled !== false\)/);
+  assert.match(crawlerTab, /setCrawlPaginationEnabled\(!!profile\.pagination\?\.enabled\)/);
+  assert.match(crawlerTab, /setCrawlPaginationMaxPages\(Number\(profile\.pagination\?\.max_pages \|\| 3\)\)/);
+  assert.match(crawlerTab, /setCrawlMediaFilters\(profile\.media_filters \|\| null\)/);
+  assert.match(crawlerTab, /if \(crawlSiteProfile\) \{/);
+  assert.match(crawlerTab, /applyCrawlerSiteProfile\(crawlSiteProfile\)/);
+  assert.match(crawlerForm, /crawlerSiteProfiles = \[\]/);
+  assert.match(crawlerForm, /crawler-site-profile-manager/);
+  assert.match(crawlerForm, /站点规则管理/);
+  assert.match(crawlerForm, /onToggleSiteProfile/);
+  assert.match(crawlerForm, /onDeleteSiteProfile/);
+  assert.match(crawlerForm, /profile\.preflight_summary/);
+  assert.match(crawlerForm, /profile\.source_page_url/);
+  assert.match(crawlerStyles, /\.crawler-site-profile-manager/);
+  assert.match(crawlerStyles, /\.crawler-site-profile-card/);
+  assert.match(crawlerStyles, /\.crawler-site-profile-actions/);
+});
+
+test('crawler exposes DOM selector overrides for site-specific extraction', async () => {
+  const [crawlerTab, crawlerForm, crawlerStyles] = await Promise.all([
+    readSource('src/components/CrawlerTab.jsx'),
+    readSource('src/components/CrawlerForm.jsx'),
+    readSource('src/components/CrawlerTab.css')
+  ]);
+
+  assert.match(crawlerTab, /function parseDomSelectors\(value\)/);
+  assert.match(crawlerTab, /const \[crawlDomSelectorsText, setCrawlDomSelectorsText\] = useState\(''\);/);
+  assert.match(crawlerTab, /dom_selectors:\s*parseDomSelectors\(crawlDomSelectorsText\)/);
+  assert.match(crawlerTab, /setCrawlDomSelectorsText\(\(profile\.dom_selectors \|\| \[\]\)\.join\('\\n'\)\)/);
+  assert.match(crawlerTab, /setCrawlDomSelectorsText\(\(options\.dom_selectors \|\| \[\]\)\.join\('\\n'\)\)/);
+  assert.match(crawlerTab, /crawlDomSelectorsText=\{crawlDomSelectorsText\}/);
+  assert.match(crawlerTab, /setCrawlDomSelectorsText=\{setCrawlDomSelectorsText\}/);
+
+  assert.match(crawlerForm, /crawler-dom-selector-panel/);
+  assert.match(crawlerForm, /crawlDomSelectorsText/);
+  assert.match(crawlerForm, /setCrawlDomSelectorsText/);
+  assert.match(crawlerForm, /textarea/);
+  assert.match(crawlerForm, /CSS 选择器/);
+  assert.match(crawlerStyles, /\.crawler-dom-selector-panel/);
+  assert.match(crawlerStyles, /\.crawler-dom-selector-input/);
+});
+
+test('crawler turns preflight output into an actionable site adaptation panel', async () => {
+  const [crawlerForm, crawlerStyles] = await Promise.all([
+    readSource('src/components/CrawlerForm.jsx'),
+    readSource('src/components/CrawlerTab.css')
+  ]);
+
+  assert.match(crawlerForm, /const preflightDomSelectors = preflightOptions\.dom_selectors \|\| \[\];/);
+  assert.match(crawlerForm, /const recommendedMediaFilterCount = recommendedMediaFilters/);
+  assert.match(crawlerForm, /const hasSiteAdaptationRecommendation = Boolean\(crawlPreflight\?\.recommended_options\)/);
+  assert.match(crawlerForm, /crawler-site-adaptation-panel/);
+  assert.match(crawlerForm, /crawler-site-adaptation-grid/);
+  assert.match(crawlerForm, /crawler-site-adaptation-selectors/);
+  assert.match(crawlerForm, /crawler-site-adaptation-apply/);
+  assert.match(crawlerForm, /onClick=\{applyPreflightRecommendation\}/);
+  assert.match(crawlerForm, /preflightDomSelectors\.join\(', '\)/);
+
+  assert.match(crawlerStyles, /\.crawler-site-adaptation-panel/);
+  assert.match(crawlerStyles, /\.crawler-site-adaptation-grid/);
+  assert.match(crawlerStyles, /\.crawler-site-adaptation-apply/);
+});
+
+test('crawler shows persisted crawl job history', async () => {
+  const [apiService, crawlerTab, crawlerForm, jobList, crawlerStyles] = await Promise.all([
+    readSource('src/services/api.js'),
+    readSource('src/components/CrawlerTab.jsx'),
+    readSource('src/components/CrawlerForm.jsx'),
+    readSource('src/components/CrawlerJobList.jsx'),
+    readSource('src/components/CrawlerTab.css')
+  ]);
+
+  assert.match(apiService, /async getCrawlJobs\(options = \{\}\)/);
+  assert.match(apiService, /\/crawl-jobs/);
+  assert.match(apiService, /async getCrawlJob\(jobId, options = \{\}\)/);
+  assert.match(apiService, /\/crawl-jobs\/\$\{encodeURIComponent\(jobId\)\}\$\{buildQueryString\(options\)\}/);
+  assert.match(apiService, /async getCrawlJobRetryRequest\(jobId\)/);
+  assert.match(apiService, /\/crawl-jobs\/\$\{encodeURIComponent\(jobId\)\}\/retry-request/);
+  assert.match(apiService, /async retryCrawlJob\(jobId\)/);
+  assert.match(apiService, /\/crawl-jobs\/\$\{encodeURIComponent\(jobId\)\}\/retry/);
+  assert.match(apiService, /async retryCrawlJobs\(jobIds\)/);
+  assert.match(apiService, /\/crawl-jobs\/retry-batch/);
+  assert.match(apiService, /JSON\.stringify\(\{ job_ids: jobIds \}\)/);
+  assert.match(apiService, /async createCrawlBatch\(payload\)/);
+  assert.match(apiService, /\/crawl-batch/);
+  assert.match(apiService, /async discoverCrawlLinks\(payload\)/);
+  assert.match(apiService, /\/crawl-discover/);
+  assert.match(apiService, /async executeCrawlJob\(jobId\)/);
+  assert.match(apiService, /\/crawl-jobs\/\$\{encodeURIComponent\(jobId\)\}\/execute/);
+  assert.match(apiService, /async cancelCrawlJob\(jobId\)/);
+  assert.match(apiService, /\/crawl-jobs\/\$\{encodeURIComponent\(jobId\)\}\/cancel/);
+  assert.match(apiService, /async executeNextCrawlJob\(options = \{\}\)/);
+  assert.match(apiService, /\/crawl-jobs\/execute-next/);
+  assert.match(apiService, /async executeQueuedCrawlJobs\(options = \{\}\)/);
+  assert.match(apiService, /\/crawl-jobs\/execute-queued/);
+  assert.match(apiService, /async startCrawlerQueueWorker\(options = \{\}\)/);
+  assert.match(apiService, /\/crawl-jobs\/queue-worker\/start/);
+  assert.match(apiService, /async getCrawlerQueueWorkerStatus\(\)/);
+  assert.match(apiService, /\/crawl-jobs\/queue-worker\/status/);
+  assert.match(apiService, /async stopCrawlerQueueWorker\(\)/);
+  assert.match(apiService, /\/crawl-jobs\/queue-worker\/stop/);
+  assert.match(crawlerTab, /import CrawlerJobList from '\.\/CrawlerJobList';/);
+  assert.match(crawlerTab, /const \[crawlJobs, setCrawlJobs\] = useState\(\[\]\);/);
+  assert.match(crawlerTab, /const \[crawlJobStatusFilter, setCrawlJobStatusFilter\] = useState\(''\);/);
+  assert.match(crawlerTab, /const \[selectedCrawlJob, setSelectedCrawlJob\] = useState\(null\);/);
+  assert.match(crawlerTab, /const \[crawlJobDetailLoading, setCrawlJobDetailLoading\] = useState\(false\);/);
+  assert.match(crawlerTab, /const \[queueWorkerStatus, setQueueWorkerStatus\] = useState\(null\);/);
+  assert.match(crawlerTab, /const \[queueWorkerLoading, setQueueWorkerLoading\] = useState\(false\);/);
+  assert.match(crawlerTab, /const \[crawlBatchUrls, setCrawlBatchUrls\] = useState\(''\);/);
+  assert.match(crawlerTab, /apiService\.getCrawlJobs\(\{ limit: 12, status: crawlJobStatusFilter \|\| undefined \}\)/);
+  assert.match(crawlerTab, /apiService\.getCrawlerQueueWorkerStatus\(\)/);
+  assert.match(crawlerTab, /handleCreateCrawlBatch/);
+  assert.match(crawlerTab, /apiService\.createCrawlBatch/);
+  assert.match(crawlerTab, /handleDiscoverCrawlLinks/);
+  assert.match(crawlerTab, /apiService\.discoverCrawlLinks/);
+  assert.match(crawlerTab, /handleExecuteCrawlJob/);
+  assert.match(crawlerTab, /apiService\.executeCrawlJob/);
+  assert.match(crawlerTab, /handleCancelCrawlJob/);
+  assert.match(crawlerTab, /apiService\.cancelCrawlJob/);
+  assert.match(crawlerTab, /handleExecuteNextCrawlJob/);
+  assert.match(crawlerTab, /apiService\.executeNextCrawlJob/);
+  assert.match(crawlerTab, /handleExecuteQueuedCrawlJobs/);
+  assert.match(crawlerTab, /apiService\.executeQueuedCrawlJobs/);
+  assert.match(crawlerTab, /handleStartCrawlerQueueWorker/);
+  assert.match(crawlerTab, /apiService\.startCrawlerQueueWorker/);
+  assert.match(crawlerTab, /handleStopCrawlerQueueWorker/);
+  assert.match(crawlerTab, /apiService\.stopCrawlerQueueWorker/);
+  assert.match(crawlerTab, /handleOpenCrawlJobDetail/);
+  assert.match(crawlerTab, /apiService\.getCrawlJob\(jobId, \{ include_retry: true \}\)/);
+  assert.match(crawlerTab, /handleCloseCrawlJobDetail/);
+  assert.match(crawlerTab, /restoreCrawlJobOptions/);
+  assert.match(crawlerTab, /apiService\.getCrawlJobRetryRequest\(jobId\)/);
+  assert.match(crawlerTab, /handleRetryCrawlJob/);
+  assert.match(crawlerTab, /apiService\.retryCrawlJob\(jobId\)/);
+  assert.match(crawlerTab, /handleRetryCrawlJobs/);
+  assert.match(crawlerTab, /apiService\.retryCrawlJobs\(jobIds\)/);
+  assert.match(crawlerTab, /setUrl\(retryRequest\.url \|\| ''\)/);
+  assert.match(crawlerTab, /setCrawlMediaFilters\(options\.media_filters \|\| null\)/);
+  assert.match(crawlerTab, /crawlBatchUrls=\{crawlBatchUrls\}/);
+  assert.match(crawlerTab, /handleCreateCrawlBatch=\{handleCreateCrawlBatch\}/);
+  assert.match(crawlerTab, /onExecuteJob=\{handleExecuteCrawlJob\}/);
+  assert.match(crawlerTab, /onCancelJob=\{handleCancelCrawlJob\}/);
+  assert.match(crawlerTab, /onExecuteNext=\{handleExecuteNextCrawlJob\}/);
+  assert.match(crawlerTab, /onExecuteQueue=\{handleExecuteQueuedCrawlJobs\}/);
+  assert.match(crawlerTab, /onStartWorker=\{handleStartCrawlerQueueWorker\}/);
+  assert.match(crawlerTab, /onStopWorker=\{handleStopCrawlerQueueWorker\}/);
+  assert.match(crawlerTab, /queueWorkerStatus=\{queueWorkerStatus\}/);
+  assert.match(crawlerTab, /statusFilter=\{crawlJobStatusFilter\}/);
+  assert.match(crawlerTab, /onStatusFilterChange=\{setCrawlJobStatusFilter\}/);
+  assert.match(crawlerTab, /selectedJob=\{selectedCrawlJob\}/);
+  assert.match(crawlerTab, /detailLoading=\{crawlJobDetailLoading\}/);
+  assert.match(crawlerTab, /onOpenJobDetail=\{handleOpenCrawlJobDetail\}/);
+  assert.match(crawlerTab, /onCloseJobDetail=\{handleCloseCrawlJobDetail\}/);
+  assert.match(crawlerTab, /onRestoreJob=\{restoreCrawlJobOptions\}/);
+  assert.match(crawlerTab, /onRetryJob=\{handleRetryCrawlJob\}/);
+  assert.match(crawlerTab, /onRetryJobs=\{handleRetryCrawlJobs\}/);
+  assert.match(crawlerTab, /<CrawlerJobList/);
+  assert.match(crawlerForm, /crawler-batch-panel/);
+  assert.match(crawlerForm, /handleCreateCrawlBatch/);
+  assert.match(crawlerForm, /handleDiscoverCrawlLinks/);
+  assert.match(crawlerForm, /crawlBatchUrls/);
+  assert.match(crawlerForm, /发现同站链接/);
+  assert.match(crawlerForm, /setCrawlBatchUrls/);
+  assert.match(crawlerStyles, /\.crawler-discover-button/);
+  assert.match(jobList, /crawler-job-panel/);
+  assert.match(jobList, /STATUS_LABELS/);
+  assert.match(jobList, /queued:\s*'排队中'/);
+  assert.match(jobList, /canceled:\s*'已取消'/);
+  assert.match(jobList, /status === 'queued'/);
+  assert.match(jobList, /status === 'canceled'/);
+  assert.match(jobList, /onExecuteJob/);
+  assert.match(jobList, /onCancelJob/);
+  assert.match(jobList, /onExecuteNext/);
+  assert.match(jobList, /onExecuteQueue/);
+  assert.match(jobList, /onStartWorker/);
+  assert.match(jobList, /onStopWorker/);
+  assert.match(jobList, /queueWorkerStatus/);
+  assert.match(jobList, /statusFilter = ''/);
+  assert.match(jobList, /selectedJob = null/);
+  assert.match(jobList, /detailLoading = false/);
+  assert.match(jobList, /onStatusFilterChange = \(\) => \{\}/);
+  assert.match(jobList, /onOpenJobDetail = \(\) => \{\}/);
+  assert.match(jobList, /onCloseJobDetail = \(\) => \{\}/);
+  assert.match(jobList, /JOB_STATUS_FILTERS/);
+  assert.match(jobList, /crawler-job-filter-select/);
+  assert.match(jobList, /crawler-job-summary-grid/);
+  assert.match(jobList, /jobStats/);
+  assert.match(jobList, /failedJobs/);
+  assert.match(jobList, /crawler-job-failure-panel/);
+  assert.match(jobList, /crawler-job-detail-button/);
+  assert.match(jobList, /crawler-job-detail-backdrop/);
+  assert.match(jobList, /crawler-job-detail-modal/);
+  assert.match(jobList, /crawler-job-detail-grid/);
+  assert.match(jobList, /crawler-job-detail-json/);
+  assert.match(jobList, /selectedJob\.request_options/);
+  assert.match(jobList, /selectedJob\.source_governance/);
+  assert.match(jobList, /selectedJob\.diagnostics/);
+  assert.match(jobList, /selectedJob\.retry_request/);
+  assert.match(jobList, /selectedJob\.manifest_path/);
+  assert.match(jobList, /onOpenJobDetail\(job\)/);
+  assert.match(jobList, /job\.diagnostics/);
+  assert.match(jobList, /queueWorkerStatus\?\.last_error/);
+  assert.match(jobList, /crawler-job-execute/);
+  assert.match(jobList, /crawler-job-cancel/);
+  assert.match(jobList, /crawler-job-execute-next/);
+  assert.match(jobList, /crawler-job-execute-queue/);
+  assert.match(jobList, /crawler-job-worker-start/);
+  assert.match(jobList, /crawler-job-worker-stop/);
+  assert.match(jobList, /crawler-job-worker-status/);
+  assert.match(jobList, /saved_count/);
+  assert.match(jobList, /imported_count/);
+  assert.match(jobList, /attempt_count/);
+  assert.match(jobList, /max_attempts/);
+  assert.match(jobList, /next_attempt_at/);
+  assert.match(jobList, /尝试/);
+  assert.match(jobList, /下次重试/);
+  assert.match(jobList, /onRestoreJob/);
+  assert.match(jobList, /onRetryJob/);
+  assert.match(jobList, /onRetryJobs/);
+  assert.match(jobList, /selectedRetryJobIds/);
+  assert.match(jobList, /toggleRetrySelection/);
+  assert.match(jobList, /crawler-job-select/);
+  assert.match(jobList, /crawler-job-bulk-retry/);
+  assert.match(jobList, /重新入队选中项/);
+  assert.match(jobList, /RETRYABLE_JOB_STATUSES/);
+  assert.match(jobList, /RETRYABLE_JOB_STATUSES\.has\(job\.status\)/);
+  assert.match(jobList, /RETRYABLE_JOB_STATUSES\.has\(selectedJob\.status\)/);
+  assert.match(jobList, /重新入队/);
+  assert.match(jobList, /恢复参数/);
+  assert.match(jobList, /取消任务/);
+  assert.match(jobList, /crawler-job-retry/);
+  assert.match(crawlerStyles, /\.crawler-job-panel/);
+  assert.match(crawlerStyles, /\.crawler-job-card/);
+  assert.match(crawlerStyles, /\.crawler-job-card\.is-queued/);
+  assert.match(crawlerStyles, /\.crawler-job-card\.is-canceled/);
+  assert.match(crawlerStyles, /\.crawler-batch-panel/);
+  assert.match(crawlerStyles, /\.crawler-job-execute/);
+  assert.match(crawlerStyles, /\.crawler-job-cancel/);
+  assert.match(crawlerStyles, /\.crawler-job-execute-next/);
+  assert.match(crawlerStyles, /\.crawler-job-execute-queue/);
+  assert.match(crawlerStyles, /\.crawler-job-worker-start/);
+  assert.match(crawlerStyles, /\.crawler-job-worker-stop/);
+  assert.match(crawlerStyles, /\.crawler-job-worker-status/);
+  assert.match(crawlerStyles, /\.crawler-job-filter-select/);
+  assert.match(crawlerStyles, /\.crawler-job-summary-grid/);
+  assert.match(crawlerStyles, /\.crawler-job-failure-panel/);
+  assert.match(crawlerStyles, /\.crawler-job-detail-button/);
+  assert.match(crawlerStyles, /\.crawler-job-detail-backdrop/);
+  assert.match(crawlerStyles, /\.crawler-job-detail-modal/);
+  assert.match(crawlerStyles, /\.crawler-job-detail-grid/);
+  assert.match(crawlerStyles, /\.crawler-job-detail-json/);
+  assert.match(crawlerStyles, /\.crawler-job-retry/);
+});
+
+test('crawler mobile layout expands task history instead of trapping it in an inner scroller', async () => {
+  const [appStyles, crawlerStyles] = await Promise.all([
+    readSource('src/App.css'),
+    readSource('src/components/CrawlerTab.css')
+  ]);
+
+  assert.match(
+    appStyles,
+    /@media screen and \(max-width: 768px\)[\s\S]*?\.crawler-container[\s\S]*?height:\s*auto;[\s\S]*?overflow:\s*visible;/
+  );
+  assert.match(
+    crawlerStyles,
+    /@media screen and \(max-width: 768px\)[\s\S]*?\.crawler-left-column[\s\S]*?overflow-y:\s*visible;/
+  );
 });
 
 test('components do not bypass the shared API client', async () => {
@@ -118,13 +569,280 @@ test('browser model asset URL uses the allowlisted backend route', async () => {
 });
 
 test('operational dashboards never invent fallback metrics', async () => {
-  const [activeLearning, celeryRuns] = await Promise.all([
-    readSource('src/components/ActiveLearningDashboard.jsx'),
-    readSource('src/components/CeleryRunsMonitorHUD.jsx')
-  ]);
+  const activeLearning = await readSource('src/components/ActiveLearningDashboard.jsx');
 
   assert.doesNotMatch(activeLearning, /Math\.random/);
-  assert.doesNotMatch(celeryRuns, /Math\.random|mockMetrics/);
+});
+
+test('dashboard surfaces workspace lifecycle summary from backend', async () => {
+  const [apiService, dashboardTab, styles] = await Promise.all([
+    readSource('src/services/api.js'),
+    readSource('src/components/DashboardTab.jsx'),
+    readSource('src/App.css')
+  ]);
+
+  assert.match(apiService, /getWorkspaceLifecycleSummary/);
+  assert.match(apiService, /\/integration\/workspace-lifecycle\/summary/);
+  assert.match(dashboardTab, /const \[workspaceLifecycle, setWorkspaceLifecycle\] = useState\(null\);/);
+  assert.match(dashboardTab, /apiService\.getWorkspaceLifecycleSummary\(\)/);
+    assert.match(dashboardTab, /workspaceLifecycleResult/);
+    assert.match(dashboardTab, /dashboard-lifecycle-panel/);
+    assert.match(dashboardTab, /dashboard-lifecycle-stage-grid/);
+    assert.match(dashboardTab, /data_quality: '数据质量'/);
+    assert.match(dashboardTab, /repair_missing_files: '修复缺失文件'/);
+    assert.match(dashboardTab, /missing_file_count/);
+    assert.match(dashboardTab, /handoff_training_package|collect_data/);
+    assert.doesNotMatch(dashboardTab, /start_training:\s*'启动训练'/);
+  assert.match(styles, /\.dashboard-lifecycle-panel/);
+  assert.match(styles, /\.dashboard-lifecycle-stage-grid/);
+});
+
+test('dashboard background refresh keeps the asset workbench mounted', async () => {
+  const dashboardTab = await readSource('src/components/DashboardTab.jsx');
+
+  assert.match(dashboardTab, /const \[hasLoadedOnce, setHasLoadedOnce\] = useState\(false\);/);
+  assert.match(dashboardTab, /setHasLoadedOnce\(true\);/);
+  assert.match(dashboardTab, /if \(loading && !hasLoadedOnce\)/);
+  assert.doesNotMatch(dashboardTab, /if \(loading && stats\.totalImages === 0\)/);
+});
+
+test('dashboard renders backend-driven workflow progress for the platform chain', async () => {
+  const [dashboardTab, styles] = await Promise.all([
+    readSource('src/components/DashboardTab.jsx'),
+    readSource('src/App.css')
+  ]);
+
+  assert.match(dashboardTab, /const workflowProgress = workspaceLifecycle\?\.workflow_progress/);
+  assert.match(dashboardTab, /dashboard-workflow-progress/);
+  assert.match(dashboardTab, /workflowProgress\?\.completion_percent/);
+  assert.match(dashboardTab, /workflowProgress\?\.current_stage_label/);
+  assert.match(dashboardTab, /workflowProgressStages\.map/);
+  assert.match(dashboardTab, /stage\.label/);
+  assert.match(dashboardTab, /stage\.locked_by_prior_stage/);
+  assert.match(dashboardTab, /stage\.intrinsic_complete/);
+  assert.doesNotMatch(dashboardTab, /start_training|fineTune/);
+  assert.match(styles, /\.dashboard-workflow-progress/);
+  assert.match(styles, /\.dashboard-workflow-step\.is-current/);
+  assert.match(styles, /\.dashboard-workflow-step\.is-locked/);
+});
+
+test('dashboard workflow CTA prefers workflow progress next action over legacy lifecycle actions', async () => {
+  const dashboardTab = await readSource('src/components/DashboardTab.jsx');
+
+  assert.match(
+    dashboardTab,
+    /const workflowProgressNextAction = workflowProgress\?\.next_action;/
+  );
+  assert.match(
+    dashboardTab,
+    /const lifecycleNextAction = workflowProgressNextAction \|\| safeArray\(workspaceLifecycle\?\.next_actions\)\[0\];/
+  );
+});
+
+test('dashboard surfaces generic training preparation summary from backend', async () => {
+  const [apiService, dashboardTab, styles] = await Promise.all([
+    readSource('src/services/api.js'),
+    readSource('src/components/DashboardTab.jsx'),
+    readSource('src/App.css')
+  ]);
+
+  assert.match(apiService, /getTrainingPreparationSummary/);
+  assert.match(apiService, /\/integration\/training-preparation\/summary/);
+  assert.match(apiService, /refreshTrainingPreparationSummary/);
+  assert.match(apiService, /\/integration\/training-preparation\/summary\/refresh/);
+  assert.match(dashboardTab, /const \[trainingPreparation, setTrainingPreparation\] = useState\(null\);/);
+  assert.match(dashboardTab, /const \[trainingPreparationRefreshing, setTrainingPreparationRefreshing\] = useState\(false\);/);
+  assert.match(dashboardTab, /apiService\.getTrainingPreparationSummary\(\)/);
+  assert.match(dashboardTab, /handleRefreshTrainingPreparation/);
+  assert.match(dashboardTab, /apiService\.refreshTrainingPreparationSummary\(\)/);
+  assert.match(dashboardTab, /trainingPreparationResult/);
+  assert.match(dashboardTab, /dashboard-training-prep-panel/);
+  assert.match(dashboardTab, /dashboard-training-prep-grid/);
+  assert.match(dashboardTab, /dashboard-training-prep-meta/);
+  assert.match(dashboardTab, /snapshot\?\.cache_hit/);
+  assert.match(dashboardTab, /snapshot\?\.generated_at/);
+  assert.match(dashboardTab, /TRAINING_PREPARATION_STALE_REASON_LABELS/);
+  assert.match(dashboardTab, /source_changed: '数据或配置已更新'/);
+  assert.match(dashboardTab, /ttl_expired: '快照已过期'/);
+  assert.match(dashboardTab, /snapshot\?\.stale_reasons/);
+  assert.match(dashboardTab, /dashboard-training-prep-refresh-reasons/);
+  assert.match(dashboardTab, /recommended\?\.task_type/);
+  assert.match(dashboardTab, /recommended\?\.export_format/);
+  assert.match(dashboardTab, /current_dataset_ready/);
+  assert.match(dashboardTab, /create_dataset_version|handoff_training_package/);
+  assert.doesNotMatch(dashboardTab, /start_training:\s*'启动训练'/);
+  assert.match(styles, /\.dashboard-training-prep-panel/);
+  assert.match(styles, /\.dashboard-training-prep-grid/);
+  assert.match(styles, /\.dashboard-training-prep-meta/);
+  assert.match(styles, /\.dashboard-training-prep-refresh/);
+});
+
+test('dashboard registers modality-neutral assets from configured capabilities', async () => {
+  const [apiService, dashboardTab, assetPanel, workbench, jobQueue, styles] = await Promise.all([
+    readSource('src/services/api.js'),
+    readSource('src/components/DashboardTab.jsx'),
+    readSource('src/components/AssetCatalogPanel.jsx'),
+    readSource('src/components/GenericAssetWorkbench.jsx'),
+    readSource('src/components/GenericAssetJobQueue.jsx'),
+    readSource('src/App.css')
+  ]);
+
+  assert.match(apiService, /getAssetCapabilities/);
+  assert.match(apiService, /\/assets\/capabilities/);
+  assert.match(apiService, /registerAsset/);
+  assert.match(apiService, /getAssets/);
+  assert.match(apiService, /getAssetWorkspaces/);
+  assert.match(apiService, /createAssetWorkspace/);
+  assert.match(apiService, /\/assets\/workspaces/);
+  assert.match(apiService, /getAssetAnnotations/);
+  assert.match(apiService, /addAssetAnnotation/);
+  assert.match(apiService, /updateAssetStatus/);
+  assert.match(apiService, /createAssetDerivation/);
+  assert.match(apiService, /getAssetLineage/);
+  assert.match(apiService, /createAssetProcessingJob/);
+  assert.match(apiService, /getAssetProcessingJobs/);
+  assert.match(apiService, /getAssetProcessingJobEvents/);
+  assert.match(apiService, /\/assets\/processing-jobs\/\$\{encodeURIComponent\(jobId\)\}\/events/);
+  assert.match(apiService, /getAssetProcessingJobSummary/);
+  assert.match(apiService, /\/assets\/processing-jobs\/summary/);
+  assert.match(apiService, /async getAssetProcessingJobSummary\(options = \{\}\)/);
+  assert.match(apiService, /\/assets\/processing-jobs\/summary\$\{buildQueryString\(options\)\}/);
+  assert.match(apiService, /heartbeatAssetProcessingJob/);
+  assert.match(apiService, /getProcessingOperators/);
+  assert.match(apiService, /getProcessingWorkers/);
+  assert.match(apiService, /method:\s*'POST'/);
+  assert.match(dashboardTab, /import AssetCatalogPanel from '\.\/AssetCatalogPanel';/);
+  assert.match(dashboardTab, /<AssetCatalogPanel/);
+  assert.match(dashboardTab, /onRegistered=\{loadDashboardData\}/);
+  assert.match(assetPanel, /apiService\.getAssetCapabilities\(\)/);
+  assert.match(assetPanel, /apiService\.getAssetWorkspaces\(\)/);
+  assert.match(assetPanel, /apiService\.createAssetWorkspace/);
+  assert.match(assetPanel, /apiService\.registerAsset/);
+  assert.match(assetPanel, /selectedWorkspaceId/);
+  assert.match(assetPanel, /workspace_id:\s*selectedWorkspaceId/);
+  assert.match(assetPanel, /capabilities\?\.supported_modalities/);
+  assert.match(assetPanel, /supportedModalities\.map/);
+  assert.match(assetPanel, /capabilities\?\.supported_source_types/);
+  assert.match(assetPanel, /supportedSourceTypes\.map/);
+  assert.match(assetPanel, /asset-catalog-registration-form/);
+  assert.match(assetPanel, /asset-local-upload-form/);
+  assert.match(assetPanel, /apiService\.uploadAsset/);
+  assert.match(assetPanel, /capabilities\?\.upload\?\.allowed_extensions_by_modality/);
+  assert.match(assetPanel, /key=\{localUploadModality\}/);
+  assert.match(apiService, /async uploadAsset\(file,\s*modality,\s*workspaceId = '',\s*onProgress = \(\) => \{\}\)/);
+  assert.match(apiService, /workspace_id:\s*options\.workspaceId \|\| undefined/);
+  assert.match(assetPanel, /asset-workspace-selector/);
+  assert.match(assetPanel, /<GenericAssetWorkbench/);
+  assert.match(workbench, /apiService\.getAssets/);
+  assert.match(workbench, /workspaceId/);
+  assert.match(workbench, /workspace_id:\s*workspaceId/);
+  assert.match(workbench, /apiService\.getAssetAnnotations/);
+  assert.match(workbench, /apiService\.addAssetAnnotation/);
+  assert.match(workbench, /apiService\.updateAssetStatus/);
+  assert.match(workbench, /apiService\.createAssetDerivation/);
+  assert.match(workbench, /apiService\.getAssetLineage/);
+  assert.match(workbench, /<GenericAssetJobQueue/);
+  assert.match(workbench, /workspaceId=\{workspaceId\}/);
+  assert.match(jobQueue, /max_attempts/);
+  assert.match(jobQueue, /attempt_count/);
+  assert.match(jobQueue, /lease_expires_at/);
+  assert.match(jobQueue, /getProcessingOperators/);
+  assert.match(jobQueue, /selectedModality/);
+  assert.match(jobQueue, /workspaceId/);
+  assert.match(jobQueue, /buildOperatorParameterDefaults/);
+  assert.match(jobQueue, /parameter_schema/);
+  assert.match(jobQueue, /ProcessingWorkerStatusPanel/);
+  assert.match(jobQueue, /ProcessingJobSummaryPanel/);
+  assert.match(jobQueue, /workspaceId=\{workspaceId\}/);
+  assert.match(jobQueue, /ProcessingJobEventTimeline/);
+  assert.match(workbench, /selectedModality=\{selectedModality\}/);
+  const workerPanel = await readSource('src/components/ProcessingWorkerStatusPanel.jsx');
+  assert.match(workerPanel, /getProcessingWorkers/);
+  assert.match(workerPanel, /online_count/);
+  assert.match(workerPanel, /offline_count/);
+  const jobSummaryPanel = await readSource('src/components/ProcessingJobSummaryPanel.jsx');
+  assert.match(jobSummaryPanel, /getAssetProcessingJobSummary/);
+  assert.match(jobSummaryPanel, /workspaceId = ''/);
+  assert.match(jobSummaryPanel, /workspace_id:\s*workspaceId/);
+  assert.match(jobSummaryPanel, /coverage_gaps/);
+  assert.match(jobSummaryPanel, /stale_running_count/);
+  assert.match(jobSummaryPanel, /oldest_queued_age_seconds/);
+  const eventTimeline = await readSource('src/components/ProcessingJobEventTimeline.jsx');
+  assert.match(eventTimeline, /getAssetProcessingJobEvents/);
+  assert.match(eventTimeline, /event_type/);
+  assert.match(eventTimeline, /details/);
+  assert.match(styles, /\.processing-worker-status-panel/);
+  assert.match(styles, /\.processing-job-summary-panel/);
+  assert.match(styles, /\.processing-job-event-timeline/);
+  assert.match(workbench, /generic-asset-annotation-form/);
+  assert.match(workbench, /generic-asset-derivation-form/);
+  assert.doesNotMatch(assetPanel, /<option value="audio">|<option value="pointcloud">/);
+  assert.match(styles, /\.asset-catalog-panel/);
+  assert.match(styles, /\.asset-catalog-registration-form/);
+  assert.match(styles, /\.asset-workspace-selector/);
+  assert.match(styles, /\.generic-asset-workbench/);
+  assert.match(styles, /\.generic-asset-job-queue/);
+});
+
+test('generic asset workbench offers config-driven annotation templates', async () => {
+  const workbench = await readSource('src/components/GenericAssetWorkbench.jsx');
+
+  assert.match(workbench, /annotation_templates/);
+  assert.match(workbench, /default_annotation_type_by_modality/);
+  assert.match(workbench, /annotationTemplates/);
+  assert.match(workbench, /selectedModality/);
+  assert.match(workbench, /payload_template/);
+  assert.match(workbench, /required_payload_fields/);
+  assert.match(workbench, /JSON\.stringify\(template\.payload_template/);
+  assert.match(workbench, /<select\s+name="annotation_type"/);
+  assert.match(workbench, /标注模板/);
+  assert.match(workbench, /必填字段/);
+});
+
+test('generic asset workbench exposes annotation quality and atomic batch annotation flow', async () => {
+  const [apiService, workbench, styles] = await Promise.all([
+    readSource('src/services/api.js'),
+    readSource('src/components/GenericAssetWorkbench.jsx'),
+    readSource('src/App.css')
+  ]);
+
+  assert.match(apiService, /getAssetAnnotationQuality/);
+  assert.match(apiService, /\/assets\/annotation-quality/);
+  assert.match(apiService, /addAssetAnnotationsBatch/);
+  assert.match(apiService, /\/assets\/annotations\/batch/);
+  assert.match(workbench, /qualityReport/);
+  assert.match(workbench, /selectedBatchAssetIds/);
+  assert.match(workbench, /apiService\.getAssetAnnotationQuality/);
+  assert.match(workbench, /apiService\.addAssetAnnotationsBatch/);
+  assert.match(workbench, /Promise\.all/);
+  assert.match(workbench, /标注质量门禁/);
+  assert.match(workbench, /批量保存标注/);
+  assert.match(workbench, /generic-asset-quality-panel/);
+  assert.match(workbench, /generic-asset-batch-toggle/);
+  assert.match(styles, /\.generic-asset-quality-panel/);
+  assert.match(styles, /\.generic-asset-batch-toolbar/);
+  assert.match(styles, /\.generic-asset-batch-toggle/);
+});
+
+test('dashboard exposes persisted storage integrity status and manual refresh', async () => {
+  const [apiService, dashboardTab, styles] = await Promise.all([
+    readSource('src/services/api.js'),
+    readSource('src/components/DashboardTab.jsx'),
+    readSource('src/App.css')
+  ]);
+
+  assert.match(apiService, /startStorageIntegrityScan/);
+  assert.match(apiService, /\/assets\/storage-integrity\/scans/);
+  assert.match(apiService, /getStorageIntegrityStatus/);
+  assert.match(apiService, /\/assets\/storage-integrity\/status/);
+  assert.match(dashboardTab, /storageIntegrityScanning/);
+  assert.match(dashboardTab, /handleStorageIntegrityScan/);
+  assert.match(dashboardTab, /apiService\.startStorageIntegrityScan\(\)/);
+  assert.match(dashboardTab, /snapshot_stale/);
+  assert.match(dashboardTab, /scan_progress_percent/);
+  assert.match(dashboardTab, /立即扫描|重新扫描/);
+  assert.match(styles, /\.dashboard-integrity-actions/);
+  assert.match(styles, /\.dashboard-integrity-progress/);
 });
 
 test('health panel uses the authenticated API client instead of EventSource', async () => {
@@ -177,7 +895,7 @@ test('websocket clients share the authenticated URL builder', async () => {
   assert.match(helper, /runtimeConfig\.apiBaseUrl/);
   assert.match(helper, /normalizedPath === '\/ws'/);
   assert.doesNotMatch(modelTab, /window\.location\.host/);
-  assert.match(modelTab, /createAuthenticatedWebSocket\('\/finetune\/status\/ws'\)/);
+  assert.doesNotMatch(modelTab, /createAuthenticatedWebSocket\('\/finetune\/status\/ws'\)/);
   assert.match(collaborationHook, /createAuthenticatedWebSocket\('\/ws'\)/);
   assert.match(lidarHook, /createAuthenticatedWebSocket\('\/ws'\)/);
 });
@@ -272,7 +990,7 @@ test('processed images are promoted to the selected labeling asset', async () =>
   assert.match(app, /status:\s*'unlabeled'/);
 });
 
-test('labeling and fine-tuning task copy is centralized for general platform use', async () => {
+test('labeling and training-preparation task copy is centralized for general platform use', async () => {
   const [taskConfig, labelerSidebar, labelerCanvas, labelerTab, modelTab] = await Promise.all([
     readSource('src/config/annotationTasks.js'),
     readSource('src/components/LabelerSidebar.jsx'),
@@ -282,63 +1000,332 @@ test('labeling and fine-tuning task copy is centralized for general platform use
   ]);
 
   assert.match(taskConfig, /ANNOTATION_TASKS/);
-  assert.match(taskConfig, /supportsFineTune/);
+  assert.match(taskConfig, /supportsTrainingPrep/);
+  assert.match(taskConfig, /trainingPrepLabel/);
+  assert.match(taskConfig, /trainingPrepDescription/);
+  assert.doesNotMatch(taskConfig, /supportsFineTune|fineTuneLabel|fineTuneDescription/);
   assert.match(taskConfig, /sample_type/);
   assert.match(taskConfig, /object, defect/);
   assert.match(labelerSidebar, /ANNOTATION_TASKS\.map/);
   assert.match(labelerCanvas, /getAnnotationTaskConfig/);
   assert.match(labelerTab, /ANNOTATION_PROMPT_COPY/);
-  assert.match(modelTab, /FINE_TUNE_TASKS\.map/);
-  assert.match(modelTab, /selectedTaskConfig\.fineTuneDescription/);
+  assert.match(modelTab, /TRAINING_PREP_TASKS\.map/);
+  assert.match(modelTab, /selectedTaskConfig\.trainingPrepDescription/);
   assert.doesNotMatch(labelerSidebar, /placeholder="例如: cat"/);
   assert.doesNotMatch(labelerTab, /例如: dog, face/);
   assert.doesNotMatch(modelTab, /name:\s*'cat'|name:\s*'dog'|如: cat|猫 \(Cat\)|狗 \(Dog\)/);
 });
 
-test('fine-tuning model defaults are centralized outside the model page', async () => {
-  const [presetConfig, modelTab, apiService] = await Promise.all([
-    readSource('src/config/modelTrainingPresets.js'),
+test('model workspace prepares training-data handoff without launching in-platform training', async () => {
+  const [modelTab, datasetVersionRegistry, apiService, styles] = await Promise.all([
     readSource('src/components/ModelTab.jsx'),
-    readSource('src/services/api.js')
-  ]);
-
-  assert.match(presetConfig, /FINE_TUNE_MODEL_PRESETS/);
-  assert.match(presetConfig, /mergeFineTuneModelPresets/);
-  assert.match(presetConfig, /defaultModelPath/);
-  assert.match(presetConfig, /backboneOptions/);
-  assert.match(apiService, /getModelRoles/);
-  assert.match(apiService, /\/config\/model-roles/);
-  assert.match(modelTab, /modelRoleStatus/);
-  assert.match(modelTab, /model-role-status/);
-  assert.match(modelTab, /模型角色配置不可用/);
-  assert.match(modelTab, /apiService\.getModelRoles/);
-  assert.match(modelTab, /mergeFineTuneModelPresets/);
-  assert.match(modelTab, /fineTunePresets\[taskType\]/);
-  assert.match(modelTab, /selectedFineTunePreset\.backboneOptions\.map/);
-  assert.match(modelTab, /const modelBadgeLabel = isONNX \? 'ONNX' : isDetectionFamily \? '检测' : 'PyTorch'/);
-  assert.doesNotMatch(presetConfig, /defaultModelPath:\s*'data\/models\//);
-  assert.doesNotMatch(modelTab, /data\/models\/yolov8n\.pt/);
-  assert.doesNotMatch(modelTab, /data\/models\/yolov8n-seg\.pt/);
-  assert.doesNotMatch(modelTab, /YOLOv8 Nano \(yolov8n\)/);
-  assert.doesNotMatch(modelTab, /YOLOv8n-seg/);
-  assert.doesNotMatch(modelTab, /endsWith\('\.pt'\)\s*\|\|\s*m\.filename\.includes\('yolo'\)/);
-});
-
-test('fine-tuning checks dataset readiness before dispatching a training task', async () => {
-  const [modelTab, apiService, styles] = await Promise.all([
-    readSource('src/components/ModelTab.jsx'),
+    readSource('src/components/DatasetVersionRegistry.jsx'),
     readSource('src/services/api.js'),
     readSource('src/components/ModelTab.css')
   ]);
+  const datasetVersionSurface = `${modelTab}\n${datasetVersionRegistry}`;
 
-  assert.match(apiService, /getFineTuneReadiness/);
-  assert.match(apiService, /\/finetune\/readiness/);
-  assert.match(modelTab, /apiService\.getFineTuneReadiness/);
+  assert.match(apiService, /getTrainingDataReadiness/);
+  assert.match(apiService, /\/integration\/training-preparation\/readiness/);
+  assert.doesNotMatch(apiService, /\/finetune\/readiness/);
+  assert.doesNotMatch(apiService, /async startFineTune/);
+  assert.doesNotMatch(apiService, /\/finetune`/);
+  assert.match(apiService, /dataset_version_id/);
+  assert.match(apiService, /async getDatasetVersions\(options = \{\}\)/);
+  assert.match(apiService, /\/integration\/dataset-versions/);
+  assert.match(apiService, /createDatasetVersionFromCurrentDataset/);
+  assert.match(apiService, /\/integration\/dataset-versions\/from-current-dataset/);
+  assert.match(apiService, /workspace_id:\s*workspaceId \|\| null/);
+  assert.match(apiService, /getDatasetVersionTrainingSummary/);
+  assert.match(apiService, /\/training-summary/);
+  assert.match(apiService, /getDatasetVersionLineageSummary/);
+  assert.match(apiService, /\/lineage-summary/);
+  assert.match(modelTab, /apiService\.getTrainingDataReadiness/);
+  assert.doesNotMatch(modelTab, /apiService\.getFineTuneReadiness/);
+  assert.doesNotMatch(modelTab, /apiService\.startFineTune/);
+  assert.doesNotMatch(modelTab, /getModelRoles|modelTrainingPresets|fineTunePresets/);
+  assert.doesNotMatch(modelTab, /modelPath|backbone|augmentFactor|trainingStatus/);
+  assert.doesNotMatch(modelTab, /Epoch|Loss|Train Acc|Val Acc|收敛曲线|模型骨架网络|底座权重路径/);
+  assert.match(modelTab, /handlePrepareTrainingHandoff/);
+  assert.match(modelTab, /selectedDatasetVersionId/);
+  assert.match(modelTab, /apiService\.getDatasetVersions/);
+  assert.match(modelTab, /datasetVersionSummary/);
+  assert.match(modelTab, /apiService\.getDatasetVersionTrainingSummary/);
+  assert.match(modelTab, /datasetVersionLineage/);
+  assert.match(modelTab, /apiService\.getDatasetVersionLineageSummary/);
+  assert.match(modelTab, /handleCreateDatasetVersionFromCurrentDataset/);
+  assert.match(modelTab, /datasetVersionExportFormat/);
+  assert.match(modelTab, /<DatasetVersionRegistry/);
+  assert.match(datasetVersionSurface, /model-dataset-version-actions/);
+  assert.match(datasetVersionSurface, /model-dataset-version-detail/);
+  assert.match(datasetVersionSurface, /model-dataset-version-lineage/);
   assert.match(modelTab, /model-readiness-panel/);
+  assert.match(datasetVersionSurface, /model-dataset-version-panel/);
+  assert.match(modelTab, /training-preparation-workspace/);
+  assert.match(modelTab, /prelabel-model-assets/);
+  assert.match(modelTab, /apiService\.getModels/);
+  assert.match(modelTab, /apiService\.uploadModel/);
   assert.match(modelTab, /readinessReport\?\.ready === false/);
+  assert.match(modelTab, /训练数据包可交付/);
+  assert.match(modelTab, /确认数据包可交付/);
+  assert.match(modelTab, /训练数据包交付检查失败/);
+  assert.doesNotMatch(modelTab, /可以启动训练/);
+  assert.doesNotMatch(modelTab, /启动标注反哺微调/);
+  assert.doesNotMatch(modelTab, /微调实时状态监测/);
   assert.match(modelTab, /训练数据尚未就绪/);
+  assert.match(styles, /\.training-preparation-workspace/);
   assert.match(styles, /\.model-readiness-panel/);
-  assert.match(styles, /\.model-readiness-metrics/);
+  assert.match(styles, /\.model-dataset-version-panel/);
+  assert.match(styles, /\.model-dataset-version-lineage/);
+  assert.match(styles, /\.prelabel-model-assets/);
+});
+
+test('dataset version registry is modular and reusable from training preparation', async () => {
+  const [modelTab, registry, styles] = await Promise.all([
+    readSource('src/components/ModelTab.jsx'),
+    readSource('src/components/DatasetVersionRegistry.jsx'),
+    readSource('src/components/ModelTab.css')
+  ]);
+
+  assert.match(modelTab, /import DatasetVersionRegistry from '\.\/DatasetVersionRegistry'/);
+  assert.match(modelTab, /<DatasetVersionRegistry/);
+  assert.doesNotMatch(modelTab, /className="model-dataset-version-panel"/);
+
+  assert.match(registry, /export default function DatasetVersionRegistry/);
+  assert.match(registry, /datasetVersionsStatus/);
+  assert.match(registry, /loadDatasetVersions/);
+  assert.match(registry, /handleCreateDatasetVersionFromCurrentDataset/);
+  assert.match(registry, /setSelectedDatasetVersionId/);
+  assert.match(registry, /datasetVersionSummary/);
+  assert.match(registry, /datasetVersionLineage/);
+  assert.match(registry, /model-dataset-version-panel/);
+  assert.match(registry, /model-dataset-version-detail/);
+  assert.match(registry, /model-dataset-version-lineage/);
+  assert.match(registry, /DistributionChips/);
+  assert.doesNotMatch(registry, /apiService\.startFineTune|apiService\.getFineTuneReadiness|\/finetune/);
+
+  assert.match(styles, /\.model-dataset-version-panel/);
+  assert.match(styles, /\.model-dataset-version-lineage/);
+});
+
+test('dataset version registry surfaces export package verification evidence', async () => {
+  const [registry, styles] = await Promise.all([
+    readSource('src/components/DatasetVersionRegistry.jsx'),
+    readSource('src/components/ModelTab.css')
+  ]);
+
+  assert.match(registry, /export_artifact\?\.verification/);
+  assert.match(registry, /package_verified/);
+  assert.match(registry, /数据包验收/);
+  assert.match(registry, /验收通过/);
+  assert.match(registry, /验收失败/);
+  assert.match(registry, /sha256/);
+  assert.match(registry, /entry_count/);
+  assert.match(registry, /model-dataset-package-verification/);
+  assert.match(styles, /\.model-dataset-package-verification/);
+  assert.match(styles, /\.model-dataset-package-verification\.is-valid/);
+  assert.match(styles, /\.model-dataset-package-verification\.is-invalid/);
+});
+
+test('dataset version lineage exposes workspace, modality, and export provenance', async () => {
+  const [registry, styles] = await Promise.all([
+    readSource('src/components/DatasetVersionRegistry.jsx'),
+    readSource('src/components/ModelTab.css')
+  ]);
+
+  assert.match(registry, /来源工作空间/);
+  assert.match(registry, /datasetVersionLineage\.source\?\.workspace_id/);
+  assert.match(registry, /datasetVersionLineage\.workspace_id/);
+  assert.match(registry, /来源模态/);
+  assert.match(registry, /datasetVersionLineage\.source\?\.media_type/);
+  assert.match(registry, /模态分布/);
+  assert.match(
+    registry,
+    /datasetVersionLineage\.source\?\.modality_distribution\s*\|\|\s*datasetVersionLineage\.summary\?\.modality_distribution/
+  );
+  assert.match(registry, /导出格式/);
+  assert.match(registry, /datasetVersionLineage\.request\?\.export_format/);
+  assert.match(registry, /pointcloud:\s*'点云'/);
+  assert.match(registry, /table:\s*'表格'/);
+  assert.match(registry, /binary:\s*'二进制'/);
+  assert.match(styles, /\.model-dataset-version-lineage-context/);
+});
+
+test('training preparation scopes dataset versions and freezing by asset workspace', async () => {
+  const [modelTab, registry, apiService] = await Promise.all([
+    readSource('src/components/ModelTab.jsx'),
+    readSource('src/components/DatasetVersionRegistry.jsx'),
+    readSource('src/services/api.js')
+  ]);
+
+  assert.match(apiService, /async getAssetWorkspaces\(options = \{\}\)/);
+  assert.match(modelTab, /const \[datasetWorkspaces, setDatasetWorkspaces\] = useState\(\[\]\);/);
+  assert.match(modelTab, /const \[selectedDatasetWorkspaceId, setSelectedDatasetWorkspaceId\] = useState\(''\);/);
+  assert.match(modelTab, /apiService\.getAssetWorkspaces\(\{ status: 'active' \}\)/);
+  assert.match(
+    modelTab,
+    /apiService\.getDatasetVersions\(selectedDatasetWorkspaceId\s*\?\s*\{ workspace_id: selectedDatasetWorkspaceId \}\s*:\s*\{\}\)/
+  );
+  assert.match(
+    modelTab,
+    /workspaceId \|\| taskType === GENERIC_TRAINING_PREPARATION_TASK[\s\S]*?\? GENERIC_TRAINING_PREPARATION_EXPORT_FORMAT[\s\S]*?: DEFAULT_DATASET_VERSION_EXPORT_FORMAT/
+  );
+  assert.match(modelTab, /workspaceId:\s*selectedDatasetWorkspaceId/);
+  assert.match(modelTab, /if \(selectedDatasetWorkspaceId && !selectedDatasetVersionId\)/);
+  assert.match(modelTab, /selectedDatasetWorkspaceId\s*&&\s*!selectedDatasetVersionId/);
+  assert.match(
+    modelTab,
+    /if \(requiresLabelMap && selectedDatasetWorkspaceId && !selectedDatasetVersionId\) \{[\s\S]*?setReadinessStatus\('blocked'\);[\s\S]*?setReadinessError\('工作空间必须先固化为版本，才能执行交付预检。'\);/
+  );
+  assert.match(modelTab, /datasetWorkspaces=\{datasetWorkspaces\}/);
+  assert.match(modelTab, /selectedDatasetWorkspaceId=\{selectedDatasetWorkspaceId\}/);
+  assert.match(modelTab, /onDatasetWorkspaceChange=\{handleDatasetWorkspaceChange\}/);
+
+  assert.match(registry, /版本工作空间/);
+  assert.match(registry, /aria-label="版本工作空间"/);
+  assert.match(registry, /全局数据集版本/);
+  assert.match(registry, /datasetWorkspaces\.map/);
+  assert.match(registry, /selectedDatasetWorkspaceId/);
+  assert.match(registry, /onDatasetWorkspaceChange\(event\.target\.value\)/);
+  assert.match(registry, /disabled=\{datasetVersionExportLocked\}/);
+  assert.match(registry, /工作空间版本统一使用通用 Manifest/);
+});
+
+test('training preparation exposes a modality-neutral generic data contract', async () => {
+  const [modelTab, registry, apiService] = await Promise.all([
+    readSource('src/components/ModelTab.jsx'),
+    readSource('src/components/DatasetVersionRegistry.jsx'),
+    readSource('src/services/api.js')
+  ]);
+
+  assert.match(
+    modelTab,
+    /from '\.\.\/config\/trainingPreparationTasks'/
+  );
+  assert.match(modelTab, /useState\(DEFAULT_TRAINING_PREPARATION_TASK\)/);
+  assert.match(
+    modelTab,
+    /const \[datasetVersionExportFormat, setDatasetVersionExportFormat\] = useState\(\s*GENERIC_TRAINING_PREPARATION_EXPORT_FORMAT\s*\)/
+  );
+  assert.match(modelTab, /getTrainingPreparationTaskConfig\(taskType\)/);
+  assert.match(modelTab, /DEFAULT_ANNOTATION_LABEL/);
+  assert.match(modelTab, /name:\s*DEFAULT_ANNOTATION_LABEL/);
+  assert.match(modelTab, /selectedTaskConfig\.requiresLabelMap/);
+  assert.match(modelTab, /handleTaskTypeChange/);
+  assert.match(modelTab, /taskValue === 'generic'/);
+  assert.match(
+    modelTab,
+    /setDatasetVersionExportFormat\(GENERIC_TRAINING_PREPARATION_EXPORT_FORMAT\)/
+  );
+  assert.match(modelTab, /通用资产标注契约/);
+  assert.match(modelTab, /支持音频、文本、文档、点云、表格、图像和视频/);
+  assert.match(modelTab, /import TrainingReadinessMetrics from '\.\/TrainingReadinessMetrics'/);
+  assert.match(modelTab, /<TrainingReadinessMetrics/);
+  assert.match(modelTab, /workspaceId:\s*selectedDatasetWorkspaceId/);
+
+  assert.match(
+    apiService,
+    /getTrainingDataReadiness\(taskType, labelMap, datasetVersionId = '', workspaceId = ''\)/
+  );
+  assert.match(apiService, /workspace_id:\s*workspaceId \|\| null/);
+
+  assert.match(registry, /datasetVersionExportLocked/);
+  assert.match(registry, /disabled=\{datasetVersionExportLocked\}/);
+  assert.match(registry, /通用数据包统一使用 Manifest/);
+});
+
+test('visible product surfaces stay scoped to training preparation, not in-platform model training', async () => {
+  const [app, assetGallery, dashboardTab, archiveDashboard, apiService] = await Promise.all([
+    readSource('src/App.jsx'),
+    readSource('src/components/AssetGallery.jsx'),
+    readSource('src/components/DashboardTab.jsx'),
+    readSource('src/components/ArchiveDashboard.jsx'),
+    readSource('src/services/api.js')
+  ]);
+
+  const visibleSurface = [app, assetGallery, dashboardTab, archiveDashboard].join('\n');
+  assert.match(app, /label: '训练准备'/);
+  assert.doesNotMatch(visibleSurface, /反馈微调|快捷微调|异步模型微调|高算力微调|微调资产/);
+  assert.doesNotMatch(apiService, /getFineTuneStatus|getFineTuneLogs|getFineTuneRuns|getFineTuneRunDetail/);
+  assert.doesNotMatch(apiService, /\/finetune\/(?:status|logs|runs)/);
+  assert.doesNotMatch(apiService, /getModelRoles|\/config\/model-roles/);
+  assert.doesNotMatch(apiService, /quantizeModel|hotSwapModel|\/models\/(?:quantize|hot-swap)/);
+});
+
+test('dashboard workflow actions navigate users across the data-preparation platform', async () => {
+  const [app, dashboardTab] = await Promise.all([
+    readSource('src/App.jsx'),
+    readSource('src/components/DashboardTab.jsx')
+  ]);
+
+  assert.match(app, /<DashboardTab[\s\S]*onNavigate=\{setActiveTab\}/);
+  assert.match(dashboardTab, /export default function DashboardTab\(\{ showToast, onNavigate \}\)/);
+  assert.match(dashboardTab, /handleWorkflowActionClick/);
+  assert.match(dashboardTab, /target_tab/);
+  assert.match(dashboardTab, /target_section/);
+  assert.match(dashboardTab, /cta_label/);
+  assert.match(dashboardTab, /dashboard-workflow-action-button/);
+});
+
+test('workflow target sections are focused after cross-module navigation', async () => {
+  const [
+    dashboardTab,
+    workflowTargets,
+    workflowFocusHook,
+    archiveDashboard,
+    modelTab,
+    datasetVersionRegistry,
+    labelerTab,
+    assetSidebar,
+    crawlerTab,
+    appStyles
+  ] = await Promise.all([
+    readSource('src/components/DashboardTab.jsx'),
+    readSource('src/utils/workflowTargets.js'),
+    readSource('src/hooks/useWorkflowTargetFocus.js'),
+    readSource('src/components/ArchiveDashboard.jsx'),
+    readSource('src/components/ModelTab.jsx'),
+    readSource('src/components/DatasetVersionRegistry.jsx'),
+    readSource('src/components/LabelerTab.jsx'),
+    readSource('src/components/AssetSidebar.jsx'),
+    readSource('src/components/CrawlerTab.jsx'),
+    readSource('src/App.css')
+  ]);
+
+  assert.match(workflowTargets, /WORKFLOW_TARGET_STORAGE_KEY\s*=\s*'workflow_next_action_target'/);
+  assert.match(workflowTargets, /focusWorkflowTarget/);
+  assert.match(workflowTargets, /workflow-target-highlight/);
+  assert.match(workflowFocusHook, /useWorkflowTargetFocus/);
+  assert.match(workflowFocusHook, /focusWorkflowTarget/);
+  assert.match(dashboardTab, /WORKFLOW_TARGET_STORAGE_KEY/);
+
+  assert.match(archiveDashboard, /useWorkflowTargetFocus\('archive'/);
+  assert.match(archiveDashboard, /data-workflow-section="storage_integrity"/);
+  assert.match(archiveDashboard, /data-workflow-section="storage_hygiene"/);
+
+  assert.match(modelTab, /useWorkflowTargetFocus\('model'/);
+  assert.match(modelTab, /data-workflow-section="readiness_report"/);
+  assert.match(datasetVersionRegistry, /data-workflow-section="dataset_versions"/);
+
+  assert.match(labelerTab, /useWorkflowTargetFocus\('labeler'/);
+  assert.match(labelerTab, /data-workflow-section="asset_annotation"/);
+  assert.match(assetSidebar, /data-workflow-section="export_readiness"/);
+
+  assert.match(crawlerTab, /useWorkflowTargetFocus\('crawler'/);
+  assert.match(crawlerTab, /data-workflow-section="crawl_jobs"/);
+
+  assert.match(appStyles, /\.workflow-target-highlight/);
+});
+
+test('dataset version formats expose the modality-neutral manifest package', async () => {
+  const [datasetExports, datasetVersionRegistry] = await Promise.all([
+    readSource('src/config/datasetExports.js'),
+    readSource('src/components/DatasetVersionRegistry.jsx')
+  ]);
+
+  assert.match(datasetExports, /\{\s*key:\s*'manifest',\s*label:\s*'通用 Manifest'\s*\}/);
+  assert.match(datasetExports, /DATASET_EXPORT_READINESS_FORMATS\s*=\s*DATASET_EXPORT_FORMATS/);
+  assert.match(datasetVersionRegistry, /<DistributionChips distribution=\{datasetVersionSummary\.modality_distribution\}/);
 });
 
 test('dataset export panel checks readiness before starting package jobs', async () => {
@@ -362,6 +1349,23 @@ test('dataset export panel checks readiness before starting package jobs', async
   assert.match(styles, /\.labeler-export-readiness-grid/);
 });
 
+test('archive dashboard previews cleanup candidates before destructive audit', async () => {
+  const [apiService, archiveDashboard, archiveStyles] = await Promise.all([
+    readSource('src/services/api.js'),
+    readSource('src/components/ArchiveDashboard.jsx'),
+    readSource('src/components/ArchiveDashboard.css')
+  ]);
+
+  assert.match(apiService, /getStorageHygienePreview/);
+  assert.match(apiService, /\/archive\/storage-hygiene\/preview/);
+  assert.match(archiveDashboard, /storageHygienePreview/);
+  assert.match(archiveDashboard, /apiService\.getStorageHygienePreview/);
+  assert.match(archiveDashboard, /archive-storage-hygiene-preview/);
+  assert.match(archiveDashboard, /read_only/);
+  assert.match(archiveStyles, /\.archive-storage-hygiene-preview/);
+  assert.match(archiveStyles, /\.archive-storage-hygiene-category/);
+});
+
 test('labeler AI model defaults are centralized and not sample-weight specific', async () => {
   const [runtimeConfig, roleConfig, aiHook] = await Promise.all([
     readSource('src/config/runtime.js'),
@@ -378,34 +1382,15 @@ test('labeler AI model defaults are centralized and not sample-weight specific',
   assert.doesNotMatch(aiHook, /data\/models\/yolov8n\.onnx/);
 });
 
-test('quantization HUD requires real model input and backend reports', async () => {
-  const [roleConfig, quantizationHud] = await Promise.all([
-    readSource('src/config/modelRolePresets.js'),
-    readSource('src/components/QuantizationDiagnosticsHUD.jsx')
-  ]);
-
-  assert.match(roleConfig, /DEFAULT_QUANTIZATION_MODEL_ROLE/);
-  assert.match(roleConfig, /modelPath:\s*''/);
-  assert.match(quantizationHud, /DEFAULT_QUANTIZATION_MODEL_ROLE/);
-  assert.match(quantizationHud, /res\.status === 'success' && res\.report/);
-  assert.match(quantizationHud, /setQuantError/);
-  assert.doesNotMatch(quantizationHud, /data\/models\/resnet50\.onnx/);
-  assert.doesNotMatch(quantizationHud, /fp32_size_mb:\s*\d/);
-  assert.doesNotMatch(quantizationHud, /compression_ratio:\s*\d/);
-  assert.doesNotMatch(quantizationHud, /map_fp32:\s*0\./);
-});
-
 test('user-facing detection workflow copy stays framework-neutral', async () => {
   const [
     taskConfig,
-    trainingPresets,
     assetSidebar,
     processorCanvas,
     videoTaskPanel,
     crawlerForm
   ] = await Promise.all([
     readSource('src/config/annotationTasks.js'),
-    readSource('src/config/modelTrainingPresets.js'),
     readSource('src/components/AssetSidebar.jsx'),
     readSource('src/components/ProcessorCanvas.jsx'),
     readSource('src/components/VideoTaskPanel.jsx'),
@@ -414,14 +1399,11 @@ test('user-facing detection workflow copy stays framework-neutral', async () => 
 
   assert.match(taskConfig, /标准检测训练集/);
   assert.match(taskConfig, /实例分割训练集/);
-  assert.match(trainingPresets, /轻量检测骨架/);
-  assert.match(trainingPresets, /标准分割骨架/);
   assert.match(assetSidebar, /检测数据集（YOLO 格式）/);
   assert.match(videoTaskPanel, /实时融合检测模型/);
   assert.match(processorCanvas, /兼容检测输出格式/);
   assert.match(crawlerForm, /detection_backbone/);
   assert.doesNotMatch(taskConfig, /标准 YOLO 训练集|YOLOv8-seg 结构/);
-  assert.doesNotMatch(trainingPresets, /YOLOv8 Nano|YOLOv8 Segmentation/);
   assert.doesNotMatch(videoTaskPanel, /实时融合 YOLO 检测模型/);
   assert.doesNotMatch(processorCanvas, /YOLO 目标检测类型/);
   assert.doesNotMatch(crawlerForm, /yolov8n/);
@@ -444,4 +1426,37 @@ test('processing pipeline operator catalog and params are centralized', async ()
   assert.doesNotMatch(processorTab, /const typeNames\s*=/);
   assert.doesNotMatch(processorTab, /<option value="mean_filter">/);
   assert.doesNotMatch(processorTab, /if \(activeOperator === 'mean_filter'/);
+});
+
+test('generic asset job queue exposes config-driven local execution', async () => {
+  const [apiService, jobQueue, appStyles] = await Promise.all([
+    readSource('src/services/api.js'),
+    readSource('src/components/GenericAssetJobQueue.jsx'),
+    readSource('src/App.css')
+  ]);
+
+  assert.match(apiService, /executeNextAssetProcessingJob/);
+  assert.match(apiService, /\/assets\/processing-jobs\/execute-next/);
+  assert.match(apiService, /executeQueuedAssetProcessingJobs/);
+  assert.match(apiService, /\/assets\/processing-jobs\/execute-queued/);
+  assert.match(jobQueue, /capabilities\?\.local_processing\?\.enabled/);
+  assert.match(jobQueue, /localProcessingBatchLimit/);
+  assert.match(jobQueue, /handleExecuteNext/);
+  assert.match(jobQueue, /handleExecuteQueued/);
+  assert.match(jobQueue, /apiService\.executeNextAssetProcessingJob/);
+  assert.match(jobQueue, /apiService\.executeQueuedAssetProcessingJobs/);
+  assert.match(jobQueue, /executionResult/);
+  assert.match(jobQueue, /normalizeExecutionResult/);
+  assert.match(jobQueue, /generic-asset-processing-result/);
+  assert.match(jobQueue, /processed_count/);
+  assert.match(jobQueue, /completed_count/);
+  assert.match(jobQueue, /failed_count/);
+  assert.match(jobQueue, /output_asset/);
+  assert.match(jobQueue, /executionResultItems\.map/);
+  assert.match(jobQueue, /buildProcessingMetricRows/);
+  assert.match(jobQueue, /generic-asset-processing-quality-metrics/);
+  assert.match(appStyles, /\.generic-asset-processing-result/);
+  assert.match(appStyles, /\.generic-asset-processing-result-metrics/);
+  assert.match(appStyles, /\.generic-asset-processing-result-item/);
+  assert.match(appStyles, /\.generic-asset-processing-quality-metrics/);
 });

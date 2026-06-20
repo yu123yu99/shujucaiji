@@ -113,6 +113,69 @@ class SchemaMigrator:
                 column_name="confidence",
                 sql_factory=lambda _: "ALTER TABLE annotations ADD COLUMN confidence FLOAT DEFAULT 1.0 NULL",
             ),
+            SchemaMigrationStep(
+                name="annotations_text_payload",
+                table_name="annotations",
+                column_name="text_payload",
+                sql_factory=lambda _: "ALTER TABLE annotations ADD COLUMN text_payload TEXT NULL",
+            ),
+            SchemaMigrationStep(
+                name="crawler_jobs_attempt_count",
+                table_name="crawler_jobs",
+                column_name="attempt_count",
+                sql_factory=lambda _: "ALTER TABLE crawler_jobs ADD COLUMN attempt_count INTEGER DEFAULT 0 NOT NULL",
+            ),
+            SchemaMigrationStep(
+                name="crawler_jobs_max_attempts",
+                table_name="crawler_jobs",
+                column_name="max_attempts",
+                sql_factory=lambda _: "ALTER TABLE crawler_jobs ADD COLUMN max_attempts INTEGER DEFAULT 1 NOT NULL",
+            ),
+            SchemaMigrationStep(
+                name="crawler_jobs_next_attempt_at",
+                table_name="crawler_jobs",
+                column_name="next_attempt_at",
+                sql_factory=lambda db_type: (
+                    "ALTER TABLE crawler_jobs ADD COLUMN next_attempt_at "
+                    f"{'TIMESTAMP' if db_type == 'postgresql' else 'DATETIME'} NULL"
+                ),
+            ),
+            SchemaMigrationStep(
+                name="asset_processing_jobs_attempt_count",
+                table_name="asset_processing_jobs",
+                column_name="attempt_count",
+                sql_factory=lambda _: (
+                    "ALTER TABLE asset_processing_jobs ADD COLUMN "
+                    "attempt_count INTEGER DEFAULT 0 NOT NULL"
+                ),
+            ),
+            SchemaMigrationStep(
+                name="asset_processing_jobs_max_attempts",
+                table_name="asset_processing_jobs",
+                column_name="max_attempts",
+                sql_factory=lambda _: (
+                    "ALTER TABLE asset_processing_jobs ADD COLUMN "
+                    "max_attempts INTEGER DEFAULT 1 NOT NULL"
+                ),
+            ),
+            SchemaMigrationStep(
+                name="asset_processing_jobs_heartbeat_at",
+                table_name="asset_processing_jobs",
+                column_name="heartbeat_at",
+                sql_factory=lambda db_type: (
+                    "ALTER TABLE asset_processing_jobs ADD COLUMN heartbeat_at "
+                    f"{'TIMESTAMP' if db_type == 'postgresql' else 'DATETIME'} NULL"
+                ),
+            ),
+            SchemaMigrationStep(
+                name="asset_processing_jobs_lease_expires_at",
+                table_name="asset_processing_jobs",
+                column_name="lease_expires_at",
+                sql_factory=lambda db_type: (
+                    "ALTER TABLE asset_processing_jobs ADD COLUMN lease_expires_at "
+                    f"{'TIMESTAMP' if db_type == 'postgresql' else 'DATETIME'} NULL"
+                ),
+            ),
         ]
 
 

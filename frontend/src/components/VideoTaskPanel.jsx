@@ -96,6 +96,9 @@ export default function VideoTaskPanel({
   const [importing, setImporting] = useState(false);
   const [importProgress, setImportProgress] = useState(0);
   const [importStatusMessage, setImportStatusMessage] = useState('');
+  const [autoCaption, setAutoCaption] = useState(false);
+  const [autoVqa, setAutoVqa] = useState(false);
+  const [vqaQuestion, setVqaQuestion] = useState('');
 
   const handleImportFrames = async () => {
     if (!selectedVideo) return;
@@ -108,7 +111,10 @@ export default function VideoTaskPanel({
         selectedVideo.local_path,
         parseFloat(sampleRate),
         extractMethod,
-        parseFloat(motionThreshold)
+        parseFloat(motionThreshold),
+        autoCaption,
+        autoVqa,
+        autoVqa ? (vqaQuestion.trim() || null) : null
       );
 
       const taskId = res.task_id;
@@ -251,6 +257,46 @@ export default function VideoTaskPanel({
               />
             </div>
           )}
+
+          <div className="flex-column gap-10" style={{ borderTop: '1px solid rgba(255,255,255,0.05)', paddingTop: '10px', marginTop: '5px', marginBottom: '5px' }}>
+            <label style={{ fontSize: '10px', color: 'var(--accent-color)', fontWeight: 'bold' }}>AI 自动预标注配置</label>
+
+            <div className="flex-row align-center gap-10">
+              <input
+                type="checkbox"
+                id="autoCaption"
+                checked={autoCaption}
+                onChange={(e) => setAutoCaption(e.target.checked)}
+                style={{ cursor: 'pointer' }}
+              />
+              <label htmlFor="autoCaption" style={{ fontSize: '11px', color: '#fff', cursor: 'pointer' }}>自动生成多模态 Caption</label>
+            </div>
+
+            <div className="flex-row align-center gap-10">
+              <input
+                type="checkbox"
+                id="autoVqa"
+                checked={autoVqa}
+                onChange={(e) => setAutoVqa(e.target.checked)}
+                style={{ cursor: 'pointer' }}
+              />
+              <label htmlFor="autoVqa" style={{ fontSize: '11px', color: '#fff', cursor: 'pointer' }}>自动生成视觉问答对 (VQA)</label>
+            </div>
+
+            {autoVqa && (
+              <div className="flex-column gap-5" style={{ marginTop: '5px' }}>
+                <label style={{ fontSize: '10px', color: 'rgba(255,255,255,0.6)' }}>自定义 VQA 提问词 (留空则默认通用问题)</label>
+                <input
+                  type="text"
+                  placeholder="例如: 画面里有什么车？"
+                  value={vqaQuestion}
+                  onChange={(e) => setVqaQuestion(e.target.value)}
+                  className="input-field"
+                  style={{ fontSize: '11px', height: '24px', padding: '0 4px', background: '#0e121a', border: '1px solid rgba(255,255,255,0.08)', color: '#fff' }}
+                />
+              </div>
+            )}
+          </div>
 
           <button
             type="button"

@@ -32,12 +32,39 @@ export default function AssetSidebar({
   const exportFormats = [
     { key: 'coco', label: 'COCO' },
     { key: 'yolo', label: 'YOLO' },
-    { key: 'imagenet', label: 'ImageNet' }
+    { key: 'imagenet', label: 'ImageNet' },
+    { key: 'llava', label: 'LLaVA多模态' },
+    { key: 'sharegpt', label: 'ShareGPT多模态' },
+    { key: 'webdataset', label: 'WebDataset' }
   ];
+
+  const normalizeReadinessMessage = (message = '') => {
+    const missingLabeledFiles = message.match(/(\d+)\s+labeled image file\(s\) are missing on disk\./i);
+    if (missingLabeledFiles) {
+      return `${missingLabeledFiles[1]} 个已标注图片文件在磁盘上缺失；仍可导出可用样本，但导出结果可能不完整。`;
+    }
+    return message;
+  };
+
+  const getReadinessState = (report) => {
+    if (!report) return 'checking';
+    if (!report.ready) return 'blocked';
+    if (report.warnings?.length) return 'warning';
+    return 'ready';
+  };
+
+  const getReadinessLabel = (report) => {
+    const state = getReadinessState(report);
+    if (state === 'ready') return '可导出';
+    if (state === 'warning') return '可导出 · 有提醒';
+    if (state === 'blocked') return '待准备';
+    return '检查中';
+  };
 
   const firstReadinessMessage = exportFormats
     .map(({ key }) => exportReadinessMap?.[key])
     .flatMap(report => report?.blockers?.length ? report.blockers : report?.warnings || [])
+    .map(normalizeReadinessMessage)
     .find(Boolean);
 
   return (
@@ -207,7 +234,7 @@ export default function AssetSidebar({
           将图库中全部“已标注”样本自动切分为训练集/验证集，并生成标准化标签文件导出。
         </p>
 
-        <div className="labeler-export-readiness-panel">
+        <div className="labeler-export-readiness-panel" data-workflow-section="export_readiness">
           <div className="labeler-export-readiness-header">
             <span>导出预检</span>
             <button
@@ -229,14 +256,15 @@ export default function AssetSidebar({
           <div className="labeler-export-readiness-grid">
             {exportFormats.map(({ key, label }) => {
               const report = exportReadinessMap?.[key];
+              const readinessState = getReadinessState(report);
               return (
                 <div
                   key={key}
-                  className={`labeler-export-readiness-item ${report?.ready ? 'is-ready' : 'is-blocked'}`}
+                  className={`labeler-export-readiness-item is-${readinessState}`}
                 >
                   <span>{label}</span>
-                  <strong>{report?.ready ? '可导出' : '待准备'}</strong>
-                  <small>{report ? `${report.usable_images} samples` : 'checking'}</small>
+                  <strong>{getReadinessLabel(report)}</strong>
+                  <small>{report ? `${report.usable_images} 可用样本` : '检查中'}</small>
                 </div>
               );
             })}
@@ -277,6 +305,45 @@ export default function AssetSidebar({
             className="btn-premium-action labeler-export-btn"
           >
             <span>导出 ImageNet 分类集</span>
+            <span className="btn-icon-circle">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <polyline points="9 18 15 12 9 6"/>
+              </svg>
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleExport('llava')}
+            disabled={exportReadinessMap?.llava && !exportReadinessMap.llava.ready}
+            className="btn-premium-action labeler-export-btn"
+          >
+            <span>导出 LLaVA 多模态对话集</span>
+            <span className="btn-icon-circle">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <polyline points="9 18 15 12 9 6"/>
+              </svg>
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleExport('sharegpt')}
+            disabled={exportReadinessMap?.sharegpt && !exportReadinessMap.sharegpt.ready}
+            className="btn-premium-action labeler-export-btn"
+          >
+            <span>导出 ShareGPT 多模态对话集</span>
+            <span className="btn-icon-circle">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <polyline points="9 18 15 12 9 6"/>
+              </svg>
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleExport('webdataset')}
+            disabled={exportReadinessMap?.webdataset && !exportReadinessMap.webdataset.ready}
+            className="btn-premium-action labeler-export-btn"
+          >
+            <span>导出 WebDataset 训练集</span>
             <span className="btn-icon-circle">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                 <polyline points="9 18 15 12 9 6"/>

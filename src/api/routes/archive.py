@@ -13,6 +13,7 @@ from src.config.config_manager import ConfigManager
 from src.api.rate_limiter import heavy_rate_limiter
 from src.api.dependencies import get_config, get_db
 from src.db.db_manager import DBManager
+from src.processor.storage_hygiene import build_storage_hygiene_preview
 from src.security.auth import require_admin_access
 from src.storage.quarantine import QuarantineManager
 
@@ -98,31 +99,7 @@ def run_expiration_cleanup(config: ConfigManager, db: DBManager, retention_days:
 
     return cleaned_count
 
-# aHash 与海明距离计算工具，用以去重
-def compute_ahash(image: np.ndarray) -> str:
-    """计算图像 8x8 感知哈希指纹"""
-    if image is None or image.size == 0:
-        return ""
-    if len(image.shape) == 3:
-        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-    else:
-        gray = image
-    resized = cv2.resize(gray, (8, 8), interpolation=cv2.INTER_AREA)
-    avg = resized.mean()
-    hash_bits = (resized > avg).astype(int).flatten()
-    hex_str = ""
-    for i in range(0, 64, 4):
-        nibble = hash_bits[i:i+4]
-        val = sum(b * (2 ** (3 - idx)) for idx, b in enumerate(nibble))
-        hex_str += f"{val:x}"
-    return hex_str
 
-def hamming_distance(hash1: str, hash2: str) -> int:
-    if not hash1 or not hash2:
-        return 999
-    bin1 = bin(int(hash1, 16))[2:].zfill(64)
-    bin2 = bin(int(hash2, 16))[2:].zfill(64)
-    return sum(c1 != c2 for c1, c2 in zip(bin1, bin2))
 
 # 异步后台审计任务核心逻辑
 def execute_audit_task(task_id: str, config: ConfigManager, db: DBManager, req: AuditRequest):
@@ -189,8 +166,11 @@ def execute_audit_task(task_id: str, config: ConfigManager, db: DBManager, req: 
                 }
             return
 
-        # 增量去重比对结构，内存中维护的临时 BK-Tree 模拟
-        processed_hashes: List[Dict[str, Any]] = [] # 存储结构 {"id": img_id, "hash": hex_hash}
+        # 引入高复用的排重处理器，剔除路由脚本硬编码感知哈希
+        from src.processor.data_cleaner import DuplicateDetectionProcessor
+        cleaner = DuplicateDetectionProcessor(config, db, threshold=dup_threshold)
+
+        processed_hashes: List[Dict[str, Any]] = [] # 存储结构 {"id": img_id, "feat": dict}
         duplicates_found = 0
         blurry_found = 0
         report_data = []
@@ -208,15 +188,14 @@ def execute_audit_task(task_id: str, config: ConfigManager, db: DBManager, req: 
             if image is None:
                 continue
 
-            # 1) 计算 aHash
-            curr_hash = compute_ahash(image)
-
-            # 2) 相似度排重
+            # 1) 计算并匹配相似度
+            curr_feat = cleaner.compute_features(image)
             is_duplicate = False
             dup_with_id = None
+
             for prev in processed_hashes:
-                d = hamming_distance(curr_hash, prev["hash"])
-                if d <= dup_threshold:
+                matched, _ = cleaner.is_matching(curr_feat, prev["feat"])
+                if matched:
                     is_duplicate = True
                     dup_with_id = prev["id"]
                     break
@@ -224,7 +203,7 @@ def execute_audit_task(task_id: str, config: ConfigManager, db: DBManager, req: 
             if is_duplicate:
                 duplicates_found += 1
             else:
-                processed_hashes.append({"id": img_id, "hash": curr_hash})
+                processed_hashes.append({"id": img_id, "feat": curr_feat})
 
             # 3) 模糊度计算（拉普拉斯方差）
             if len(image.shape) == 3:
@@ -304,6 +283,16 @@ def start_audit_pipeline(req: AuditRequest, background_tasks: BackgroundTasks, r
         "task_id": task_id,
         "message": "清洗与健康审计 Pipeline 已提交后台执行"
     }
+
+
+@router.get("/storage-hygiene/preview")
+def get_storage_hygiene_preview(request: Request):
+    """Return a read-only preview of cleanup candidates without mutating storage."""
+    config = get_config(request)
+    try:
+        return build_storage_hygiene_preview(config)
+    except ValueError as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
 
 
 @router.get("/audit/status")

@@ -16,7 +16,13 @@ logger = logging.getLogger(__name__)
 def _log_cleanup_event(message: object, *args: Any, **kwargs: Any) -> None:
     """Route cleanup diagnostics through the project logger without noisy stdout writes."""
     sep = kwargs.get("sep", " ")
-    text = sep.join(str(part) for part in (message, *args))
+    if args and isinstance(message, str):
+        try:
+            text = message % args
+        except (TypeError, ValueError):
+            text = sep.join(str(part) for part in (message, *args))
+    else:
+        text = sep.join(str(part) for part in (message, *args))
     if any(token in text for token in ("DANGER", "🚨")):
         logger.error(text)
     elif any(token in text for token in ("WARNING", "失败", "异常", "Failed", "Error")):
@@ -134,7 +140,8 @@ def _execute_cleanup_transaction(config: ConfigManager, db: Any, lock: Any) -> i
                 except Exception as fe:
                     _log_cleanup_event(f"[Cleanup Worker] 尝试清理文件 {filename} 失败: {fe}")
 
-    # 3. 扫描并清理 data/runs/ 下的过期临时任务状态 json 文件以及 YOLO 崩溃残留的临时运行文件夹，消除冗余碎片堆积
+    # 3. 扫描并清理 data/runs/ 下的过期视频任务状态 JSON。
+    # 数据集版本、流水线清单等目录由各自的生命周期策略管理，不能按目录年龄删除。
     if os.path.exists(runs_dir):
         for item in os.listdir(runs_dir):
             item_path = os.path.join(runs_dir, item)
@@ -147,26 +154,6 @@ def _execute_cleanup_transaction(config: ConfigManager, db: Any, lock: Any) -> i
                             quarantine.quarantine(item_path, reason="expired_video_status")
                             _log_cleanup_event(f"[Cleanup Worker] 清理过期视频状态 JSON 缓存: {item}")
                             cleaned_files_count += 1
-                # 3b. 对于子目录，YOLO 训练目录一般形如 runs/detect/train, runs/segment/train
-                # 我们需要遍历其两级子目录来精准识别并物理删除过期的单个训练任务文件夹
-                elif os.path.isdir(item_path):
-                    for sub_item in os.listdir(item_path):
-                        sub_path = os.path.join(item_path, sub_item)
-                        if os.path.isdir(sub_path):
-                            # 计算该任务文件夹（如 runs/detect/train_old）内所有文件的最晚修改时间
-                            max_mtime = os.path.getmtime(sub_path)
-                            for root, dirs, files in os.walk(sub_path):
-                                for f in files:
-                                    f_path = os.path.join(root, f)
-                                    try:
-                                        max_mtime = max(max_mtime, os.path.getmtime(f_path))
-                                    except Exception:
-                                        pass
-                            # 如果该任务文件夹已经过期
-                            if now - max_mtime > max_age:
-                                quarantine.quarantine(sub_path, reason="expired_training_run")
-                                _log_cleanup_event(f"[Cleanup Worker] 清理过期 YOLO/微调 临时运行任务目录: {item}/{sub_item}")
-                                cleaned_files_count += 1
             except Exception as fe:
                 _log_cleanup_event(f"[Cleanup Worker] 尝试清理 runs 中的项 {item} 失败: {fe}")
 
@@ -245,8 +232,8 @@ def _execute_cleanup_transaction(config: ConfigManager, db: Any, lock: Any) -> i
 
     # 5. 扫描并物理清除崩盘残留的无主物理锁文件 (*.lock)
     try:
-        gpu_lock_path = config.get("training.gpu_lock_file", "data/locks/finetune.lock")
-        locks_dir = os.path.dirname(os.path.abspath(gpu_lock_path))
+        task_lock_path = config.get("prelabel.lock_file", "data/locks/prelabel.lock")
+        locks_dir = os.path.dirname(os.path.abspath(task_lock_path))
         if os.path.exists(locks_dir):
             from src.config.file_lock import CrossPlatformFileLock
             for filename in os.listdir(locks_dir):
@@ -352,9 +339,14 @@ def _execute_cleanup_transaction(config: ConfigManager, db: Any, lock: Any) -> i
     try:
         reports_dir = config.get("storage.reports_dir")
         if reports_dir and os.path.exists(reports_dir):
+            report_extensions = config.get("storage.cleanup.report_extensions", [".md", ".html"]) or []
+            report_extensions = {
+                str(ext).lower() if str(ext).startswith(".") else f".{str(ext).lower()}"
+                for ext in report_extensions
+            }
             report_files = []
             for filename in os.listdir(reports_dir):
-                if filename.endswith(".md") or filename.endswith(".html"):
+                if os.path.splitext(filename)[1].lower() in report_extensions:
                     file_path = os.path.join(reports_dir, filename)
                     report_files.append((file_path, os.path.getmtime(file_path)))
 
@@ -370,23 +362,6 @@ def _execute_cleanup_transaction(config: ConfigManager, db: Any, lock: Any) -> i
                     _log_cleanup_event(f"[Cleanup Worker] 删除过期巡检报告 {old_report_path} 失败: {del_rep_err}")
     except Exception as rep_err:
         _log_cleanup_event(f"[Cleanup Worker] 清洗 data/reports/ 失败: {rep_err}")
-
-    # 11. 清洗 data/temp_yolo_train 残留临时文件
-    try:
-        temp_yolo_dir = config.get("storage.temp_yolo_train_dir")
-        if temp_yolo_dir and os.path.exists(temp_yolo_dir):
-            for filename in os.listdir(temp_yolo_dir):
-                file_path = os.path.join(temp_yolo_dir, filename)
-                try:
-                    stat = os.stat(file_path)
-                    if now - stat.st_mtime > max_age:
-                        quarantine.quarantine(file_path, reason="expired_yolo_temp")
-                        _log_cleanup_event(f"[Cleanup Worker] 清理过期 YOLO 训练临时文件/目录: {filename}")
-                        cleaned_files_count += 1
-                except Exception as del_yolo_err:
-                    _log_cleanup_event(f"[Cleanup Worker] 删除 YOLO 训练临时残留 {filename} 失败: {del_yolo_err}")
-    except Exception as yolo_err:
-        _log_cleanup_event(f"[Cleanup Worker] 清洗 data/temp_yolo_train 失败: {yolo_err}")
 
     if (
         config.get("storage.cleanup.developer_artifacts.enabled")
@@ -409,11 +384,6 @@ def _execute_cleanup_transaction(config: ConfigManager, db: Any, lock: Any) -> i
         entity_lock_results = healer.heal_zombie_entity_locks()
         _log_cleanup_event("[Cleanup Worker] 自动 3D BBox 协作锁清理: 成功释放 %s 个过期锁记录。", entity_lock_results.get("healed_count", 0))
 
-        # 12c. 物理清理过期模型版本大权重
-        archive_results = healer.heal_expired_model_archives()
-        if archive_results.get("status") == "SUCCESS" and archive_results.get("cleaned_count", 0) > 0:
-            _log_cleanup_event("[Cleanup Worker] 定时模型版本清理完成。清理大权重和元数据 %s 项，当前最大保留版本: %s",
-                               archive_results.get("cleaned_count", 0), archive_results.get("max_keep_versions", 3))
     except Exception as healer_err:
         _log_cleanup_event("[Cleanup Worker] 执行 SystemAutoHealer 自愈任务失败: %s", healer_err)
 

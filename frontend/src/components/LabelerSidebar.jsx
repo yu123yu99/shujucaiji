@@ -11,6 +11,13 @@ import { ANNOTATION_TASKS, getAnnotationTaskConfig, TASK_TYPE } from '../config/
  * 遵循 SOLID 原则，将原臃肿的主组件左侧 AI 辅助及配置模块解耦出来，专职于标注任务参数的管理。
  */
 export default function LabelerSidebar({
+  captionText,
+  setCaptionText,
+  vqaList,
+  setVqaList,
+  handleSaveVlm,
+  handleAiVlmPrelabel,
+  vlmLoading,
   modelSource,
   setModelSource,
   apiProvider,
@@ -350,6 +357,129 @@ export default function LabelerSidebar({
               在中央工作区完成相机投影对齐、点云框体微调和保存。重点关注中心位置、宽高深和偏航角的连续调整。
             </p>
           </div>
+        )}
+
+        {/* 多模态文本标注与精修 (VLM) */}
+        {selectedImage && (
+          <section className="labeler-vlm-panel" style={{ marginTop: '20px', paddingTop: '15px', borderTop: '1px solid rgba(255,255,255,0.06)' }}>
+            <h3 className="labeler-subtitle" style={{ marginTop: 0, color: 'var(--accent-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span>多模态 Caption & VQA</span>
+              {vlmLoading && <span className="spinner-container" style={{ width: '12px', height: '12px' }}></span>}
+            </h3>
+
+            <div className="flex-column gap-10">
+              {/* Caption 编辑 */}
+              <div className="flex-column gap-5">
+                <div className="flex-row justify-between align-center">
+                  <label className="labeler-label-text">图像详细描述 (Caption)</label>
+                  <button
+                    type="button"
+                    onClick={() => handleAiVlmPrelabel('caption')}
+                    disabled={vlmLoading || isReadOnly}
+                    className="btn-secondary"
+                    style={{ fontSize: '9px', height: '18px', padding: '0 6px', display: 'flex', alignItems: 'center' }}
+                  >
+                    AI 自动生成
+                  </button>
+                </div>
+                <textarea
+                  className="input-field"
+                  style={{
+                    fontSize: '11px',
+                    minHeight: '60px',
+                    padding: '6px',
+                    background: '#0e121a',
+                    border: '1px solid rgba(255,255,255,0.08)',
+                    color: '#fff',
+                    resize: 'vertical',
+                    fontFamily: 'sans-serif',
+                    lineHeight: '1.4'
+                  }}
+                  placeholder="请输入对图片的详细描述，或者点击 AI 自动生成..."
+                  value={captionText}
+                  onChange={(e) => setCaptionText(e.target.value)}
+                  disabled={isReadOnly}
+                />
+              </div>
+
+              {/* VQA 问答对编辑 */}
+              <div className="flex-column gap-8" style={{ borderTop: '1px solid rgba(255,255,255,0.03)', paddingTop: '8px', marginTop: '5px' }}>
+                <div className="flex-row justify-between align-center">
+                  <label className="labeler-label-text">视觉问答对 (VQA) [{vqaList.length}]</label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const question = prompt("请输入您想向大模型提问的问题(留空将使用通用问题):");
+                      if (question !== null) {
+                        handleAiVlmPrelabel('vqa', question.trim() || null);
+                      }
+                    }}
+                    disabled={vlmLoading || isReadOnly}
+                    className="btn-secondary"
+                    style={{ fontSize: '9px', height: '18px', padding: '0 6px', display: 'flex', alignItems: 'center' }}
+                  >
+                    + AI 提问
+                  </button>
+                </div>
+
+                <div className="flex-column gap-6 overflow-auto" style={{ maxHeight: '150px' }}>
+                  {vqaList.map((item, idx) => (
+                    <div key={idx} className="flex-column gap-4" style={{ background: 'rgba(255,255,255,0.02)', padding: '6px', borderRadius: '4px', border: '1px solid rgba(255,255,255,0.04)' }}>
+                      <div className="flex-row justify-between align-center">
+                        <span style={{ fontSize: '10px', color: 'var(--accent-color)', fontWeight: 'bold' }}>Q: {item.question}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setVqaList(prev => prev.filter((_, i) => i !== idx));
+                          }}
+                          className="processor-pipeline-remove-btn"
+                          style={{ fontSize: '9px', padding: 0, color: 'var(--danger)', background: 'transparent', border: 'none', cursor: 'pointer' }}
+                          title="删除此问答对"
+                        >
+                          🗑️
+                        </button>
+                      </div>
+                      <textarea
+                        className="input-field"
+                        style={{
+                          fontSize: '11px',
+                          minHeight: '36px',
+                          padding: '4px',
+                          background: '#0a0d14',
+                          border: '1px solid rgba(255,255,255,0.05)',
+                          color: '#e2e8f0',
+                          resize: 'vertical'
+                        }}
+                        placeholder="请输入回答..."
+                        value={item.answer}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setVqaList(prev => prev.map((v, i) => i === idx ? { ...v, answer: val } : v));
+                        }}
+                        disabled={isReadOnly}
+                      />
+                    </div>
+                  ))}
+                  {vqaList.length === 0 && (
+                    <span style={{ fontSize: '10px', color: 'rgba(255,255,255,0.4)', textAlign: 'center', display: 'block', padding: '10px 0' }}>
+                      暂无 VQA 问答对，请点击“+ AI 提问”生成
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* 保存多模态标注 */}
+              <button
+                type="button"
+                onClick={handleSaveVlm}
+                className="btn-premium-action"
+                style={{ width: '100%', height: '28px', justifyContent: 'center', fontSize: '11px', display: 'flex', alignItems: 'center', marginTop: '5px' }}
+                disabled={vlmLoading || isReadOnly}
+              >
+                <span>保存多模态标注 (Caption/VQA)</span>
+              </button>
+            </div>
+          </section>
         )}
       </div>
     </div>

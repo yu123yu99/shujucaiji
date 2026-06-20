@@ -21,6 +21,7 @@ import './LabelerTab.css';
 import { useCalibrationProjection } from '../hooks/useCalibrationProjection';
 import { useLabelerAIPrediction } from '../hooks/useLabelerAIPrediction';
 import { useTemporalExtrapolation } from '../hooks/useTemporalExtrapolation';
+import { useWorkflowTargetFocus } from '../hooks/useWorkflowTargetFocus';
 import { buildAnnotationStaticKey } from './labeler/canvasCacheKey';
 import {
   canvasPointToNormalizedImagePoint,
@@ -31,7 +32,7 @@ import {
 } from './labeler/canvasTransforms';
 import { ANNOTATION_PROMPT_COPY, DEFAULT_ANNOTATION_LABEL, TASK_TYPE } from '../config/annotationTasks';
 
-const EXPORT_READINESS_FORMATS = ['coco', 'yolo', 'imagenet'];
+const EXPORT_READINESS_FORMATS = ['coco', 'yolo', 'imagenet', 'llava', 'sharegpt', 'webdataset'];
 
 /**
  * 智能标定主标签页 Container 组件
@@ -50,6 +51,9 @@ export default function LabelerTab({
 }) {
   const [taskType, setTaskType] = useState(TASK_TYPE.CLASSIFICATION);
   const [classLabel, setClassLabel] = useState('');          // 图像分类标签
+  const [captionText, setCaptionText] = useState('');        // 多模态 Caption 描述
+  const [vqaList, setVqaList] = useState([]);                // 多模态 VQA 列表
+  const [vlmLoading, setVlmLoading] = useState(false);       // VLM API 加载状态
 
   // 在轨衍生算子调试参数与滤镜类型状态
   const [activeFilter, setActiveFilter] = useState('raw'); // 'raw' | 'dehaze' | 'histogram' | 'binarization'
@@ -170,11 +174,17 @@ export default function LabelerTab({
   // 目标检测/实例分割标注列表: [{ label, box, polygon, is_ai, confidence }]
   const [bboxes, setBboxes] = useState([]);
   const [minConfidence, setMinConfidence] = useState(0.0); // AI 预标注最小置信度过滤门限
+
+  // 视频抽帧时序标注追踪传播状态
+  const [propagateFrames, setPropagateFrames] = useState(5);
+  const [propagateLoading, setPropagateLoading] = useState(false);
+
   const [showKeyboardHelp, setShowKeyboardHelp] = useState(false); // 快捷键速查面板折叠控制
   const [polygonPoints, setPolygonPoints] = useState([]);     // 实例分割绘制中的多边形顶点 [{x, y}]
   const [isSemiAuto, setIsSemiAuto] = useState(false);
   const [semiAutoMode, setSemiAutoMode] = useState('bbox');   // 'bbox' or 'clicks'
   const [semiAutoClicks, setSemiAutoClicks] = useState([]);   // [{ x: float, y: float, is_foreground: boolean }]
+  const [semiAutoAlgorithm, setSemiAutoAlgorithm] = useState('grabcut'); // 'grabcut' or 'sam'
 
   // 高级画布视图变焦与拖拽状态管理器
   const [zoom, setZoom] = useState(1.0);
@@ -221,12 +231,12 @@ export default function LabelerTab({
     });
   };
 
-  // 运行后台半自动前景分割 GrabCut
+  // 运行后台半自动前景分割
   const runGrabCutInteraction = async (bbox, clicks) => {
     if (!selectedImage) return;
     try {
       showToast("正在运行后台半自动前景分割...", "info");
-      const res = await apiService.grabcutInteract(selectedImage.id, bbox, clicks);
+      const res = await apiService.grabcutInteract(selectedImage.id, bbox, clicks, semiAutoAlgorithm);
       if (res.status === 'success' && res.polygons && res.polygons.length > 0) {
         const canvas = canvasRef.current;
         const img = imageRef.current;
@@ -405,6 +415,8 @@ export default function LabelerTab({
 
     setBboxes([]);
     setClassLabel('');
+    setCaptionText('');
+    setVqaList([]);
     setPolygonPoints([]);
     setIsPanning(false);
     setIsReadOnly(false);
@@ -466,6 +478,16 @@ export default function LabelerTab({
       try {
         const data = await apiService.getImageDetails(activeImageId);
         const annotations = data.annotations || [];
+
+        // 载入多模态数据
+        const capAnn = annotations.find(ann => ann.annotation_type === 'caption');
+        setCaptionText(capAnn ? (capAnn.text_payload || '') : '');
+
+        const vqaAnns = annotations.filter(ann => ann.annotation_type === 'vqa');
+        setVqaList(vqaAnns.map(ann => ({
+          question: ann.label || '',
+          answer: ann.text_payload || ''
+        })));
 
         // 仅在切换新图片的瞬间，根据已有标注自动同步 taskType 模式
         let activeTaskType = currentTaskType;
@@ -643,6 +665,7 @@ export default function LabelerTab({
         if (bbox.is_ai && bbox.confidence !== undefined && bbox.confidence < minConfidence) {
           return;
         }
+        const isDriftWarning = bbox.is_ai && bbox.confidence !== undefined && bbox.confidence < 0.5;
         const [ymin, xmin, ymax, xmax] = bbox.box;
         const bx = xmin * (img.naturalWidth * scale) + xOffset;
         const by = ymin * (img.naturalHeight * scale) + yOffset;
@@ -651,9 +674,13 @@ export default function LabelerTab({
 
         const breatheIntensity = 4 + Math.sin(Date.now() / 250) * 3;
 
+        if (isDriftWarning) {
+          offCtx.setLineDash([4, 4]);
+        }
+
         if (bbox.polygon && bbox.polygon.length > 0) {
           offCtx.shadowBlur = breatheIntensity;
-          offCtx.shadowColor = bbox.is_ai ? 'rgba(239, 68, 68, 0.8)' : 'rgba(217, 184, 108, 0.8)';
+          offCtx.shadowColor = isDriftWarning ? 'rgba(239, 68, 68, 0.95)' : (bbox.is_ai ? 'rgba(239, 68, 68, 0.8)' : 'rgba(217, 184, 108, 0.8)');
           offCtx.beginPath();
           bbox.polygon.forEach((pt, i) => {
             const px = pt[0] * (img.naturalWidth * scale) + xOffset;
@@ -662,30 +689,38 @@ export default function LabelerTab({
             else offCtx.lineTo(px, py);
           });
           offCtx.closePath();
-          offCtx.strokeStyle = bbox.is_ai ? 'rgba(239, 68, 68, 0.8)' : 'rgba(217, 184, 108, 0.8)';
+          offCtx.strokeStyle = isDriftWarning ? '#ef4444' : (bbox.is_ai ? 'rgba(239, 68, 68, 0.8)' : 'rgba(217, 184, 108, 0.8)');
           offCtx.lineWidth = 2.0 / zoom;
           offCtx.stroke();
           offCtx.shadowBlur = 0;
-          offCtx.fillStyle = bbox.is_ai ? 'rgba(239, 68, 68, 0.15)' : 'rgba(217, 184, 108, 0.15)';
+          offCtx.fillStyle = isDriftWarning ? 'rgba(239, 68, 68, 0.25)' : (bbox.is_ai ? 'rgba(239, 68, 68, 0.15)' : 'rgba(217, 184, 108, 0.15)');
           offCtx.fill();
+
+          if (isDriftWarning) {
+            offCtx.setLineDash([]);
+          }
 
           const labelX = Math.min(...bbox.polygon.map(pt => pt[0] * (img.naturalWidth * scale) + xOffset));
           const labelY = Math.min(...bbox.polygon.map(pt => pt[1] * (img.naturalHeight * scale) + yOffset));
-          offCtx.fillStyle = bbox.is_ai ? '#ef4444' : '#d9b86c';
+          offCtx.fillStyle = isDriftWarning ? '#ef4444' : (bbox.is_ai ? '#ef4444' : '#d9b86c');
           offCtx.font = `bold ${Math.max(10, 12 / zoom)}px sans-serif`;
-          offCtx.fillText(`${bbox.label} [${idx + 1}]`, labelX + 5, labelY + 16);
+          const labelText = isDriftWarning ? `⚠️ 漂移: ${bbox.label} (${bbox.confidence.toFixed(2)})` : `${bbox.label} [${idx + 1}]`;
+          offCtx.fillText(labelText, labelX + 5, labelY + 16);
         } else {
           offCtx.shadowBlur = breatheIntensity;
-          offCtx.shadowColor = bbox.is_ai ? 'rgba(239, 68, 68, 0.8)' : 'rgba(99, 102, 241, 0.8)';
-          offCtx.strokeStyle = bbox.is_ai ? '#ef4444' : '#6366f1';
+          offCtx.shadowColor = isDriftWarning ? 'rgba(239, 68, 68, 0.95)' : (bbox.is_ai ? 'rgba(239, 68, 68, 0.8)' : 'rgba(99, 102, 241, 0.8)');
+          offCtx.strokeStyle = isDriftWarning ? '#ef4444' : (bbox.is_ai ? '#ef4444' : '#6366f1');
           offCtx.lineWidth = 2.0 / zoom;
           offCtx.strokeRect(bx, by, bw, bh);
           offCtx.shadowBlur = 0;
-          offCtx.fillStyle = bbox.is_ai ? 'rgba(239, 68, 68, 0.1)' : 'rgba(99, 102, 241, 0.1)';
+          offCtx.fillStyle = isDriftWarning ? 'rgba(239, 68, 68, 0.2)' : (bbox.is_ai ? 'rgba(239, 68, 68, 0.1)' : 'rgba(99, 102, 241, 0.1)');
           offCtx.fillRect(bx, by, bw, bh);
+          if (isDriftWarning) {
+            offCtx.setLineDash([]);
+          }
 
           const anchorLen = Math.max(6, 10 / zoom);
-          offCtx.strokeStyle = bbox.is_ai ? '#ef4444' : '#6366f1';
+          offCtx.strokeStyle = isDriftWarning ? '#ef4444' : (bbox.is_ai ? '#ef4444' : '#6366f1');
           offCtx.lineWidth = 3.0 / zoom;
 
           offCtx.beginPath();
@@ -701,9 +736,10 @@ export default function LabelerTab({
           offCtx.moveTo(bx + anchorLen, by + bh); offCtx.lineTo(bx, by + bh); offCtx.lineTo(bx, by + bh - anchorLen);
           offCtx.stroke();
 
-          offCtx.fillStyle = bbox.is_ai ? '#ef4444' : '#6366f1';
+          offCtx.fillStyle = isDriftWarning ? '#ef4444' : (bbox.is_ai ? '#ef4444' : '#6366f1');
           offCtx.font = `bold ${Math.max(10, 12 / zoom)}px sans-serif`;
-          offCtx.fillText(`${bbox.label} [${idx + 1}]`, bx + 5, by + 16);
+          const labelText = isDriftWarning ? `⚠️ 漂移: ${bbox.label} (${bbox.confidence.toFixed(2)})` : `${bbox.label} [${idx + 1}]`;
+          offCtx.fillText(labelText, bx + 5, by + 16);
         }
       });
 
@@ -1565,6 +1601,30 @@ export default function LabelerTab({
     showToast("已成功将所有 AI 预标注转换为确认的人工标注", "success");
   };
 
+  // 视频抽帧标注时序追踪传播方法
+  const handlePropagate = async () => {
+    if (!selectedImage || !images.length) return;
+    const currentIndex = images.findIndex(img => img.id === selectedImage.id);
+    if (currentIndex === -1) return;
+
+    const targetImages = images.slice(currentIndex + 1, currentIndex + 1 + propagateFrames);
+    if (targetImages.length === 0) {
+      showToast("没有后续图片帧可供传播追踪", "warning");
+      return;
+    }
+
+    const targetImageIds = targetImages.map(img => img.id);
+    setPropagateLoading(true);
+    try {
+      const res = await apiService.propagateVideoAnnotations(selectedImage.id, targetImageIds, taskType);
+      showToast(`✓ 时序标注跨帧传播成功！已自动追踪生成 ${res.propagated_count} 张后续帧的标注数据。`, "success");
+    } catch (err) {
+      showToast(`跨帧追踪传播失败: ${err.message}`, "error");
+    } finally {
+      setPropagateLoading(false);
+    }
+  };
+
   // 保存标注结果
   const refreshExportReadiness = useCallback(async () => {
     setExportReadinessLoading(true);
@@ -1613,6 +1673,66 @@ export default function LabelerTab({
       refreshExportReadiness();
     } catch (err) {
       showToast(`保存失败: ${err.message}`, "error");
+    }
+  };
+
+  const handleSaveVlm = async () => {
+    if (!selectedImage) return;
+    if (isReadOnly) {
+      showToast("⚠️ 当前处于只读模式，无法保存修改。图片正被其他用户编辑占用。", "error");
+      return;
+    }
+
+    try {
+      const captionAnns = [{
+        label: 'vlm_caption',
+        box: null,
+        polygon: null,
+        is_ai: false,
+        confidence: 1.0,
+        text_payload: captionText
+      }];
+      await apiService.saveAnnotations(selectedImage.id, 'caption', captionAnns, username);
+
+      const vqaAnns = vqaList.map(item => ({
+        label: item.question,
+        box: null,
+        polygon: null,
+        is_ai: false,
+        confidence: 1.0,
+        text_payload: item.answer
+      }));
+      await apiService.saveAnnotations(selectedImage.id, 'vqa', vqaAnns, username);
+
+      showToast("多模态 Caption 与 VQA 数据已成功保存入库！", "success");
+      refreshExportReadiness();
+    } catch (err) {
+      showToast(`保存多模态标注失败: ${err.message}`, "error");
+    }
+  };
+
+  const handleAiVlmPrelabel = async (mode, question = null) => {
+    if (!selectedImage) return;
+    setVlmLoading(true);
+    try {
+      showToast(`正在调用云端 VLM 自动生成 ${mode === 'caption' ? '图像详细描述' : '视觉问答对'}...`, "info");
+      const providerToUse = apiProvider || 'openai';
+      const res = await apiService.vlmPrelabel(selectedImage.id, mode, question, providerToUse);
+      if (res.status === 'success') {
+        if (mode === 'caption') {
+          setCaptionText(res.text_payload);
+          showToast("✓ 图像描述 (Caption) 生成完成！已载入编辑区。", "success");
+        } else {
+          const newVqa = { question: res.label, answer: res.text_payload };
+          setVqaList(prev => [...prev, newVqa]);
+          showToast(`✓ 问答对 [${res.label}] 生成完成！已载入编辑区。`, "success");
+        }
+        refreshExportReadiness();
+      }
+    } catch (err) {
+      showToast(`VLM 自动标注失败: ${err.message}`, "error");
+    } finally {
+      setVlmLoading(false);
     }
   };
 
@@ -1699,14 +1819,22 @@ export default function LabelerTab({
   handlePrevImageRef.current = handlePrevImage;
   handleNextImageRef.current = handleNextImage;
   handleClosePolygonRef.current = handleClosePolygon;
+  useWorkflowTargetFocus('labeler', `${taskType}-${exportReadinessLoading}`);
 
   return (
-    <div className={`labeler-container ${taskType === '3d_lidar' ? 'labeler-container-3d' : ''}`}>
+    <div className={`labeler-container ${taskType === '3d_lidar' ? 'labeler-container-3d' : ''}`} data-workflow-section="asset_annotation">
 
       {/* 左侧控制：AI 预标注配置 (已抽取高解耦子组件) */}
       <LabelerSidebar
         modelSource={modelSource}
         setModelSource={setModelSource}
+        captionText={captionText}
+        setCaptionText={setCaptionText}
+        vqaList={vqaList}
+        setVqaList={setVqaList}
+        handleSaveVlm={handleSaveVlm}
+        handleAiVlmPrelabel={handleAiVlmPrelabel}
+        vlmLoading={vlmLoading}
         apiProvider={apiProvider}
         setApiProvider={setApiProvider}
         modelPath={modelPath}
@@ -1726,6 +1854,8 @@ export default function LabelerTab({
         setSemiAutoMode={setSemiAutoMode}
         semiAutoClicks={semiAutoClicks}
         setSemiAutoClicks={setSemiAutoClicks}
+        semiAutoAlgorithm={semiAutoAlgorithm}
+        setSemiAutoAlgorithm={setSemiAutoAlgorithm}
         classLabel={classLabel}
         setClassLabel={setClassLabel}
         activeBoxLabel={activeBoxLabel}
@@ -1736,6 +1866,11 @@ export default function LabelerTab({
         isReadOnly={isReadOnly}
         setShowConfigModal={setShowConfigModal}
         loadApiSettings={loadApiSettings}
+        images={images}
+        propagateFrames={propagateFrames}
+        setPropagateFrames={setPropagateFrames}
+        handlePropagate={handlePropagate}
+        propagateLoading={propagateLoading}
         filterTuningPanel={
           <ProcessorTuningHUD
             showToast={showToast}

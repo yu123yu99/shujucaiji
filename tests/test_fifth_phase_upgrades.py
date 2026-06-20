@@ -9,28 +9,6 @@ import pytest
 from src.config.config_manager import ConfigManager
 from src.db.db_manager import DBManager
 from src.predictor.lidar_predictor import LidarPredictor
-from src.predictor.tensorrt_quantizer import TensorRTQuantizer
-
-def test_tensorrt_quantizer_simulate_compilation(tmp_path):
-    """测试 TensorRT 一键量化编译仿真器逻辑"""
-    config = ConfigManager()
-    # 强制将量化路径隔离至测试专用 models 目录
-    test_engine_path = str(tmp_path / "models" / "pointpillars.engine")
-    config.set("lidar_predictor.trt_engine_path", test_engine_path)
-    config.set("lidar_predictor.trt_precision", "fp16")
-
-    quantizer = TensorRTQuantizer(config)
-    success = quantizer.simulate_build()
-
-    assert success is True
-    assert os.path.exists(test_engine_path)
-
-    # 清理产生的测试桩
-    try:
-        os.remove(test_engine_path)
-    except Exception:
-        pass
-
 def test_lidar_predictor_graceful_onnx_and_geometric_fallback(tmp_path):
     """测试雷达预测器从 TensorRT 到 ONNX 的完美优雅自适应降级"""
     config = ConfigManager()
@@ -386,4 +364,3 @@ def test_active_learning_reevaluate_api_route(mock_onnx_adapter_cls, clean_db, m
             os.remove(model_file_path)
         except Exception:
             pass
-

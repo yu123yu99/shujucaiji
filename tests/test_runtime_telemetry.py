@@ -40,7 +40,7 @@ def test_collect_system_telemetry_uses_observed_values(monkeypatch):
 
 
 def test_celery_heartbeat_does_not_generate_random_telemetry():
-    source = Path("src/trainer/celery_app.py").read_text(encoding="utf-8")
+    source = Path("src/runtime/celery_app.py").read_text(encoding="utf-8")
     heartbeat_source = source.split("def heartbeat_sender", 1)[1].split(
         "threading.Thread", 1
     )[0]

@@ -12,6 +12,11 @@ services:
       - pg_data:/var/lib/postgresql/data
     expose:
       - "5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-shujucaiji}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
   # Redis cache and distributed queue.
   redis-master:
@@ -64,6 +69,27 @@ services:
     expose:
       - "26379"
 
+  # One-shot schema migration gate shared by API and workers.
+  migrate:
+    build:
+      context: .
+      target: final
+    container_name: shujucaiji_migrate
+    command: python -m alembic upgrade head
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      - DATABASE_DB_TYPE=postgresql
+      - DATABASE_HOST=db
+      - DATABASE_PORT=5432
+      - DATABASE_USER=${POSTGRES_USER:-postgres}
+      - DATABASE_PASSWORD=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD before starting docker compose}
+      - DATABASE_NAME=${POSTGRES_DB:-shujucaiji}
+    volumes:
+      - ./data:/app/data
+    restart: "no"
+
   # FastAPI web service.
   app:
     build:
@@ -72,9 +98,12 @@ services:
     container_name: shujucaiji_app
     restart: always
     depends_on:
-      - db
-      - redis-master
-      - redis-sentinel-1
+      migrate:
+        condition: service_completed_successfully
+      redis-master:
+        condition: service_started
+      redis-sentinel-1:
+        condition: service_started
     environment:
       - REDIS_URL=redis+sentinel://redis-sentinel-1:26379,redis-sentinel-2:26379,redis-sentinel-3:26379/mymaster/0
       - DATABASE_DB_TYPE=postgresql
@@ -95,11 +124,14 @@ services:
       target: final
     container_name: shujucaiji_worker
     restart: always
-    command: python -m celery -A src.trainer.celery_app worker --loglevel=info
+    command: python -m celery -A src.runtime.celery_app worker --loglevel=info
     depends_on:
-      - redis-master
-      - redis-sentinel-1
-      - db
+      migrate:
+        condition: service_completed_successfully
+      redis-master:
+        condition: service_started
+      redis-sentinel-1:
+        condition: service_started
     environment:
       - REDIS_URL=redis+sentinel://redis-sentinel-1:26379,redis-sentinel-2:26379,redis-sentinel-3:26379/mymaster/0
       - DATABASE_DB_TYPE=postgresql

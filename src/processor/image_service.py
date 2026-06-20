@@ -86,6 +86,65 @@ class ImageService:
         processed_filename = f"proc_{image_id}_{name}_{suffix}{ext or '.png'}"
         processed_path = os.path.join(processed_dir, processed_filename)
         cv2.imwrite(processed_path, processed_img)
+
+        processed_image_id = self.db.add_image(processed_filename, processed_path)
+
+        # 特征哈希计算并更新 (防重复资产)
+        try:
+            from src.processor.data_cleaner import DuplicateDetectionProcessor
+            cleaner = DuplicateDetectionProcessor(self.config)
+            h_val = cleaner.compute_ahash(processed_img)
+            self.db.update_image_hash(image_id, h_val)
+            self.db.update_image_hash(processed_image_id, h_val)
+        except Exception as ex:
+            logger.warning("Error updating image hash fingerprint: %s", ex)
+
+        return {
+            "status": "success",
+            "processed_image_path": processed_path,
+            "processed_image_id": processed_image_id,
+            "processed_filename": processed_filename,
+        }
+
+    def process_image_dag(self, image_id: int, dag_configs: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """
+        基于 DAG 的通用预处理拓扑流水线服务：
+        加载图片、执行 DAG 拓扑管道、更新指纹、注册资产
+        """
+        image_info = self.db.get_image_by_id(image_id)
+        if not image_info:
+            raise ValueError("Image not found")
+
+        local_path = image_info["local_path"]
+        img = cv2.imread(local_path)
+        if img is None:
+            raise ValueError("Failed to read image file.")
+
+        from src.processor.pipeline import DAGImageProcessingPipeline
+        pipeline = DAGImageProcessingPipeline.from_dag_config(self.config, dag_configs, db=self.db)
+        processed_img = pipeline.execute(img)
+
+        # 物理过滤
+        if processed_img is None:
+            self.db.update_image_status(image_id, "discarded")
+            return {
+                "status": "filtered",
+                "message": "Image was filtered and moved to trash.",
+                "processed_image_path": None,
+                "processed_image_id": None,
+                "processed_filename": None,
+            }
+
+        # 保存处理后资产
+        processed_dir = self.config.get("storage.processed_data_dir", "data/processed")
+        os.makedirs(processed_dir, exist_ok=True)
+
+        source_name = os.path.basename(image_info["filename"])
+        name, ext = os.path.splitext(source_name)
+        suffix = uuid.uuid4().hex[:8]
+        processed_filename = f"proc_{image_id}_{name}_{suffix}{ext or '.png'}"
+        processed_path = os.path.join(processed_dir, processed_filename)
+        cv2.imwrite(processed_path, processed_img)
         
         processed_image_id = self.db.add_image(processed_filename, processed_path)
 
@@ -105,6 +164,7 @@ class ImageService:
             "processed_image_id": processed_image_id,
             "processed_filename": processed_filename,
         }
+
 
     def process_image_step(self, image_id: int, pipeline_configs: List[Dict[str, Any]], step_index: int) -> Dict[str, Any]:
         """

@@ -15,6 +15,10 @@ from src.config.model_roles import (
 )
 from src.db.db_manager import DBManager
 from src.inference.onnx_adapter import ONNXModelAdapter
+from src.processor.quality_filter import ImageQualityFilter
+from src.inference.api_adapter import APIModelAdapter
+from src.runtime.queue_health import is_redis_available
+import json
 
 # 全局任务状态字典
 import_tasks_status: Dict[str, Dict[str, Any]] = {}
@@ -61,7 +65,10 @@ class VideoImportQueueManager:
         raw_dir: str,
         max_extract_limit: int,
         auto_prelabel: bool = True,
-        scene_threshold: float = 0.5
+        scene_threshold: float = 0.5,
+        auto_caption: bool = False,
+        auto_vqa: bool = False,
+        vqa_question: Optional[str] = None
     ) -> str:
         task_id = str(uuid.uuid4())
         import_tasks_status[task_id] = {
@@ -80,7 +87,10 @@ class VideoImportQueueManager:
             "raw_dir": raw_dir,
             "max_extract_limit": max_extract_limit,
             "auto_prelabel": auto_prelabel,
-            "scene_threshold": scene_threshold
+            "scene_threshold": scene_threshold,
+            "auto_caption": auto_caption,
+            "auto_vqa": auto_vqa,
+            "vqa_question": vqa_question
         })
         return task_id
 
@@ -104,6 +114,9 @@ class VideoImportQueueManager:
         max_extract_limit = task["max_extract_limit"]
         auto_prelabel = task["auto_prelabel"]
         scene_threshold = task.get("scene_threshold", 0.5)
+        auto_caption = task.get("auto_caption", False)
+        auto_vqa = task.get("auto_vqa", False)
+        vqa_question = task.get("vqa_question", None)
 
         import_tasks_status[task_id]["status"] = "processing"
         import_tasks_status[task_id]["message"] = "正在打开视频并读取帧结构..."
@@ -127,7 +140,6 @@ class VideoImportQueueManager:
 
             if prelabel_role and self.config and self.db:
                 slice_size = int(self.config.get("celery.slice_size", 10))
-                from src.trainer.task_dispatcher import is_redis_available
                 broker_url = self.config.get("celery.broker_url", "redis://127.0.0.1:6379/0")
                 if is_redis_available(broker_url):
                     workers = self.db.get_all_celery_workers()
@@ -170,6 +182,17 @@ class VideoImportQueueManager:
                 else:
                     print(f"[Video Queue] Configured video pre-label model not found: {model_path}")
 
+            # 初始化 APIModelAdapter（如果开启多模态标注）
+            api_adapter = None
+            if (auto_caption or auto_vqa) and self.config:
+                try:
+                    api_adapter = APIModelAdapter(self.config)
+                except Exception as e:
+                    print(f"[Video Queue] Failed to initialize APIModelAdapter: {e}")
+
+            # 初始化图像质量初筛器
+            quality_filter = ImageQualityFilter(self.config)
+
             # 2. 开始抽帧流程
             cap = cv2.VideoCapture(video_path)
             if not cap.isOpened():
@@ -203,53 +226,66 @@ class VideoImportQueueManager:
                 if saved_count >= max_extract_limit:
                     break
 
+                # 帧前置质量初筛：不合规帧直接丢弃，不作为候选
+                if not quality_filter.check_quality(frame):
+                    frame_idx += 1
+                    continue
+
                 should_save = False
+                current_gray = None
+                current_hist = None
 
                 if method == "fps":
                     if frame_idx % frame_interval == 0:
                         should_save = True
                 elif method == "motion":
                     small_frame = cv2.resize(frame, (320, 240)) if (width > 320 or height > 240) else frame
-                    gray = cv2.cvtColor(small_frame, cv2.COLOR_BGR2GRAY)
-                    gray = cv2.GaussianBlur(gray, (15, 15), 0)
+                    current_gray = cv2.cvtColor(small_frame, cv2.COLOR_BGR2GRAY)
+                    current_gray = cv2.GaussianBlur(current_gray, (15, 15), 0)
 
                     if prev_gray is not None:
-                        diff = cv2.absdiff(prev_gray, gray)
+                        diff = cv2.absdiff(prev_gray, current_gray)
                         _, thresh = cv2.threshold(diff, 20, 255, cv2.THRESH_BINARY)
                         motion_ratio = (np.sum(thresh == 255) / thresh.size) * 100.0
                         if motion_ratio > motion_threshold:
                             should_save = True
-                    prev_gray = gray
+                    else:
+                        should_save = True
                 elif method == "scene":
                     small_frame = cv2.resize(frame, (160, 120)) if (width > 160 or height > 120) else frame
                     hsv = cv2.cvtColor(small_frame, cv2.COLOR_BGR2HSV)
-                    hist = cv2.calcHist([hsv], [0, 1], None, [30, 32], [0, 180, 0, 256])
-                    cv2.normalize(hist, hist, 0, 1, cv2.NORM_MINMAX)
+                    current_hist = cv2.calcHist([hsv], [0, 1], None, [30, 32], [0, 180, 0, 256])
+                    cv2.normalize(current_hist, current_hist, 0, 1, cv2.NORM_MINMAX)
 
                     if prev_hist is not None:
-                        score = cv2.compareHist(prev_hist, hist, cv2.HISTCMP_CORREL)
+                        score = cv2.compareHist(prev_hist, current_hist, cv2.HISTCMP_CORREL)
                         if score < scene_threshold:
                             should_save = True
-                    prev_hist = hist
+                    else:
+                        should_save = True
 
                 if should_save:
                     filename = f"{video_basename}_frame_{frame_idx}_{uuid.uuid4().hex[:6]}.jpg"
                     save_path = os.path.join(raw_dir, filename)
                     cv2.imwrite(save_path, frame)
 
+                    # 仅在物理写入成功后，才更新对比基准以去重
+                    if method == "motion":
+                        prev_gray = current_gray
+                    elif method == "scene":
+                        prev_hist = current_hist
+
                     if self.db:
-                        # 确保 add_image 引入锁或通过 session 管理
                         image_id = self.db.add_image(filename=filename, local_path=save_path)
 
                         if use_distributed:
-                            # 分布式分片收集
                             pending_slice_frames.append({"id": image_id, "path": save_path})
                             if len(pending_slice_frames) >= slice_size:
-                                from src.trainer.celery_app import run_prelabel_slice
+                                from src.runtime.celery_app import run_prelabel_slice
                                 run_prelabel_slice.delay(pending_slice_frames.copy(), model_path, conf_threshold)
                                 pending_slice_frames.clear()
                         else:
-                            # 3. 运行本地模型预标注并保存标注结果
+                            # 3. 运行本地检测模型预标注
                             if model_adapter is not None:
                                 try:
                                     detections = model_adapter.predict_detection(frame)
@@ -266,6 +302,35 @@ class VideoImportQueueManager:
                                 except Exception as pred_err:
                                     print(f"[Video Queue] Pre-labeling prediction failed: {pred_err}")
 
+                            # 4. 运行大模型详细描述预标注
+                            if auto_caption and api_adapter is not None:
+                                try:
+                                    caption_text = api_adapter.predict_caption(save_path)
+                                    if caption_text:
+                                        self.db.save_annotations(image_id, "caption", [{
+                                            "label": "caption",
+                                            "confidence": 1.0,
+                                            "is_ai_prelabeled": 1,
+                                            "text_payload": caption_text
+                                        }])
+                                except Exception as cap_err:
+                                    print(f"[Video Queue] Auto caption failed: {cap_err}")
+
+                            # 5. 运行大模型 VQA 对生成预标注
+                            if auto_vqa and api_adapter is not None:
+                                try:
+                                    q = vqa_question or "Describe what is happening in the image."
+                                    answer_text = api_adapter.predict_vqa(save_path, question=q)
+                                    if answer_text:
+                                        self.db.save_annotations(image_id, "vqa", [{
+                                            "label": q,
+                                            "confidence": 1.0,
+                                            "is_ai_prelabeled": 1,
+                                            "text_payload": answer_text
+                                        }])
+                                except Exception as vqa_err:
+                                    print(f"[Video Queue] Auto VQA failed: {vqa_err}")
+
                     saved_count += 1
                     import_tasks_status[task_id]["extracted_count"] = saved_count
 
@@ -277,18 +342,20 @@ class VideoImportQueueManager:
 
             cap.release()
 
-            # 4. 分发最后未满一组 slice_size 的帧
+            # 4. 分发最后未满一组 slice_size 的大尺度分布式任务
             if use_distributed and pending_slice_frames:
-                from src.trainer.celery_app import run_prelabel_slice
+                from src.runtime.celery_app import run_prelabel_slice
                 run_prelabel_slice.delay(pending_slice_frames.copy(), model_path, conf_threshold)
                 pending_slice_frames.clear()
 
             import_tasks_status[task_id]["status"] = "completed"
             import_tasks_status[task_id]["progress"] = 100.0
-            if prelabel_role:
-                import_tasks_status[task_id]["message"] = f"成功提取 {saved_count} 帧图像并完成自动预标注。"
+            msg = f"成功提取 {saved_count} 帧图像"
+            if prelabel_role or auto_caption or auto_vqa:
+                msg += "并完成自动多模态预标注。"
             else:
-                import_tasks_status[task_id]["message"] = f"成功提取 {saved_count} 帧图像。"
+                msg += "。"
+            import_tasks_status[task_id]["message"] = msg
 
         except Exception as e:
             print(f"[Video Queue] Failed to process task {task_id}: {e}")

@@ -9,6 +9,10 @@ from src.exporter.voc_exporter import VocDatasetExporter
 from src.exporter.kitti_exporter import KittiDatasetExporter
 from src.exporter.nuscenes_exporter import NuscenesDatasetExporter
 from src.exporter.imagenet_exporter import ImagenetDatasetExporter
+from src.exporter.huggingface_exporter import HuggingFaceDatasetExporter
+from src.exporter.vlm_exporter import VLMDatasetExporter
+from src.exporter.webdataset_exporter import WebDatasetExporter
+from src.exporter.manifest_exporter import ManifestDatasetExporter
 
 class DatasetExporter:
     """
@@ -28,10 +32,20 @@ class DatasetExporter:
             "voc": VocDatasetExporter,
             "kitti": KittiDatasetExporter,
             "nuscenes": NuscenesDatasetExporter,
-            "imagenet": ImagenetDatasetExporter
+            "imagenet": ImagenetDatasetExporter,
+            "huggingface": HuggingFaceDatasetExporter,
+            "llava": VLMDatasetExporter,
+            "sharegpt": VLMDatasetExporter,
+            "webdataset": WebDatasetExporter,
+            "manifest": ManifestDatasetExporter
         }
 
-    def export_dataset(self, format_type: str) -> str:
+    def export_dataset(
+        self,
+        format_type: str,
+        *,
+        workspace_id: str | None = None,
+    ) -> str:
         """
         统一数据集导出方法。
         根据指定格式实例化对应的策略导出类执行打包。
@@ -42,9 +56,21 @@ class DatasetExporter:
                 f"Unsupported export dataset format: {format_type}. "
                 f"Supported formats are: {list(self._exporters.keys())}"
             )
+        if workspace_id and fmt != "manifest":
+            raise ValueError(
+                "Workspace-scoped dataset export currently requires "
+                "the manifest format."
+            )
 
         exporter_cls = self._exporters[fmt]
-        exporter = exporter_cls(self.config, self.db)
+        if fmt == "manifest":
+            exporter = exporter_cls(
+                self.config,
+                self.db,
+                workspace_id=workspace_id,
+            )
+        else:
+            exporter = exporter_cls(self.config, self.db)
         return exporter.export()
 
     def export_coco(self) -> str:
@@ -70,3 +96,23 @@ class DatasetExporter:
     def export_imagenet(self) -> str:
         """ImageNet classification dataset export."""
         return self.export_dataset("imagenet")
+
+    def export_huggingface(self) -> str:
+        """HuggingFace ImageFolder 格式数据集导出。"""
+        return self.export_dataset("huggingface")
+
+    def export_llava(self) -> str:
+        """LLaVA 多模态对话格式数据集导出。"""
+        return self.export_dataset("llava")
+
+    def export_sharegpt(self) -> str:
+        """ShareGPT 多模态对话格式数据集导出。"""
+        return self.export_dataset("sharegpt")
+
+    def export_webdataset(self) -> str:
+        """WebDataset tar打包格式数据集导出。"""
+        return self.export_dataset("webdataset")
+
+    def export_manifest(self) -> str:
+        """Modality-neutral annotated asset manifest export."""
+        return self.export_dataset("manifest")

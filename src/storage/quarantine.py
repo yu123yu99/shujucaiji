@@ -104,10 +104,13 @@ class QuarantineManager:
         return purged
 
     def _is_managed(self, path: Path) -> bool:
-        return any(
-            os.path.commonpath([str(root), str(path)]) == str(root)
-            for root in self._managed_roots
-        )
+        for root in self._managed_roots:
+            try:
+                path.relative_to(root)
+                return True
+            except ValueError:
+                continue
+        return False
 
     def _write_audit(
         self,

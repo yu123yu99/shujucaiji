@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from src.api.routes import api_websocket_router, router as api_router
+from src.api.routes import router as api_router
 from src.api.routes.websocket import router as ws_router
 from src.config.config_manager import ConfigManager
 from src.config.lifespan_manager import LazyDBManager, on_shutdown, on_startup
@@ -53,6 +53,13 @@ def install_security_headers(app: FastAPI, config: ConfigManager) -> None:
         return response
 
 
+def required_text_config(config: ConfigManager, key: str) -> str:
+    value = config.get(key)
+    if value is None or not str(value).strip():
+        raise ValueError(f"Missing required configuration: {key}")
+    return str(value).strip()
+
+
 def create_app(config_path: str = "config.yaml") -> FastAPI:
     config = ConfigManager(config_path=config_path)
     validate_security_configuration(config)
@@ -66,9 +73,9 @@ def create_app(config_path: str = "config.yaml") -> FastAPI:
             on_shutdown(fastapi_app)
 
     app = FastAPI(
-        title="Intelligent Data Collection and Annotation API",
-        description="Backend API for data crawling, annotation, preprocessing, model inference, and fine-tuning workflows.",
-        version="1.0.0",
+        title=required_text_config(config, "server.openapi.title"),
+        description=required_text_config(config, "server.openapi.description"),
+        version=required_text_config(config, "server.openapi.version"),
         lifespan=lifespan,
     )
 
@@ -94,7 +101,6 @@ def create_app(config_path: str = "config.yaml") -> FastAPI:
     install_security_headers(app, config)
 
     app.include_router(api_router, prefix="/api")
-    app.include_router(api_websocket_router, prefix="/api")
     app.include_router(ws_router)
 
     model_dir = config.get("storage.model_dir")

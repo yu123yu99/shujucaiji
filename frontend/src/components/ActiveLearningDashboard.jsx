@@ -7,6 +7,8 @@ import './ActiveLearningDashboard.css';
 export default function ActiveLearningDashboard({ onImageSelected, showToast }) {
   const [candidates, setCandidates] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [driftCandidates, setDriftCandidates] = useState([]);
+  const [driftLoading, setDriftLoading] = useState(false);
   const [hoveredPoint, setHoveredPoint] = useState(null);
   const [systemStatus, setSystemStatus] = useState({
     redis_connected: true,
@@ -51,9 +53,25 @@ export default function ActiveLearningDashboard({ onImageSelected, showToast }) 
     }
   }, [showToast]);
 
+  const fetchDriftCandidates = useCallback(async () => {
+    try {
+      setDriftLoading(true);
+      const res = await apiFetch('/api/images/active-learning/drift-candidates?limit=12');
+      if (res.ok) {
+        const data = await res.json();
+        setDriftCandidates(data);
+      }
+    } catch (err) {
+      console.error("加载漂移纠偏候选样本失败:", err);
+    } finally {
+      setDriftLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     fetchCandidates();
-  }, [fetchCandidates]);
+    fetchDriftCandidates();
+  }, [fetchCandidates, fetchDriftCandidates]);
 
   const loadSystemStatus = useCallback(async () => {
     try {
@@ -162,10 +180,19 @@ export default function ActiveLearningDashboard({ onImageSelected, showToast }) 
     setHoveredPoint(found);
   };
 
+  const hasMeasuredUncertainty = candidates.some(item => Number(item.score) > 0);
+  const candidateSubtitle = hasMeasuredUncertainty
+    ? '候选集基于模型不确定度与图像哈希多样性综合排序，优先推送高价值未标注样本。'
+    : '当前候选集尚未形成非零不确定度评分，系统按未标注样本与稳定 ID 进行兜底排序；重新评估后会切换为真实不确定度排序。';
+  const rankingTitle = hasMeasuredUncertainty
+    ? '高不确定度样本推荐'
+    : '待评估样本推荐';
+  const rankingMetricLabel = hasMeasuredUncertainty ? '不确定度' : '当前评分';
+
   // 4. 一键挖掘并推送至智能标定流水线
   const handlePushToLabel = (item) => {
     if (!item) return;
-    showToast(`🛸 成功锁定高熵价值样本: ${item.filename}，进入智能标注！`, "success");
+    showToast(`🛸 成功锁定${hasMeasuredUncertainty ? '高不确定度样本' : '待评估样本'}: ${item.filename}，进入智能标注！`, "success");
 
     // 弹性切换并唤醒上层标注卡片
     if (onImageSelected) {
@@ -186,10 +213,10 @@ export default function ActiveLearningDashboard({ onImageSelected, showToast }) 
       {/* 头部装饰 */}
       <div className="flex-column">
         <span className="processor-canvas-title" style={{ fontSize: '18px', color: '#f3f4f6', letterSpacing: '0.5px' }}>
-          🧠 AI 不确定度与多样性主动学习队列
+          🧠 主动学习与样本优先级队列
         </span>
         <span style={{ fontSize: '12px', color: 'rgba(255, 255, 255, 0.4)', marginTop: '4px' }}>
-          候选集基于模型真实不确定度与图像哈希多样性综合排序，优先推送高价值未标注样本。
+          {candidateSubtitle}
         </span>
       </div>
 
@@ -205,7 +232,7 @@ export default function ActiveLearningDashboard({ onImageSelected, showToast }) 
           boxShadow: '0 0 12px rgba(234, 179, 8, 0.15)',
           width: '100%'
         }}>
-          ⚠️ 监测到异步计算节点 (Celery Worker) 离线，微调训练将降级为单线程同步执行，可能会引发界面短暂无响应。
+          ⚠️ 监测到异步计算节点 (Celery Worker) 离线，相关批处理会使用本地降级通道执行；大任务建议启动 Worker 后再运行。
         </div>
       )}
 
@@ -252,7 +279,7 @@ export default function ActiveLearningDashboard({ onImageSelected, showToast }) 
                 <div className="flex-column justify-center" style={{ flex: 1 }}>
                   <span style={{ fontSize: '11px', fontWeight: 'bold', color: '#f3f4f6' }}>{hoveredPoint.filename}</span>
                   <span style={{ fontSize: '10px', color: 'rgba(255,255,255,0.5)', marginTop: '3px' }}>
-                    信息熵: <b style={{ color: hoveredPoint.score > 0.75 ? '#f43f5e' : '#5eead4' }}>{hoveredPoint.score.toFixed(3)}</b>
+                    {rankingMetricLabel}: <b style={{ color: hoveredPoint.score > 0.75 ? '#f43f5e' : '#5eead4' }}>{hoveredPoint.score.toFixed(3)}</b>
                   </span>
                   <span style={{ fontSize: '9px', color: '#d9b86c', marginTop: '2px', fontWeight: 'bold' }}>
                     🚨 点击此点立刻一键派发标注
@@ -262,71 +289,143 @@ export default function ActiveLearningDashboard({ onImageSelected, showToast }) 
             )}
           </div>
         </div>
- 
-        {/* 右侧：香农熵最高亟待标注的“硬骨头”数据排队表 */}
-        <div className="glass-panel active-learning-card flex-column" style={{ flex: '2 1 500px', padding: '20px', minHeight: '442px' }}>
-          <span style={{ fontSize: '13px', fontWeight: 'bold', color: '#d9b86c', borderBottom: '1px solid rgba(255,255,255,0.06)', paddingBottom: '10px', marginBottom: '15px' }}>
-            🛸 高价值高熵“硬骨头”样本智能推送通道 (高不确定度排队队列)
-          </span>
- 
-          {loading ? (
-            <div className="flex-column align-center justify-center" style={{ flex: 1, gap: '10px' }}>
-              <div style={{ width: '20px', height: '20px', border: '2px solid rgba(56, 189, 248, 0.2)', borderTopColor: '#8db7e8', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />
-              <span style={{ fontSize: '11px', color: 'rgba(255,255,255,0.4)', fontFamily: 'monospace' }}>正在扫描主动学习池...</span>
-            </div>
-          ) : candidates.length === 0 ? (
-            <div className="flex-column align-center justify-center" style={{ flex: 1, color: 'rgba(255,255,255,0.3)', fontSize: '11px' }}>
-              🟢 大盘健康：所有高不确定度样本均已标注，数据飞轮运转完美！
-            </div>
-          ) : (
-            <div className="flex-column gap-8" style={{ width: '100%' }}>
-              {candidates.map((item, idx) => (
-                <div
-                  key={item.id}
-                  className="flex-row align-center justify-between"
-                  style={{
-                    backgroundColor: 'rgba(255,255,255,0.02)',
-                    border: '1px solid rgba(255,255,255,0.04)',
-                    borderRadius: '8px',
-                    padding: '8px 12px',
-                    transition: 'all 0.25s ease'
-                  }}
-                >
-                  <div className="flex-row align-center gap-10">
-                    <span style={{ fontSize: '11px', fontWeight: 'bold', color: 'rgba(255,255,255,0.3)', width: '15px' }}>
-                      {String(idx + 1).padStart(2, '0')}
-                    </span>
-                    <img
-                      src={`/api/images/${item.id}/binary`}
-                      alt=""
-                      style={{ width: '45px', height: '35px', objectFit: 'cover', borderRadius: '4px', border: '1px solid rgba(255,255,255,0.05)' }}
-                    />
-                    <div className="flex-column">
-                      <span style={{ fontSize: '11px', fontWeight: 'bold', color: '#f3f4f6' }}>{item.filename}</span>
-                      <span style={{ fontSize: '9px', color: 'rgba(255,255,255,0.4)', marginTop: '2px' }}>
-                        不确定度评分 (得分): <b style={{ color: item.score > 0.75 ? '#f43f5e' : '#d9b86c' }}>{item.score.toFixed(4)}</b>
-                      </span>
-                    </div>
-                  </div>
 
-                  <button
-                    onClick={() => handlePushToLabel(item)}
-                    className="btn-primary"
+        {/* 右侧：双通道样本智能排队表 */}
+        <div className="flex-row gap-20" style={{ flex: '2 1 600px', flexWrap: 'wrap', minHeight: '442px' }}>
+
+          {/* 通道 1：高不确定度未标注样本推送 */}
+          <div className="glass-panel active-learning-card flex-column" style={{ flex: '1 1 280px', padding: '20px' }}>
+            <span style={{ fontSize: '13px', fontWeight: 'bold', color: '#d9b86c', borderBottom: '1px solid rgba(255,255,255,0.06)', paddingBottom: '10px', marginBottom: '15px' }}>
+              {rankingTitle}
+            </span>
+
+            {loading ? (
+              <div className="flex-column align-center justify-center" style={{ flex: 1, gap: '10px' }}>
+                <div style={{ width: '20px', height: '20px', border: '2px solid rgba(56, 189, 248, 0.2)', borderTopColor: '#8db7e8', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />
+                <span style={{ fontSize: '11px', color: 'rgba(255,255,255,0.4)', fontFamily: 'monospace' }}>正在扫描...</span>
+              </div>
+            ) : candidates.length === 0 ? (
+              <div className="flex-column align-center justify-center" style={{ flex: 1, color: 'rgba(255,255,255,0.3)', fontSize: '11px' }}>
+                🟢 大盘已标注完毕，飞轮运转完美！
+              </div>
+            ) : (
+              <div className="flex-column gap-8" style={{ width: '100%' }}>
+                {candidates.map((item, idx) => (
+                  <div
+                    key={item.id}
+                    className="flex-row align-center justify-between"
                     style={{
-                      padding: '4px 10px',
-                      fontSize: '10px',
-                      height: '24px',
-                      backgroundColor: item.score > 0.75 ? 'rgba(244, 63, 94, 0.25)' : 'rgba(94, 234, 212, 0.25)',
-                      borderColor: item.score > 0.75 ? '#f43f5e' : '#5eead4',
-                      color: item.score > 0.75 ? '#ef8f8f' : '#5eead4'
+                      backgroundColor: 'rgba(255,255,255,0.02)',
+                      border: '1px solid rgba(255,255,255,0.04)',
+                      borderRadius: '8px',
+                      padding: '8px 12px',
+                      transition: 'all 0.25s ease'
                     }}
                   >
-                    🛸 挖掘推送
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
+                    <div className="flex-row align-center gap-10">
+                      <span style={{ fontSize: '11px', fontWeight: 'bold', color: 'rgba(255,255,255,0.3)', width: '15px' }}>
+                        {String(idx + 1).padStart(2, '0')}
+                      </span>
+                      <img
+                        src={`/api/images/${item.id}/binary`}
+                        alt=""
+                        style={{ width: '45px', height: '35px', objectFit: 'cover', borderRadius: '4px', border: '1px solid rgba(255,255,255,0.05)' }}
+                      />
+                      <div className="flex-column">
+                        <span style={{ fontSize: '11px', fontWeight: 'bold', color: '#f3f4f6' }}>{item.filename.substring(0, 15)}...</span>
+                        <span style={{ fontSize: '9px', color: 'rgba(255,255,255,0.4)', marginTop: '2px' }}>
+                          {rankingMetricLabel}: <b style={{ color: item.score > 0.75 ? '#f43f5e' : '#d9b86c' }}>{item.score.toFixed(3)}</b>
+                        </span>
+                      </div>
+                    </div>
+
+                    <button
+                      onClick={() => handlePushToLabel(item)}
+                      className="btn-primary"
+                      style={{
+                        padding: '4px 10px',
+                        fontSize: '10px',
+                        height: '24px',
+                        backgroundColor: item.score > 0.75 ? 'rgba(244, 63, 94, 0.25)' : 'rgba(94, 234, 212, 0.25)',
+                        borderColor: item.score > 0.75 ? '#f43f5e' : '#5eead4',
+                        color: item.score > 0.75 ? '#ef8f8f' : '#5eead4'
+                      }}
+                    >
+                      🛸 挖掘
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* 通道 2：跨帧追踪漂移预警纠偏通道 */}
+          <div className="glass-panel active-learning-card flex-column" style={{ flex: '1 1 280px', padding: '20px' }}>
+            <span style={{ fontSize: '13px', fontWeight: 'bold', color: '#f43f5e', borderBottom: '1px solid rgba(255,255,255,0.06)', paddingBottom: '10px', marginBottom: '15px' }}>
+              ⚠️ 跨帧跟踪漂移预警纠偏通道
+            </span>
+
+            {driftLoading ? (
+              <div className="flex-column align-center justify-center" style={{ flex: 1, gap: '10px' }}>
+                <div style={{ width: '20px', height: '20px', border: '2px solid rgba(244, 63, 94, 0.2)', borderTopColor: '#f43f5e', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />
+                <span style={{ fontSize: '11px', color: 'rgba(255,255,255,0.4)', fontFamily: 'monospace' }}>正在诊断...</span>
+              </div>
+            ) : driftCandidates.length === 0 ? (
+              <div className="flex-column align-center justify-center" style={{ flex: 1, color: 'rgba(255,255,255,0.3)', fontSize: '11px' }}>
+                🟢 跟踪完美：当前无漂移预警，时序稳定性极佳！
+              </div>
+            ) : (
+              <div className="flex-column gap-8" style={{ width: '100%' }}>
+                {driftCandidates.map((item, idx) => (
+                  <div
+                    key={item.id}
+                    className="flex-row align-center justify-between"
+                    style={{
+                      backgroundColor: 'rgba(255,255,255,0.02)',
+                      border: '1px solid rgba(244, 63, 94, 0.15)',
+                      borderRadius: '8px',
+                      padding: '8px 12px',
+                      transition: 'all 0.25s ease',
+                      boxShadow: 'inset 0 0 10px rgba(244, 63, 94, 0.03)'
+                    }}
+                  >
+                    <div className="flex-row align-center gap-10">
+                      <span style={{ fontSize: '11px', fontWeight: 'bold', color: 'rgba(244, 63, 94, 0.4)', width: '15px' }}>
+                        {String(idx + 1).padStart(2, '0')}
+                      </span>
+                      <img
+                        src={`/api/images/${item.id}/binary`}
+                        alt=""
+                        style={{ width: '45px', height: '35px', objectFit: 'cover', borderRadius: '4px', border: '1px solid rgba(244, 63, 94, 0.2)' }}
+                      />
+                      <div className="flex-column">
+                        <span style={{ fontSize: '11px', fontWeight: 'bold', color: '#f3f4f6' }}>{item.filename.substring(0, 15)}...</span>
+                        <span style={{ fontSize: '9px', color: 'rgba(244, 63, 94, 0.8)', marginTop: '2px', fontWeight: 'bold' }}>
+                          ⚠️ 检测到目标漂移
+                        </span>
+                      </div>
+                    </div>
+
+                    <button
+                      onClick={() => handlePushToLabel(item)}
+                      className="btn-primary"
+                      style={{
+                        padding: '4px 10px',
+                        fontSize: '10px',
+                        height: '24px',
+                        backgroundColor: 'rgba(244, 63, 94, 0.25)',
+                        borderColor: '#f43f5e',
+                        color: '#ef8f8f'
+                      }}
+                    >
+                      🛠️ 纠偏
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
         </div>
       </div>
 

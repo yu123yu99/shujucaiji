@@ -10,14 +10,14 @@ class CrossPlatformFileLock:
     """
     基于 Python 标准库实现的跨平台非阻塞文件级排他锁，新增心跳租约与死锁自愈机制。
     用于在多进程（如 Uvicorn 多 workers 部署）或多线程环境下实现全局物理互斥。
-    防止由于并发请求导致多进程同时拉起 PyTorch 模型微调或伪标注推理，防范显存溢出 (OOM) 及数据覆写冲突。
+    防止并发请求同时拉起高资源预标注或推理任务，降低显存溢出与数据覆写风险。
     符合 SOLID 原则的单一职责（SRP）与接口隔离原则。
     """
 
     def __init__(self, lock_file_path: str):
         """
         Args:
-            lock_file_path (str): 物理锁文件的路径，例如: "data/locks/finetune.lock"
+            lock_file_path (str): 物理锁文件的路径，例如: "data/locks/prelabel.lock"
         """
         self.lock_file_path = lock_file_path
         self.handle: Optional[open] = None

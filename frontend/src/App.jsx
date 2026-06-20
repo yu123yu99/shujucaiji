@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef, useCallback, Suspense, lazy } from 'react';
 import {
-  Activity,
   Archive,
   BrainCircuit,
   Gauge,
@@ -40,7 +39,7 @@ const NAV_TABS = [
   { id: 'labeler', label: '智能标定', Icon: PenTool },
   { id: 'activeLearning', label: '主动学习', Icon: BrainCircuit },
   { id: 'archive', label: '归档清洗', Icon: Archive },
-  { id: 'model', label: '反馈微调', Icon: Activity }
+  { id: 'model', label: '训练准备', Icon: Layers3 }
 ];
 
 export default function App() {
@@ -175,7 +174,7 @@ export default function App() {
           <div>
             <h1 className="header-title">COLLECTIVE.AI 协同智能平台</h1>
             <span className="header-subtitle">
-              持续数据集精选与模型训练流水线
+              持续数据集精选与训练准备流水线
             </span>
           </div>
         </div>
@@ -281,7 +280,10 @@ export default function App() {
           }
         >
           {activeTab === 'dashboard' && (
-            <DashboardTab showToast={showToast} />
+            <DashboardTab
+              showToast={showToast}
+              onNavigate={setActiveTab}
+            />
           )}
           {activeTab === 'crawler' && (
             <CrawlerTab

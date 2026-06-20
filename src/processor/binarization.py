@@ -14,7 +14,7 @@ class BinarizationProcessor(BaseImageProcessor):
         # 参数绑定：若未传入，从配置文件读取
         self.threshold = threshold if threshold is not None else self.config.get("processors.binarization.default_threshold")
         self.max_value = max_value if max_value is not None else self.config.get("processors.binarization.max_value")
-        self.binarization_type_str = binarization_type or self.config.get("processors.binarization.type")
+        self.binarization_type_str = binarization_type or self.config.get("processors.binarization.type") or "THRESH_BINARY"
 
         # 映射 OpenCV 标识符
         self._type_map = {
@@ -25,7 +25,7 @@ class BinarizationProcessor(BaseImageProcessor):
 
         self.cv_type = self._type_map.get(self.binarization_type_str, cv2.THRESH_BINARY)
         # 如果是大津法，通常会自动计算阈值，但我们可以把标识符组合起来 (例如: cv2.THRESH_BINARY | cv2.THRESH_OTSU)
-        if "OTSU" in self.binarization_type_str:
+        if self.binarization_type_str and "OTSU" in self.binarization_type_str:
             self.cv_type = cv2.THRESH_BINARY | cv2.THRESH_OTSU
 
     def process(self, image: np.ndarray) -> np.ndarray:

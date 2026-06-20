@@ -140,3 +140,59 @@ class InteractiveGrabCutService:
                 polygons.append(pts)
 
         return polygons
+
+
+class InteractiveSegmentationService:
+    """
+    通用交互式图像前景分割服务。
+    支持传统的 GrabCut 算子与深度学习 SAM 本地 ONNX 算子。
+    内置优雅的自愈熔断机制，若 SAM 模型不可用或执行失败，则自动降级到 GrabCut 分割。
+    """
+    def __init__(self, config_manager: ConfigManager):
+        self.config = config_manager
+        self._sam_service = None
+        self._sam_initialized = False
+
+    def _init_sam(self):
+        if self._sam_initialized:
+            return
+        try:
+            from src.inference.sam_adapter import SAMModelAdapter
+            self._sam_service = SAMModelAdapter(self.config)
+            logger = logging.getLogger(__name__)
+            logger.info("SAM model adapter successfully initialized for interactive segmentation.")
+        except Exception as e:
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.warning(f"SAM model adapter initialization failed: {e}. Fallback to GrabCut will be active.")
+            self._sam_service = None
+        self._sam_initialized = True
+
+    def run_segmentation(self, img: np.ndarray, bbox: list = None, clicks: list = None, algorithm: str = "grabcut") -> dict:
+        """
+        运行交互式多边形分割。
+        """
+        if algorithm == "sam":
+            self._init_sam()
+            if self._sam_service is not None:
+                try:
+                    polygons = self._sam_service.predict_segmentation(img, bbox=bbox, clicks=clicks)
+                    return {
+                        "status": "success",
+                        "polygons": polygons,
+                        "algorithm_used": "sam"
+                    }
+                except Exception as e:
+                    import logging
+                    logger = logging.getLogger(__name__)
+                    logger.warning(f"SAM segmentation execution error: {e}. Falling back to GrabCut.")
+
+        # 使用传统的 GrabCut 作为稳定兜底机制
+        grabcut_service = InteractiveGrabCutService(self.config)
+        polygons = grabcut_service.run_segmentation(img, bbox=bbox, clicks=clicks)
+        return {
+            "status": "success",
+            "polygons": polygons,
+            "algorithm_used": "grabcut",
+            "warning": "SAM model execution failed or not loaded, fallback to GrabCut applied." if algorithm == "sam" else None
+        }

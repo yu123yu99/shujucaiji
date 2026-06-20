@@ -2,8 +2,9 @@ import os
 from collections import Counter
 from typing import Any, Dict, Iterable, List, Mapping, Sequence
 
+from src.assets.dataset_snapshot import AssetDatasetSnapshotService
 
-SUPPORTED_EXPORT_FORMATS = ("coco", "yolo", "voc", "kitti", "nuscenes", "imagenet")
+SUPPORTED_EXPORT_FORMATS = ("coco", "yolo", "voc", "kitti", "nuscenes", "imagenet", "huggingface", "llava", "sharegpt", "webdataset", "manifest")
 
 
 _SPATIAL_FORMATS = {"coco", "yolo", "voc", "kitti", "nuscenes"}
@@ -17,19 +18,39 @@ class ExportReadinessService:
     def __init__(self, config):
         self.config = config
 
-    def evaluate(self, db, format_type: str) -> Dict[str, Any]:
+    def evaluate(
+        self,
+        db,
+        format_type: str,
+        *,
+        workspace_id: str | None = None,
+    ) -> Dict[str, Any]:
         fmt = (format_type or "").lower()
         if fmt not in SUPPORTED_EXPORT_FORMATS:
             raise ValueError(
                 f"Unsupported export format: {format_type}. "
                 f"Supported formats are: {', '.join(SUPPORTED_EXPORT_FORMATS)}"
             )
+        if workspace_id and fmt != "manifest":
+            raise ValueError(
+                "Workspace-scoped current dataset export currently requires "
+                "the manifest format."
+            )
+
+        if fmt == "manifest":
+            return self._evaluate_manifest(db, workspace_id=workspace_id)
 
         images = self._get_images(db)
         report = self._empty_report(fmt, len(images))
 
         if fmt == "imagenet":
             self._evaluate_imagenet(db, images, report)
+        elif fmt == "huggingface":
+            self._evaluate_huggingface(db, images, report)
+        elif fmt == "webdataset":
+            self._evaluate_webdataset(db, images, report)
+        elif fmt in {"llava", "sharegpt"}:
+            self._evaluate_vlm(db, images, report)
         elif fmt in _SPATIAL_FORMATS:
             self._evaluate_spatial(db, images, report, fmt)
 
@@ -52,8 +73,78 @@ class ExportReadinessService:
         report["class_count"] = len(report["class_distribution"])
         return report
 
+    def _evaluate_manifest(
+        self,
+        db,
+        *,
+        workspace_id: str | None = None,
+    ) -> Dict[str, Any]:
+        snapshot = AssetDatasetSnapshotService(
+            self.config,
+            db,
+        ).create_snapshot(include_legacy=True, workspace_id=workspace_id)
+        usable_assets = int(snapshot["usable_assets"])
+        missing_file_assets = int(snapshot["missing_file_assets"])
+        annotation_quality = dict(snapshot.get("annotation_quality") or {})
+        report = {
+            "format": "manifest",
+            "workspace_id": workspace_id,
+            "ready": usable_assets > 0,
+            "required_annotation_types": ["any"],
+            "total_assets": int(snapshot["total_assets"]),
+            "annotated_assets": int(snapshot["annotated_assets"]),
+            "usable_assets": usable_assets,
+            "annotation_count": int(snapshot["annotation_count"]),
+            "modality_distribution": snapshot["modality_distribution"],
+            "annotation_type_distribution": snapshot[
+                "annotation_type_distribution"
+            ],
+            "class_distribution": snapshot["label_distribution"],
+            "class_count": len(snapshot["label_distribution"]),
+            "missing_file_assets": missing_file_assets,
+            "external_asset_count": int(snapshot["external_asset_count"]),
+            "blockers": [],
+            "warnings": [],
+            # Compatibility aliases for existing export-readiness consumers.
+            "total_images": int(snapshot["total_assets"]),
+            "available_images": usable_assets - missing_file_assets,
+            "annotated_images": int(snapshot["annotated_assets"]),
+            "usable_images": usable_assets,
+            "missing_file_images": missing_file_assets,
+            "invalid_annotation_count": 0,
+            "annotation_quality": annotation_quality,
+        }
+        if usable_assets == 0:
+            report["blockers"].append(
+                "No annotated assets are available for Manifest export."
+            )
+        if missing_file_assets:
+            report["warnings"].append(
+                f"{missing_file_assets} annotated local asset file(s) are missing; "
+                "their metadata references remain in the manifest."
+            )
+        invalid_annotations = int(
+            annotation_quality.get("invalid_annotation_count") or 0
+        )
+        if invalid_annotations:
+            report["warnings"].append(
+                f"{invalid_annotations} 条标注未通过质量检查，"
+                "已从 Manifest 快照中排除。"
+            )
+            report["invalid_annotation_count"] = invalid_annotations
+        return report
+
     def _empty_report(self, fmt: str, image_count: int) -> Dict[str, Any]:
-        required_types = ["classification"] if fmt == "imagenet" else sorted(_SPATIAL_TYPES)
+        if fmt == "imagenet":
+            required_types = ["classification"]
+        elif fmt == "huggingface":
+            required_types = ["caption", "vqa", "classification", "multi_classification"]
+        elif fmt in {"llava", "sharegpt"}:
+            required_types = ["caption", "vqa"]
+        elif fmt == "webdataset":
+            required_types = ["caption", "vqa", "classification", "detection", "segmentation"]
+        else:
+            required_types = sorted(_SPATIAL_TYPES)
         return {
             "format": fmt,
             "ready": False,
@@ -95,6 +186,57 @@ class ExportReadinessService:
                 report["usable_images"] += 1
                 report["annotation_count"] += len(labels)
                 distribution.update(labels)
+
+        report["class_distribution"] = dict(sorted(distribution.items()))
+
+    def _evaluate_huggingface(self, db, images: Iterable[Dict[str, Any]], report: Dict[str, Any]) -> None:
+        distribution = Counter()
+        for image in images:
+            available = self._image_available(image)
+            if available:
+                report["available_images"] += 1
+
+            image_id = image.get("id")
+            anns = db.get_annotations_for_image(image_id)
+            if anns:
+                report["annotated_images"] += 1
+            if anns and not available:
+                report["missing_file_images"] += 1
+                continue
+
+            if anns:
+                report["usable_images"] += 1
+                report["annotation_count"] += len(anns)
+                for ann in anns:
+                    if ann.get("label"):
+                        distribution[ann["label"]] += 1
+
+        report["class_distribution"] = dict(sorted(distribution.items()))
+
+    def _evaluate_vlm(self, db, images: Iterable[Dict[str, Any]], report: Dict[str, Any]) -> None:
+        distribution = Counter()
+        for image in images:
+            available = self._image_available(image)
+            if available:
+                report["available_images"] += 1
+
+            image_id = image.get("id")
+            anns = [
+                ann for ann in db.get_annotations_for_image(image_id)
+                if ann.get("annotation_type") in {"caption", "vqa"}
+            ]
+            if anns:
+                report["annotated_images"] += 1
+            if anns and not available:
+                report["missing_file_images"] += 1
+                continue
+
+            if anns:
+                report["usable_images"] += 1
+                report["annotation_count"] += len(anns)
+                for ann in anns:
+                    if ann.get("label"):
+                        distribution[ann["label"]] += 1
 
         report["class_distribution"] = dict(sorted(distribution.items()))
 
@@ -211,3 +353,20 @@ class ExportReadinessService:
         if not isinstance(value, Mapping):
             return False
         return all(isinstance(value.get(key), (int, float)) for key in keys)
+
+    def _evaluate_webdataset(self, db, images: Iterable[Dict[str, Any]], report: Dict[str, Any]) -> None:
+        distribution = Counter()
+        for image in images:
+            available = self._image_available(image)
+            if available:
+                report["available_images"] += 1
+                report["usable_images"] += 1
+            image_id = image.get("id")
+            anns = db.get_annotations_for_image(image_id)
+            if anns:
+                report["annotated_images"] += 1
+                report["annotation_count"] += len(anns)
+                for ann in anns:
+                    if ann.get("label"):
+                        distribution[ann["label"]] += 1
+        report["class_distribution"] = dict(sorted(distribution.items()))

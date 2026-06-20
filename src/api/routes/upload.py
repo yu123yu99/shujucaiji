@@ -11,6 +11,12 @@ from typing import Optional
 
 from src.api.dependencies import get_config, get_db
 from src.api.rate_limiter import common_rate_limiter
+from src.assets.catalog import (
+    AssetConflictError,
+    AssetNotFoundError,
+    AssetValidationError,
+)
+from src.assets.upload_registration import UploadAssetRegistrationService
 from src.config.config_manager import ConfigManager
 from src.security.auth import require_admin_access
 
@@ -50,24 +56,35 @@ def _get_fingerprint_prefix_bytes(config: ConfigManager) -> int:
 def _target_dir_for_type(config: ConfigManager, file_type: str) -> Path:
     if file_type == "model":
         return Path(config.get("storage.model_dir")).resolve()
-    if file_type in {"image", "video"}:
-        return Path(config.get("storage.raw_data_dir")).resolve()
+    modality_subdirectories = config.get(
+        "storage.upload.modality_subdirectories"
+    )
+    if isinstance(modality_subdirectories, dict) and file_type in modality_subdirectories:
+        raw_dir = Path(config.get("storage.raw_data_dir")).resolve()
+        subdirectory = str(modality_subdirectories[file_type] or "").strip()
+        return (raw_dir / subdirectory).resolve() if subdirectory else raw_dir
     raise HTTPException(status_code=400, detail="Unsupported file_type.")
 
 
 def _allowed_extensions_for_type(config: ConfigManager, file_type: str) -> set:
-    config_key_by_type = {
-        "image": "storage.upload.allowed_image_extensions",
-        "model": "storage.upload.allowed_model_extensions",
-        "video": "storage.upload.allowed_video_extensions",
-    }
-    config_key = config_key_by_type.get(file_type)
-    if not config_key:
-        raise HTTPException(status_code=400, detail="Unsupported file_type.")
-
-    raw_extensions = config.get(config_key)
+    if file_type == "model":
+        config_key = "storage.upload.allowed_model_extensions"
+        raw_extensions = config.get(config_key)
+    else:
+        config_key = "storage.upload.allowed_extensions_by_modality"
+        extension_mapping = config.get(config_key)
+        raw_extensions = (
+            extension_mapping.get(file_type)
+            if isinstance(extension_mapping, dict)
+            else None
+        )
     if not raw_extensions:
-        raise HTTPException(status_code=500, detail=f"Invalid config value: {config_key}.")
+        if file_type != "model":
+            raise HTTPException(status_code=400, detail="Unsupported file_type.")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Invalid config value: {config_key}.",
+        )
     return {str(ext).lower() for ext in raw_extensions}
 
 
@@ -125,6 +142,7 @@ def _write_upload_metadata(temp_dir: Path, req: "UploadInitRequest", safe_filena
         "file_fingerprint": req.file_md5,
         "file_type": req.file_type,
         "chunk_size": chunk_size,
+        "workspace_id": req.workspace_id,
     }
     temp_path = temp_dir / f"{UPLOAD_METADATA_FILENAME}.tmp"
     metadata_path = _metadata_path(temp_dir)
@@ -227,11 +245,59 @@ class UploadInitRequest(BaseModel):
     total_size: int
     file_md5: str
     file_type: str  # 'image', 'model' or 'video'
+    workspace_id: Optional[str] = None
 
 class UploadCompleteRequest(BaseModel):
     upload_id: str
     filename: str
     file_type: str
+    workspace_id: Optional[str] = None
+
+
+def _raise_asset_registration_error(exc: Exception) -> None:
+    if isinstance(exc, AssetNotFoundError):
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    if isinstance(exc, AssetConflictError):
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if isinstance(exc, AssetValidationError):
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    raise exc
+
+
+def _register_verified_upload(
+    *,
+    config: ConfigManager,
+    db,
+    upload_id: str,
+    filename: str,
+    file_type: str,
+    file_path: Path,
+    fingerprint: str,
+    workspace_id: Optional[str],
+) -> dict:
+    if file_type == "model":
+        return {}
+    registration = UploadAssetRegistrationService(config, db).register(
+        upload_id=upload_id,
+        filename=filename,
+        local_path=str(file_path),
+        modality=file_type,
+        fingerprint=fingerprint,
+        workspace_id=workspace_id,
+    )
+    payload = {
+        "asset_registration": {
+            "enabled": registration["enabled"],
+            "workspace_id": registration["workspace_id"],
+        }
+    }
+    if registration.get("asset"):
+        payload["asset"] = registration["asset"]
+    if registration.get("image_id") is not None:
+        payload["image_id"] = registration["image_id"]
+    if registration.get("video_task_id"):
+        payload["video_task_id"] = registration["video_task_id"]
+    return payload
 
 @router.post("/upload/init")
 async def init_chunk_upload(req: UploadInitRequest, request: Request):
@@ -240,10 +306,22 @@ async def init_chunk_upload(req: UploadInitRequest, request: Request):
     """
     config = get_config(request)
     safe_filename = _validate_upload_metadata(config, req)
+    db = get_db(request)
+    try:
+        workspace_id = UploadAssetRegistrationService(
+            config,
+            db,
+        ).validate_workspace(req.workspace_id)
+    except (AssetValidationError, AssetConflictError, AssetNotFoundError) as exc:
+        _raise_asset_registration_error(exc)
+    req.workspace_id = workspace_id
 
     # 确定目标保存路径
     target_dir = _target_dir_for_type(config, req.file_type)
     target_path = _resolve_inside_dir(target_dir, safe_filename)
+    upload_id = hashlib.md5(
+        f"{req.file_md5}_{safe_filename}_{req.total_size}".encode()
+    ).hexdigest()
 
     # 秒传判断：文件存在且指纹匹配，判定为相同文件
     if _verify_existing_file(target_path, req.total_size, req.file_md5, config):
@@ -253,13 +331,24 @@ async def init_chunk_upload(req: UploadInitRequest, request: Request):
             "file_path": str(target_path),
             "filename": safe_filename
         }
-        if req.file_type == "image":
-            db = get_db(request)
-            payload["image_id"] = db.add_image(safe_filename, str(target_path))
+        try:
+            payload.update(
+                _register_verified_upload(
+                    config=config,
+                    db=db,
+                    upload_id=upload_id,
+                    filename=safe_filename,
+                    file_type=req.file_type,
+                    file_path=target_path,
+                    fingerprint=req.file_md5,
+                    workspace_id=workspace_id,
+                )
+            )
+        except (AssetValidationError, AssetConflictError, AssetNotFoundError) as exc:
+            _raise_asset_registration_error(exc)
         return payload
 
     # 基于静态元数据计算恒定的上传 ID，支持断点续传
-    upload_id = hashlib.md5(f"{req.file_md5}_{safe_filename}_{req.total_size}".encode()).hexdigest()
     temp_dir = _temp_upload_dir(config, upload_id)
     temp_dir.mkdir(parents=True, exist_ok=True)
     chunk_size = _get_positive_int_config(config, "storage.upload.chunk_size_bytes")
@@ -325,6 +414,16 @@ async def complete_chunk_upload(req: UploadCompleteRequest, request: Request):
     metadata = _read_upload_metadata(temp_dir)
     if metadata.get("filename") != safe_filename or metadata.get("file_type") != req.file_type:
         raise HTTPException(status_code=400, detail="Upload metadata does not match complete request.")
+    metadata_workspace_id = metadata.get("workspace_id")
+    if (
+        req.workspace_id is not None
+        and req.workspace_id != metadata_workspace_id
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Upload workspace does not match the initialized session.",
+        )
+    workspace_id = metadata_workspace_id
 
     target_dir = _target_dir_for_type(config, req.file_type)
     target_path = _resolve_inside_dir(target_dir, safe_filename)
@@ -356,37 +455,26 @@ async def complete_chunk_upload(req: UploadCompleteRequest, request: Request):
         _commit_upload_file(temp_target_path, target_path)
 
         # 拼接成功后，擦除临时目录
-        shutil.rmtree(temp_dir, ignore_errors=True)
-
         payload = {"status": "success", "file_path": str(target_path), "filename": safe_filename}
 
-        if req.file_type == "image":
-            db = get_db(request)
-            payload["image_id"] = db.add_image(safe_filename, str(target_path))
+        try:
+            payload.update(
+                _register_verified_upload(
+                    config=config,
+                    db=get_db(request),
+                    upload_id=req.upload_id,
+                    filename=safe_filename,
+                    file_type=req.file_type,
+                    file_path=target_path,
+                    fingerprint=file_fingerprint,
+                    workspace_id=workspace_id,
+                )
+            )
+        except (AssetValidationError, AssetConflictError, AssetNotFoundError) as exc:
+            _raise_asset_registration_error(exc)
 
         # 如果是视频文件，则同时在数据库中自动注册（向后兼容物理视频入库）
-        if req.file_type == 'video':
-            db = get_db(request)
-            from src.db.models import VideoTaskModel
-            session = db.Session()
-            try:
-                existing = session.query(VideoTaskModel).filter_by(video_path=str(target_path)).first()
-                if not existing:
-                    new_task = VideoTaskModel(
-                        task_id=req.upload_id,
-                        video_path=str(target_path),
-                        status='completed',
-                        progress=100,
-                        message="Video uploaded and verified via chunks."
-                    )
-                    session.add(new_task)
-                    session.commit()
-            except Exception as dbe:
-                session.rollback()
-                print(f"Error registering chunk-uploaded video in DB: {dbe}")
-            finally:
-                db.Session.remove()
-
+        shutil.rmtree(temp_dir, ignore_errors=True)
         return payload
     except HTTPException:
         if temp_target_path.exists():

@@ -1,6 +1,6 @@
 import pytest
 import math
-from src.trainer.active_evaluator import (
+from src.inference.active_evaluator import (
     calculate_soft_voting_entropy,
     calculate_boundary_uncertainty,
     evaluate_image_active_learning_score

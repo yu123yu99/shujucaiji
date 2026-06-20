@@ -28,6 +28,7 @@ class AnnotationRepository:
                     "label": r.label,
                     "box": None,
                     "polygon": None,
+                    "text_payload": r.text_payload,
                     "is_ai_prelabeled": r.is_ai_prelabeled,
                     "confidence": r.confidence,
                     "version": r.version
@@ -64,6 +65,9 @@ class AnnotationRepository:
                 polygon_str = json.dumps(ann.get("polygon")) if ann.get("polygon") else None
                 is_ai = 1 if ann.get("is_ai") else 0
                 confidence = float(ann.get("confidence", 1.0))
+                text_payload = ann.get("text_payload")
+                if isinstance(text_payload, (dict, list)):
+                    text_payload = json.dumps(text_payload, ensure_ascii=False)
 
                 new_ann = AnnotationModel(
                     image_id=image_id,
@@ -73,6 +77,7 @@ class AnnotationRepository:
                     polygon=polygon_str,
                     is_ai_prelabeled=is_ai,
                     confidence=confidence,
+                    text_payload=text_payload,
                     version=next_version
                 )
                 session.add(new_ann)
@@ -121,6 +126,9 @@ class AnnotationRepository:
                     polygon_str = json.dumps(ann.get("polygon")) if ann.get("polygon") else None
                     is_ai = 1 if ann.get("is_ai") else 0
                     confidence = float(ann.get("confidence", 1.0))
+                    text_payload = ann.get("text_payload")
+                    if isinstance(text_payload, (dict, list)):
+                        text_payload = json.dumps(text_payload, ensure_ascii=False)
 
                     new_ann = AnnotationModel(
                         image_id=image_id,
@@ -130,6 +138,7 @@ class AnnotationRepository:
                         polygon=polygon_str,
                         is_ai_prelabeled=is_ai,
                         confidence=confidence,
+                        text_payload=text_payload,
                         version=next_version
                     )
                     session.add(new_ann)
@@ -172,6 +181,7 @@ class AnnotationRepository:
                     "label": r.label,
                     "box": json.loads(r.box) if r.box else None,
                     "polygon": json.loads(r.polygon) if r.polygon else None,
+                    "text_payload": r.text_payload,
                     "is_ai": bool(r.is_ai_prelabeled),
                     "confidence": r.confidence
                 }
@@ -204,6 +214,7 @@ class AnnotationRepository:
                     label=row.label,
                     box=row.box,
                     polygon=row.polygon,
+                    text_payload=row.text_payload,
                     is_ai_prelabeled=row.is_ai_prelabeled,
                     confidence=row.confidence,
                     version=next_version
@@ -270,7 +281,7 @@ class AnnotationRepository:
             self.db.Session.remove()
 
     def get_labeled_dataset(self, annotation_type: str) -> List[Dict[str, Any]]:
-        """获取用于模型微调的已标注数据集"""
+        """获取用于训练数据包交付的已标注数据集。"""
         session = self.db.Session()
         try:
             from src.db.models import ImageModel, AnnotationModel

@@ -39,7 +39,7 @@ def test_calculate_polygon_iou():
 
 def test_consensus_evaluator():
     config = ConfigManager("config.yaml")
-    config.set("training.consensus_iou_threshold", 0.7)
+    config.set("annotation_quality.consensus_iou_threshold", 0.7)
     evaluator = ConsensusEvaluator(config)
 
     # 版本 1 标注
@@ -95,7 +95,7 @@ def test_storage_cleanup_worker(tmp_path):
         "storage.cleanup.quarantine.audit_log",
         os.path.join(base_test_dir, "logs", "cleanup_audit.jsonl"),
     )
-    config.set("training.gpu_lock_file", os.path.join(base_test_dir, "locks", "finetune.lock"))
+    config.set("prelabel.lock_file", os.path.join(base_test_dir, "locks", "prelabel.lock"))
     config.set("database.sqlite_path", os.path.join(base_test_dir, "test_db.db"))
     config.set("database.db_type", "sqlite")
 
@@ -112,8 +112,8 @@ def test_storage_cleanup_worker(tmp_path):
         os.path.join(base_test_dir, "processed"),
         os.path.join(base_test_dir, "exports"),
         os.path.join(base_test_dir, "runs"),
-        os.path.join(base_test_dir, "runs", "detect", "train_old"),
-        os.path.join(base_test_dir, "runs", "detect", "train_new"),
+        os.path.join(base_test_dir, "runs", "dataset_versions", "version_old"),
+        os.path.join(base_test_dir, "runs", "dataset_versions", "version_new"),
         os.path.join(base_test_dir, "temp_uploads", "upload_old_folder"),
         os.path.join(base_test_dir, "temp_uploads", "upload_new_folder"),
         os.path.join(base_test_dir, "locks")
@@ -140,7 +140,7 @@ def test_storage_cleanup_worker(tmp_path):
     os.utime(proc_old, (now - 100, now - 100)) # 100 秒前，已过期 (preview_max_age_seconds=30)
     os.utime(proc_new, (now, now))             # 当前，未过期
 
-    # 3c. runs JSON 和 YOLO 残留
+    # 3c. runs JSON 与必须保留的数据集版本目录
     run_json_old = os.path.join(base_test_dir, "runs", "video_status_old.json")
     run_json_new = os.path.join(base_test_dir, "runs", "video_status_new.json")
     with open(run_json_old, "w") as f: f.write("old run json")
@@ -148,19 +148,19 @@ def test_storage_cleanup_worker(tmp_path):
     os.utime(run_json_old, (now - 200, now - 200)) # 200 秒前，已过期
     os.utime(run_json_new, (now, now))
 
-    # YOLO 残留子目录中的文件
-    yolo_file_old = os.path.join(base_test_dir, "runs", "detect", "train_old", "best.pt")
-    yolo_file_new = os.path.join(base_test_dir, "runs", "detect", "train_new", "best.pt")
-    with open(yolo_file_old, "w") as f: f.write("old model weights")
-    with open(yolo_file_new, "w") as f: f.write("new model weights")
-    # 修改时间
-    os.utime(yolo_file_old, (now - 200, now - 200))
-    os.utime(os.path.join(base_test_dir, "runs", "detect", "train_old"), (now - 200, now - 200))
-    os.utime(yolo_file_new, (now, now))
-    os.utime(os.path.join(base_test_dir, "runs", "detect", "train_new"), (now, now))
+    old_version_dir = os.path.join(base_test_dir, "runs", "dataset_versions", "version_old")
+    new_version_dir = os.path.join(base_test_dir, "runs", "dataset_versions", "version_new")
+    old_manifest = os.path.join(old_version_dir, "manifest.json")
+    new_manifest = os.path.join(new_version_dir, "manifest.json")
+    with open(old_manifest, "w") as f: f.write("{}")
+    with open(new_manifest, "w") as f: f.write("{}")
+    os.utime(old_manifest, (now - 200, now - 200))
+    os.utime(old_version_dir, (now - 200, now - 200))
+    os.utime(new_manifest, (now, now))
+    os.utime(new_version_dir, (now, now))
 
     # 3d. locks 残留物理锁
-    lock_file = os.path.join(base_test_dir, "locks", "finetune_unused.lock")
+    lock_file = os.path.join(base_test_dir, "locks", "prelabel_unused.lock")
     with open(lock_file, "w") as f: f.write("unlocked")
 
     # 3e. temp_uploads 过期目录，在内部写入物理占位文件，以确保 Windows 平台下的 utime 精确生效
@@ -216,8 +216,8 @@ def test_storage_cleanup_worker(tmp_path):
     # runs 结果
     assert not os.path.exists(run_json_old)
     assert os.path.exists(run_json_new)
-    assert not os.path.exists(os.path.join(base_test_dir, "runs", "detect", "train_old"))
-    assert os.path.exists(os.path.join(base_test_dir, "runs", "detect", "train_new"))
+    assert os.path.exists(old_version_dir)
+    assert os.path.exists(new_version_dir)
 
     # locks 结果
     assert not os.path.exists(lock_file)

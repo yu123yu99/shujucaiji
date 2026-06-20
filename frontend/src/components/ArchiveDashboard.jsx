@@ -4,8 +4,18 @@ import './ArchiveDashboard.css';
 import { apiService } from '../services/api';
 import { gsap } from 'gsap';
 import { useStatus } from '../context/StatusContext';
+import { useWorkflowTargetFocus } from '../hooks/useWorkflowTargetFocus';
 import SystemHealthPanel from './SystemHealthPanel';
 import { FileWarning, RefreshCw, Search, ShieldCheck, Trash2 } from 'lucide-react';
+
+function formatStorageBytes(bytes = 0) {
+  const safeBytes = Number.isFinite(Number(bytes)) ? Math.max(0, Number(bytes)) : 0;
+  if (safeBytes === 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const unitIndex = Math.min(Math.floor(Math.log(safeBytes) / Math.log(1024)), units.length - 1);
+  const value = safeBytes / (1024 ** unitIndex);
+  return `${value.toFixed(value >= 10 || unitIndex === 0 ? 0 : 1)} ${units[unitIndex]}`;
+}
 
 export default function ArchiveDashboard() {
   const { showToast, showConfirm } = useStatus();
@@ -28,6 +38,9 @@ export default function ArchiveDashboard() {
   const [integrityReport, setIntegrityReport] = useState(null);
   const [integrityLoading, setIntegrityLoading] = useState(false);
   const [integrityCleaning, setIntegrityCleaning] = useState(false);
+  const [storageHygienePreview, setStorageHygienePreview] = useState(null);
+  const [storageHygieneLoading, setStorageHygieneLoading] = useState(false);
+  const [storageHygieneError, setStorageHygieneError] = useState('');
   const [previewPoint, setPreviewPoint] = useState(null); // 新增物理穿透预览状态
 
   const pollIntervalRef = useRef(null);
@@ -59,13 +72,28 @@ export default function ArchiveDashboard() {
     }
   }, [showToast]);
 
+  const loadStorageHygienePreview = useCallback(async () => {
+    setStorageHygieneLoading(true);
+    setStorageHygieneError('');
+    try {
+      const data = await apiService.getStorageHygienePreview();
+      setStorageHygienePreview(data);
+    } catch (err) {
+      console.error("Storage hygiene preview failed:", err);
+      setStorageHygieneError(err.message || 'Failed to load storage hygiene preview');
+    } finally {
+      setStorageHygieneLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     loadLatestReport();
     loadStorageIntegrity();
+    loadStorageHygienePreview();
     return () => {
       if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
     };
-  }, [loadLatestReport, loadStorageIntegrity]);
+  }, [loadLatestReport, loadStorageIntegrity, loadStorageHygienePreview]);
 
   // 轮询任务进度
   const startPollingStatus = (taskId) => {
@@ -85,6 +113,7 @@ export default function ArchiveDashboard() {
           showToast("数据清洗与健康审计 Pipeline 执行成功！", "success");
           // 重新载入最新报告
           loadLatestReport();
+          loadStorageHygienePreview();
         } else if (status.status === 'failed') {
           clearInterval(pollIntervalRef.current);
           pollIntervalRef.current = null;
@@ -147,6 +176,7 @@ export default function ArchiveDashboard() {
           showToast(`已清理 ${result.deleted_count} 条缺失文件记录。`, "success");
           await loadStorageIntegrity();
           loadLatestReport();
+          loadStorageHygienePreview();
         } catch (err) {
           showToast(`缺失文件记录清理失败: ${err.message}`, "error");
         } finally {
@@ -532,6 +562,9 @@ export default function ArchiveDashboard() {
   const missingImages = integrityReport?.missing_images || [];
   const missingCount = integrityReport?.missing_count || 0;
   const totalImages = integrityReport?.total_images || 0;
+  const hygieneCategories = (storageHygienePreview?.categories || []).filter((category) => category.count > 0);
+  const hygieneReadOnly = storageHygienePreview?.read_only === true;
+  useWorkflowTargetFocus('archive', `${integrityLoading}-${storageHygieneLoading}-${missingCount}`);
 
   return (
     <div className="archive-dashboard-container" style={{ display: 'flex', flexDirection: 'column', gap: '20px', padding: '10px 0' }}>
@@ -549,12 +582,12 @@ export default function ArchiveDashboard() {
           数据资产一键清洗归档 Pipeline
         </h2>
         <p className="crawler-desc" style={{ margin: '8px 0 0 0', fontSize: '0.85rem', color: 'rgba(255,255,255,0.6)' }}>
-          自动化串接【数据物理过期清理】→【BK-Tree 高维感知指纹去重】→【拉普拉斯模糊校验】→【香农熵复杂度评估】。保障高算力微调只消费最具独特性、最高清的优质数据资产。
+          自动化串接【数据物理过期清理】→【BK-Tree 高维感知指纹去重】→【拉普拉斯模糊校验】→【香农熵复杂度评估】。保障训练准备数据包只包含最具独特性、最高清的优质数据资产。
         </p>
       </div>
 
       {/* 参数输入与启动模块 */}
-      <div className="glass-panel" style={{
+      <div className="glass-panel" data-workflow-section="storage_integrity" style={{
         padding: '18px',
         border: missingCount > 0 ? '1px solid rgba(255, 140, 0, 0.35)' : '1px solid rgba(16, 185, 129, 0.28)',
         background: missingCount > 0 ? 'rgba(255, 140, 0, 0.035)' : 'rgba(16, 185, 129, 0.025)'
@@ -654,6 +687,69 @@ export default function ArchiveDashboard() {
                 结果较多，仅显示前 {missingImages.length} 条。
               </div>
             )}
+          </div>
+        )}
+      </div>
+
+      <div className="glass-panel archive-storage-hygiene-preview" data-workflow-section="storage_hygiene">
+        <div className="archive-storage-hygiene-header">
+          <div>
+            <h3 className="archive-storage-hygiene-title">存储卫生清理预览</h3>
+            <p className="archive-storage-hygiene-desc">
+              按当前清理策略只读扫描运行产物，帮助你在启动清洗归档 Pipeline 前确认候选冗余文件；预览不会删除、移动或隔离任何文件。
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={loadStorageHygienePreview}
+            disabled={storageHygieneLoading}
+            className="btn-secondary archive-storage-hygiene-refresh"
+          >
+            <RefreshCw size={14} className={storageHygieneLoading ? 'animate-spin' : ''} />
+            {storageHygieneLoading ? '扫描中' : '刷新预览'}
+          </button>
+        </div>
+
+        <div className="archive-storage-hygiene-metrics">
+          <div className="archive-storage-hygiene-metric">
+            <span>候选冗余项</span>
+            <strong>{storageHygieneLoading ? '...' : storageHygienePreview?.total_candidates ?? 0}</strong>
+          </div>
+          <div className="archive-storage-hygiene-metric">
+            <span>预计占用空间</span>
+            <strong>{storageHygieneLoading ? '...' : formatStorageBytes(storageHygienePreview?.total_bytes || 0)}</strong>
+          </div>
+          <div className="archive-storage-hygiene-metric">
+            <span>执行模式</span>
+            <strong className={hygieneReadOnly ? 'safe' : 'warning'}>
+              {hygieneReadOnly ? '只读预览' : '状态未知'}
+            </strong>
+          </div>
+        </div>
+
+        {storageHygieneError && (
+          <div className="archive-storage-hygiene-error">
+            预览加载失败：{storageHygieneError}
+          </div>
+        )}
+
+        {!storageHygieneError && hygieneCategories.length === 0 && !storageHygieneLoading && (
+          <div className="archive-storage-hygiene-empty">
+            当前未发现会被清理策略命中的运行产物。可以继续采集、处理、标注和训练准备流程。
+          </div>
+        )}
+
+        {hygieneCategories.length > 0 && (
+          <div className="archive-storage-hygiene-category-grid">
+            {hygieneCategories.slice(0, 6).map((category) => (
+              <div className="archive-storage-hygiene-category" key={category.key}>
+                <div>
+                  <strong>{category.title}</strong>
+                  <span>{category.count} 项 · {formatStorageBytes(category.bytes)}</span>
+                </div>
+                {category.truncated && <em>仅显示部分样例</em>}
+              </div>
+            ))}
           </div>
         )}
       </div>

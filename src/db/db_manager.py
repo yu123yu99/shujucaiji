@@ -4,17 +4,33 @@ import logging
 import random
 import time
 import threading
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 from sqlalchemy import create_engine, event
 from sqlalchemy.engine import URL
 from sqlalchemy.orm import sessionmaker, scoped_session
 from sqlalchemy.exc import OperationalError
 
 from src.config.config_manager import ConfigManager
+from src.db.database_url import build_database_url
 from src.db.repositories.system_status_repo import SystemStatusRepository
 from src.db.repositories.image_repo import ImageRepository
 from src.db.repositories.annotation_repo import AnnotationRepository
+from src.db.repositories.asset_repo import AssetRepository
+from src.db.repositories.asset_processing_job_repo import AssetProcessingJobRepository
+from src.db.repositories.asset_processing_job_event_repo import (
+    AssetProcessingJobEventRepository,
+)
+from src.db.repositories.asset_processing_summary_repo import (
+    AssetProcessingSummaryRepository,
+)
+from src.db.repositories.asset_processing_worker_repo import AssetProcessingWorkerRepository
+from src.db.repositories.asset_workspace_repo import AssetWorkspaceRepository
 from src.db.repositories.task_repo import TaskRepository
+from src.db.repositories.crawler_session_repo import CrawlerSessionRepository
+from src.db.repositories.crawler_site_profile_repo import CrawlerSiteProfileRepository
+from src.db.repositories.crawler_job_repo import CrawlerJobRepository
+from src.db.repositories.storage_integrity_repo import StorageIntegrityRepository
+from src.db.repositories.dataset_version_repo import DatasetVersionRepository
 
 # 声明一个全局线程写锁 (可重入锁 RLock)，将本进程内的所有写事务串行化，并避免嵌套重入死锁
 _global_db_write_lock = threading.RLock()
@@ -144,24 +160,7 @@ class DBManager:
 
                 port = int(port)
 
-                if db_type == "postgresql":
-                    db_url = URL.create(
-                        "postgresql",
-                        username=user,
-                        password=password,
-                        host=host,
-                        port=port,
-                        database=db_name,
-                    )
-                else:
-                    db_url = URL.create(
-                        "mysql+pymysql",
-                        username=user,
-                        password=password,
-                        host=host,
-                        port=port,
-                        database=db_name,
-                    )
+                db_url = build_database_url(self.config)
 
                 self.engine = create_engine(
                     db_url,
@@ -255,7 +254,7 @@ class DBManager:
         if db_type == "sqlite" or use_fallback_sqlite:
             db_type = "sqlite"
             self._last_db_type = "sqlite"
-            db_url = f"sqlite:///{sqlite_db_path}"
+            db_url = build_database_url(self.config)
             sqlite_timeout = float(self.config.get("database.sqlite_timeout", 30.0))
             self._sqlite_journal_mode = self.config.get("database.journal_mode", "WAL")
             self.engine = create_engine(
@@ -345,7 +344,18 @@ class DBManager:
         self._sys_repo = SystemStatusRepository(self)
         self._image_repo = ImageRepository(self)
         self._ann_repo = AnnotationRepository(self)
+        self._asset_repo = AssetRepository(self)
+        self._asset_processing_job_repo = AssetProcessingJobRepository(self)
+        self._asset_processing_job_event_repo = AssetProcessingJobEventRepository(self)
+        self._asset_processing_summary_repo = AssetProcessingSummaryRepository(self)
+        self._asset_processing_worker_repo = AssetProcessingWorkerRepository(self)
+        self._asset_workspace_repo = AssetWorkspaceRepository(self)
         self._task_repo = TaskRepository(self)
+        self._crawler_session_repo = CrawlerSessionRepository(self)
+        self._crawler_site_profile_repo = CrawlerSiteProfileRepository(self)
+        self._crawler_job_repo = CrawlerJobRepository(self)
+        self._storage_integrity_repo = StorageIntegrityRepository(self)
+        self._dataset_version_repo = DatasetVersionRepository(self)
 
         # 实例化独立的去重服务组件
         from src.db.deduplication_service import DeduplicationService
@@ -501,10 +511,42 @@ class DBManager:
         return method(*args, **kwargs)
 
     def add_image(self, filename: str, local_path: str) -> int:
-        return self._repo_call(self._image_repo, "add_image", filename, local_path, write=True)
+        result = self.add_image_with_asset(
+            filename=filename,
+            local_path=local_path,
+        )
+        return result["image_id"]
+
+    def add_image_with_asset(
+        self,
+        *,
+        filename: str,
+        local_path: str,
+        asset_context: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        image_id = self._repo_call(self._image_repo, "add_image", filename, local_path, write=True)
+        asset = self._sync_legacy_image_asset(
+            image_id=image_id,
+            filename=filename,
+            local_path=local_path,
+            asset_context=asset_context,
+        )
+        return {
+            "image_id": image_id,
+            "asset": asset,
+        }
 
     def add_images_batch(self, image_list: List[Dict[str, str]]) -> List[int]:
-        return self._repo_call(self._image_repo, "add_images_batch", image_list, write=True)
+        image_ids = self._repo_call(self._image_repo, "add_images_batch", image_list, write=True)
+        for item, image_id in zip(image_list, image_ids):
+            if image_id is None:
+                continue
+            self._sync_legacy_image_asset(
+                image_id=image_id,
+                filename=item.get("filename"),
+                local_path=item.get("local_path"),
+            )
+        return image_ids
 
     def get_all_images(self, include_missing: bool = True) -> List[Dict[str, Any]]:
         return self._repo_call(self._image_repo, "get_all_images", include_missing=include_missing)
@@ -667,7 +709,77 @@ class DBManager:
         return self._repo_call(self._sys_repo, "delete_missing_export_statuses", prefix, write=True)
 
     def add_video_task(self, task_id: str, video_path: str) -> None:
-        return self._repo_call(self._task_repo, "add_video_task", task_id, video_path, write=True)
+        result = self.add_video_task_with_asset(
+            task_id=task_id,
+            video_path=video_path,
+        )
+        return result["task_result"]
+
+    def add_video_task_with_asset(
+        self,
+        *,
+        task_id: str,
+        video_path: str,
+        asset_context: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        result = self._repo_call(self._task_repo, "add_video_task", task_id, video_path, write=True)
+        asset = self._sync_legacy_video_asset(
+            task_id=task_id,
+            video_path=video_path,
+            asset_context=asset_context,
+        )
+        return {
+            "task_result": result,
+            "asset": asset,
+        }
+
+    def _sync_legacy_image_asset(
+        self,
+        *,
+        image_id: Any,
+        filename: Any,
+        local_path: Any,
+        asset_context: Optional[Dict[str, Any]] = None,
+    ) -> Optional[Dict[str, Any]]:
+        if not bool(self.config.get("assets.legacy_sync.enabled", False)):
+            return None
+        try:
+            from src.assets.legacy_sync import LegacyAssetSyncService
+
+            return LegacyAssetSyncService(self.config, self).sync_image_record(
+                image_id=image_id,
+                filename=filename,
+                local_path=local_path,
+                asset_context=asset_context,
+            )
+        except Exception:
+            if bool(self.config.get("assets.legacy_sync.strict", True)):
+                raise
+            logger.warning("Legacy image asset synchronization failed.", exc_info=True)
+            return None
+
+    def _sync_legacy_video_asset(
+        self,
+        *,
+        task_id: Any,
+        video_path: Any,
+        asset_context: Optional[Dict[str, Any]] = None,
+    ) -> Optional[Dict[str, Any]]:
+        if not bool(self.config.get("assets.legacy_sync.enabled", False)):
+            return None
+        try:
+            from src.assets.legacy_sync import LegacyAssetSyncService
+
+            return LegacyAssetSyncService(self.config, self).sync_video_task(
+                task_id=task_id,
+                video_path=video_path,
+                asset_context=asset_context,
+            )
+        except Exception:
+            if bool(self.config.get("assets.legacy_sync.strict", True)):
+                raise
+            logger.warning("Legacy video asset synchronization failed.", exc_info=True)
+            return None
 
     def update_video_task(
         self,
@@ -694,6 +806,419 @@ class DBManager:
     def get_all_video_tasks(self) -> List[Dict[str, Any]]:
         return self._repo_call(self._task_repo, "get_all_video_tasks")
 
+    def create_asset(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        return self._repo_call(self._asset_repo, "create_asset", payload, write=True)
+
+    def get_asset(self, asset_id: str) -> Dict[str, Any]:
+        return self._repo_call(self._asset_repo, "get_asset", asset_id)
+
+    def update_asset_status(self, asset_id: str, status: str) -> Dict[str, Any]:
+        return self._repo_call(
+            self._asset_repo,
+            "update_asset_status",
+            asset_id,
+            status,
+            write=True,
+        )
+
+    def list_asset_children(self, parent_asset_id: str) -> List[Dict[str, Any]]:
+        return self._repo_call(
+            self._asset_repo,
+            "list_asset_children",
+            parent_asset_id,
+        )
+
+    def create_asset_workspace(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        return self._repo_call(
+            self._asset_workspace_repo,
+            "create_workspace",
+            payload,
+            write=True,
+        )
+
+    def get_asset_workspace(self, workspace_id: str) -> Dict[str, Any]:
+        return self._repo_call(
+            self._asset_workspace_repo,
+            "get_workspace",
+            workspace_id,
+        )
+
+    def list_asset_workspaces(self, **kwargs) -> Dict[str, Any]:
+        return self._repo_call(
+            self._asset_workspace_repo,
+            "list_workspaces",
+            **kwargs,
+        )
+
+    def add_asset_to_workspace(self, **kwargs) -> Dict[str, Any]:
+        return self._repo_call(
+            self._asset_workspace_repo,
+            "add_asset_membership",
+            write=True,
+            **kwargs,
+        )
+
+    def list_asset_workspace_ids(self, asset_id: str) -> List[str]:
+        return self._repo_call(
+            self._asset_workspace_repo,
+            "list_asset_workspace_ids",
+            asset_id,
+        )
+
+    def summarize_assets(self, *, workspace_id: str = None) -> Dict[str, Any]:
+        return self._repo_call(
+            self._asset_repo,
+            "summarize_assets",
+            workspace_id=workspace_id,
+        )
+
+    def list_assets(
+        self,
+        *,
+        modality: str = None,
+        status: str = None,
+        limit: int,
+        offset: int,
+        workspace_id: str = None,
+    ) -> Dict[str, Any]:
+        return self._repo_call(
+            self._asset_repo,
+            "list_assets",
+            modality=modality,
+            status=status,
+            limit=limit,
+            offset=offset,
+            workspace_id=workspace_id,
+        )
+
+    def add_asset_annotation(
+        self,
+        asset_id: str,
+        payload: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        return self._repo_call(
+            self._asset_repo,
+            "add_asset_annotation",
+            asset_id,
+            payload,
+            write=True,
+        )
+
+    def get_asset_annotations(
+        self,
+        asset_id: str,
+        *,
+        annotation_type: str = None,
+        latest_only: bool = True,
+    ) -> List[Dict[str, Any]]:
+        return self._repo_call(
+            self._asset_repo,
+            "get_asset_annotations",
+            asset_id,
+            annotation_type=annotation_type,
+            latest_only=latest_only,
+        )
+
+    def add_asset_annotations_batch(
+        self,
+        items: List[Dict[str, Any]],
+    ) -> Dict[str, Any]:
+        return self._repo_call(
+            self._asset_repo,
+            "add_asset_annotations_batch",
+            items,
+            write=True,
+        )
+
+    def persist_dataset_version(self, version: Dict[str, Any]) -> Dict[str, Any]:
+        return self._repo_call(
+            self._dataset_version_repo,
+            "upsert_version",
+            version,
+            write=True,
+        )
+
+    def get_dataset_version(self, version_id: str) -> Dict[str, Any]:
+        return self._repo_call(
+            self._dataset_version_repo,
+            "get_version",
+            version_id,
+        )
+
+    def list_dataset_versions(self, *, workspace_id: str = None) -> List[Dict[str, Any]]:
+        return self._repo_call(
+            self._dataset_version_repo,
+            "list_versions",
+            workspace_id=workspace_id,
+        )
+
+    def create_asset_processing_job(self, **kwargs) -> Dict[str, Any]:
+        return self._repo_call(
+            self._asset_processing_job_repo,
+            "create_job",
+            write=True,
+            **kwargs,
+        )
+
+    def claim_next_asset_processing_job(self, **kwargs) -> Dict[str, Any]:
+        return self._repo_call(
+            self._asset_processing_job_repo,
+            "claim_next_job",
+            write=True,
+            **kwargs,
+        )
+
+    def heartbeat_asset_processing_job(self, **kwargs) -> Dict[str, Any]:
+        return self._repo_call(
+            self._asset_processing_job_repo,
+            "heartbeat_job",
+            write=True,
+            **kwargs,
+        )
+
+    def complete_asset_processing_job(self, **kwargs) -> Dict[str, Any]:
+        return self._repo_call(
+            self._asset_processing_job_repo,
+            "complete_job",
+            write=True,
+            **kwargs,
+        )
+
+    def fail_asset_processing_job(self, **kwargs) -> Dict[str, Any]:
+        return self._repo_call(
+            self._asset_processing_job_repo,
+            "fail_job",
+            write=True,
+            **kwargs,
+        )
+
+    def get_asset_processing_job(self, job_id: str) -> Dict[str, Any]:
+        return self._repo_call(
+            self._asset_processing_job_repo,
+            "get_job",
+            job_id,
+        )
+
+    def list_asset_processing_jobs(self, **kwargs) -> List[Dict[str, Any]]:
+        return self._repo_call(
+            self._asset_processing_job_repo,
+            "list_jobs",
+            **kwargs,
+        )
+
+    def list_asset_processing_job_events(self, **kwargs) -> List[Dict[str, Any]]:
+        return self._repo_call(
+            self._asset_processing_job_event_repo,
+            "list_events",
+            **kwargs,
+        )
+
+    def summarize_asset_processing_jobs(self, **kwargs) -> Dict[str, Any]:
+        return self._repo_call(
+            self._asset_processing_summary_repo,
+            "summarize_jobs",
+            **kwargs,
+        )
+
+    def register_asset_processing_worker(self, **kwargs) -> Dict[str, Any]:
+        return self._repo_call(
+            self._asset_processing_worker_repo,
+            "register_worker",
+            write=True,
+            **kwargs,
+        )
+
+    def heartbeat_asset_processing_worker(self, **kwargs) -> Dict[str, Any]:
+        return self._repo_call(
+            self._asset_processing_worker_repo,
+            "heartbeat_worker",
+            write=True,
+            **kwargs,
+        )
+
+    def get_asset_processing_worker(self, worker_id: str, **kwargs) -> Dict[str, Any]:
+        return self._repo_call(
+            self._asset_processing_worker_repo,
+            "get_worker",
+            worker_id,
+            **kwargs,
+        )
+
+    def list_asset_processing_workers(self, **kwargs) -> List[Dict[str, Any]]:
+        return self._repo_call(
+            self._asset_processing_worker_repo,
+            "list_workers",
+            **kwargs,
+        )
+
+    def create_storage_integrity_scan(
+        self,
+        *,
+        trigger: str,
+        source_revision: str,
+    ) -> Dict[str, Any]:
+        return self._repo_call(
+            self._storage_integrity_repo,
+            "create_scan",
+            trigger=trigger,
+            source_revision=source_revision,
+            write=True,
+        )
+
+    def set_storage_integrity_execution_mode(
+        self,
+        scan_id: str,
+        execution_mode: str,
+    ) -> None:
+        return self._repo_call(
+            self._storage_integrity_repo,
+            "set_execution_mode",
+            scan_id,
+            execution_mode,
+            write=True,
+        )
+
+    def mark_storage_integrity_scan_running(
+        self,
+        scan_id: str,
+        *,
+        total_count: int,
+    ) -> Dict[str, Any]:
+        return self._repo_call(
+            self._storage_integrity_repo,
+            "mark_running",
+            scan_id,
+            total_count=total_count,
+            write=True,
+        )
+
+    def save_storage_integrity_batch(
+        self,
+        scan_id: str,
+        *,
+        checks: List[Dict[str, Any]],
+        processed_count: int,
+        counts: Dict[str, int],
+        breakdown: Dict[str, Dict[str, int]],
+        cursor: Dict[str, Any],
+    ) -> None:
+        return self._repo_call(
+            self._storage_integrity_repo,
+            "save_batch",
+            scan_id,
+            checks=checks,
+            processed_count=processed_count,
+            counts=counts,
+            breakdown=breakdown,
+            cursor=cursor,
+            write=True,
+        )
+
+    def complete_storage_integrity_scan(
+        self,
+        scan_id: str,
+        *,
+        counts: Dict[str, int],
+        breakdown: Dict[str, Dict[str, int]],
+        processed_count: int,
+    ) -> Dict[str, Any]:
+        return self._repo_call(
+            self._storage_integrity_repo,
+            "complete_scan",
+            scan_id,
+            counts=counts,
+            breakdown=breakdown,
+            processed_count=processed_count,
+            write=True,
+        )
+
+    def fail_storage_integrity_scan(
+        self,
+        scan_id: str,
+        error_message: str,
+    ) -> Dict[str, Any]:
+        return self._repo_call(
+            self._storage_integrity_repo,
+            "fail_scan",
+            scan_id,
+            error_message,
+            write=True,
+        )
+
+    def interrupt_stale_storage_integrity_scans(self, *, cutoff) -> int:
+        return self._repo_call(
+            self._storage_integrity_repo,
+            "interrupt_stale_scans",
+            cutoff=cutoff,
+            write=True,
+        )
+
+    def get_active_storage_integrity_scan(self) -> Dict[str, Any]:
+        return self._repo_call(
+            self._storage_integrity_repo,
+            "get_active_scan",
+        )
+
+    def get_latest_storage_integrity_scan(self) -> Dict[str, Any]:
+        return self._repo_call(
+            self._storage_integrity_repo,
+            "get_latest_scan",
+        )
+
+    def get_latest_completed_storage_integrity_scan(self) -> Dict[str, Any]:
+        return self._repo_call(
+            self._storage_integrity_repo,
+            "get_latest_completed_scan",
+        )
+
+    def list_storage_integrity_issues(
+        self,
+        *,
+        scan_id: str,
+        limit: int,
+    ) -> Dict[str, Any]:
+        return self._repo_call(
+            self._storage_integrity_repo,
+            "list_issues",
+            scan_id=scan_id,
+            limit=limit,
+        )
+
+    def count_storage_integrity_sources(self, sources) -> int:
+        return self._repo_call(
+            self._storage_integrity_repo,
+            "count_sources",
+            sources,
+        )
+
+    def list_storage_integrity_source_refs(
+        self,
+        *,
+        source: str,
+        after,
+        limit: int,
+    ) -> List[Dict[str, Any]]:
+        return self._repo_call(
+            self._storage_integrity_repo,
+            "list_source_refs",
+            source=source,
+            after=after,
+            limit=limit,
+        )
+
+    def get_storage_integrity_source_revision(self, sources) -> str:
+        return self._repo_call(
+            self._storage_integrity_repo,
+            "get_source_revision",
+            sources,
+        )
+
+    def summarize_legacy_assets(self) -> Dict[str, Any]:
+        return self._repo_call(
+            self._storage_integrity_repo,
+            "summarize_legacy_assets",
+        )
+
     def recover_stale_processing_tasks(self, timeout_seconds: float, now=None) -> int:
         return self._repo_call(
             self._task_repo,
@@ -705,3 +1230,276 @@ class DBManager:
 
     def delete_video_task(self, task_id: str) -> bool:
         return self._repo_call(self._task_repo, "delete_video_task", task_id, write=True)
+
+    def upsert_crawler_session_profile(
+        self,
+        *,
+        profile_id: str,
+        label: str,
+        allowed_domains: list[str],
+        encrypted_state: bytes,
+        source: str,
+    ) -> Dict[str, Any]:
+        return self._repo_call(
+            self._crawler_session_repo,
+            "upsert_profile",
+            profile_id=profile_id,
+            label=label,
+            allowed_domains=allowed_domains,
+            encrypted_state=encrypted_state,
+            source=source,
+            write=True,
+        )
+
+    def list_crawler_session_profiles(self) -> List[Dict[str, Any]]:
+        return self._repo_call(self._crawler_session_repo, "list_profiles")
+
+    def get_crawler_session_profile(self, profile_id: str) -> Dict[str, Any]:
+        return self._repo_call(
+            self._crawler_session_repo,
+            "get_profile",
+            profile_id,
+        )
+
+    def set_crawler_session_profile_enabled(
+        self,
+        profile_id: str,
+        enabled: bool,
+    ) -> Dict[str, Any]:
+        return self._repo_call(
+            self._crawler_session_repo,
+            "set_enabled",
+            profile_id,
+            enabled,
+            write=True,
+        )
+
+    def set_crawler_session_profile_verification(
+        self,
+        profile_id: str,
+        status: str,
+    ) -> Dict[str, Any]:
+        return self._repo_call(
+            self._crawler_session_repo,
+            "set_verification_status",
+            profile_id,
+            status,
+            write=True,
+        )
+
+    def delete_crawler_session_profile(self, profile_id: str) -> bool:
+        return self._repo_call(
+            self._crawler_session_repo,
+            "delete_profile",
+            profile_id,
+            write=True,
+        )
+
+    def upsert_crawler_site_profile(
+        self,
+        *,
+        profile_id: str,
+        label: str,
+        description: str,
+        domain: str,
+        config: dict,
+        source: str = "preflight",
+    ) -> Dict[str, Any]:
+        return self._repo_call(
+            self._crawler_site_profile_repo,
+            "upsert_profile",
+            profile_id=profile_id,
+            label=label,
+            description=description,
+            domain=domain,
+            config=config,
+            source=source,
+            write=True,
+        )
+
+    def list_crawler_site_profiles(self, include_disabled: bool = False) -> List[Dict[str, Any]]:
+        return self._repo_call(
+            self._crawler_site_profile_repo,
+            "list_profiles",
+            include_disabled=include_disabled,
+        )
+
+    def get_crawler_site_profile(self, profile_id: str) -> Dict[str, Any]:
+        return self._repo_call(
+            self._crawler_site_profile_repo,
+            "get_profile",
+            profile_id,
+        )
+
+    def set_crawler_site_profile_enabled(
+        self,
+        profile_id: str,
+        enabled: bool,
+    ) -> Dict[str, Any]:
+        return self._repo_call(
+            self._crawler_site_profile_repo,
+            "set_enabled",
+            profile_id,
+            enabled,
+            write=True,
+        )
+
+    def delete_crawler_site_profile(self, profile_id: str) -> bool:
+        return self._repo_call(
+            self._crawler_site_profile_repo,
+            "delete_profile",
+            profile_id,
+            write=True,
+        )
+
+    def create_crawler_job(
+        self,
+        *,
+        media_type: str,
+        target_url: str,
+        request_options: dict | None = None,
+        source_governance: dict | None = None,
+        status: str = "running",
+        stage: str = "queued",
+        message: str = "Crawler job accepted.",
+        max_attempts: int = 1,
+    ) -> Dict[str, Any]:
+        return self._repo_call(
+            self._crawler_job_repo,
+            "create_job",
+            media_type=media_type,
+            target_url=target_url,
+            request_options=request_options,
+            source_governance=source_governance,
+            status=status,
+            stage=stage,
+            message=message,
+            max_attempts=max_attempts,
+            write=True,
+        )
+
+    def update_crawler_job(
+        self,
+        job_id: str,
+        *,
+        status: str,
+        stage: str | None = None,
+        message: str | None = None,
+        saved_count: int | None = None,
+        imported_count: int | None = None,
+        diagnostics: dict | None = None,
+        manifest_path: str | None = None,
+        attempt_count: int | None = None,
+        max_attempts: int | None = None,
+        next_attempt_at=None,
+        clear_next_attempt_at: bool = False,
+        completed: bool = False,
+    ) -> Dict[str, Any]:
+        return self._repo_call(
+            self._crawler_job_repo,
+            "update_job",
+            job_id,
+            status=status,
+            stage=stage,
+            message=message,
+            saved_count=saved_count,
+            imported_count=imported_count,
+            diagnostics=diagnostics,
+            manifest_path=manifest_path,
+            attempt_count=attempt_count,
+            max_attempts=max_attempts,
+            next_attempt_at=next_attempt_at,
+            clear_next_attempt_at=clear_next_attempt_at,
+            completed=completed,
+            write=True,
+        )
+
+    def record_crawler_job_failure_with_retry(
+        self,
+        job_id: str,
+        *,
+        message: str,
+        stage: str,
+        max_attempts: int,
+        retry_delay_seconds: float,
+    ) -> Dict[str, Any]:
+        return self._repo_call(
+            self._crawler_job_repo,
+            "record_failure_with_retry",
+            job_id,
+            message=message,
+            stage=stage,
+            max_attempts=max_attempts,
+            retry_delay_seconds=retry_delay_seconds,
+            write=True,
+        )
+
+    def requeue_crawler_jobs(
+        self,
+        job_ids: list[str],
+        *,
+        max_attempts: int,
+    ) -> Dict[str, Any]:
+        return self._repo_call(
+            self._crawler_job_repo,
+            "requeue_jobs",
+            job_ids,
+            max_attempts=max_attempts,
+            write=True,
+        )
+
+    def get_crawler_job(self, job_id: str) -> Dict[str, Any]:
+        return self._repo_call(self._crawler_job_repo, "get_job", job_id)
+
+    def cancel_crawler_job(self, job_id: str) -> Dict[str, Any]:
+        return self._repo_call(
+            self._crawler_job_repo,
+            "cancel_job",
+            job_id,
+            write=True,
+        )
+
+    def defer_queued_crawler_jobs_for_host(
+        self,
+        host: str,
+        *,
+        next_attempt_at,
+        exclude_job_id: str | None = None,
+    ) -> int:
+        return self._repo_call(
+            self._crawler_job_repo,
+            "defer_queued_jobs_for_host",
+            host,
+            next_attempt_at=next_attempt_at,
+            exclude_job_id=exclude_job_id,
+            write=True,
+        )
+
+    def claim_next_queued_crawler_job(
+        self,
+        *,
+        media_type: str | None = None,
+        batch_id: str | None = None,
+    ) -> Dict[str, Any]:
+        return self._repo_call(
+            self._crawler_job_repo,
+            "claim_next_queued_job",
+            media_type=media_type,
+            batch_id=batch_id,
+            write=True,
+        )
+
+    def list_crawler_jobs(
+        self,
+        *,
+        limit: int = 20,
+        media_type: str | None = None,
+        status: str | None = None,
+    ) -> List[Dict[str, Any]]:
+        return self._repo_call(
+            self._crawler_job_repo,
+            "list_jobs",
+            limit=limit,
+            media_type=media_type,
+            status=status,
+        )

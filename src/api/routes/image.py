@@ -20,6 +20,11 @@ class ProcessRequest(BaseModel):
     image_id: int
     pipeline_configs: List[Dict[str, Any]]  # 例如: [{"type": "mean_filter", "params": {"kernel_size": 3}}]
 
+class ProcessDAGRequest(BaseModel):
+    image_id: int
+    dag_configs: List[Dict[str, Any]]
+
+
 class SaveAnnotationsRequest(BaseModel):
     image_id: int
     annotation_type: str  # 'classification', 'detection'
@@ -82,6 +87,62 @@ async def get_active_learning_candidates(request: Request, limit: int = 10):
         return db.get_active_recommend_images(limit=safe_limit)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Active learning query error: {str(e)}")
+
+
+@router.get("/images/active-learning/drift-candidates")
+async def get_drift_candidates(request: Request, limit: int = 10):
+    """
+    拉取跨帧跟踪中发生漂移、低置信度的预警帧，作为人机协同主动纠偏通道的候选样本
+    """
+    db = get_db(request)
+    config = get_config(request)
+    session = db.Session()
+    try:
+        from src.db.models import ImageModel, AnnotationModel
+        from sqlalchemy import func
+        import json
+
+        drift_thresh = float(config.get("active_learning.drift_confidence_threshold", 0.5))
+
+        # 1. 查找最大版本
+        max_versions = session.query(
+            AnnotationModel.image_id,
+            func.max(AnnotationModel.version).label("max_v")
+        ).group_by(AnnotationModel.image_id).subquery()
+
+        # 2. 查出最新版本里有漂移的图片 ID 列表
+        drift_images = session.query(AnnotationModel.image_id).join(
+            max_versions,
+            (AnnotationModel.image_id == max_versions.c.image_id) &
+            (AnnotationModel.version == max_versions.c.max_v)
+        ).filter(
+            AnnotationModel.is_ai_prelabeled == 1,
+            AnnotationModel.confidence < drift_thresh
+        ).distinct().subquery()
+
+        # 3. 从 images 表里查出这些图片，按不确定度或者时间降序排序
+        rows = session.query(ImageModel).filter(
+            ImageModel.id.in_(drift_images)
+        ).order_by(ImageModel.id.desc()).limit(limit).all()
+
+        return [{
+            "id": r.id,
+            "filename": r.filename,
+            "local_path": r.local_path,
+            "file_available": bool(r.local_path and os.path.exists(r.local_path)),
+            "status": r.status,
+            "image_hash": r.image_hash,
+            "uncertainty_score": r.uncertainty_score or 0.0,
+            "has_drift_warning": True,
+            "created_at": r.created_at.strftime('%Y-%m-%d %H:%M:%S') if r.created_at else "",
+            "locked_by": r.locked_by,
+            "locked_at": r.locked_at.strftime('%Y-%m-%d %H:%M:%S') if r.locked_at else "",
+            "calibration_params": json.loads(r.calibration_params) if r.calibration_params else None
+        } for r in rows if r.local_path and os.path.exists(r.local_path)]
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch drift candidates: {str(e)}")
+    finally:
+        db.Session.remove()
 
 
 @router.get("/images/{image_id}")
@@ -160,6 +221,37 @@ async def process_image(req: ProcessRequest, request: Request):
         raise HTTPException(status_code=400, detail=str(val_err))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Image processing failed: {str(e)}")
+
+
+@router.post("/process-dag", dependencies=[Depends(heavy_rate_limiter)])
+async def process_image_dag(req: ProcessDAGRequest, request: Request):
+    """
+    通用 DAG 拓扑流水线图像处理接口
+    """
+    config = get_config(request)
+    db = get_db(request)
+    from src.processor.image_service import ImageService
+    image_service = ImageService(config, db)
+
+    try:
+        res = image_service.process_image_dag(req.image_id, req.dag_configs)
+        if res["status"] == "filtered":
+            return {
+                "status": "filtered",
+                "message": res["message"],
+                "processed_image_path": None,
+            }
+        return {
+            "status": "success",
+            "processed_image_path": res["processed_image_path"],
+            "processed_image_id": res["processed_image_id"],
+            "processed_filename": res["processed_filename"],
+        }
+    except ValueError as val_err:
+        raise HTTPException(status_code=400, detail=str(val_err))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"DAG image processing failed: {str(e)}")
+
 
 
 @router.post("/annotate", dependencies=[Depends(common_rate_limiter)])
@@ -439,11 +531,12 @@ async def rollback_annotation_version_endpoint(image_id: int, req: RollbackReque
 class GrabCutRequest(BaseModel):
     bbox: Optional[List[float]] = None      # 格式: [ymin, xmin, ymax, xmax]，归一化坐标
     clicks: Optional[List[Dict[str, Any]]] = None  # 格式: [{"x": float, "y": float, "is_foreground": bool}]，归一化坐标
+    algorithm: Optional[str] = "grabcut"    # 可选: "grabcut", "sam"
 
 @router.post("/images/{image_id}/grabcut", dependencies=[Depends(heavy_rate_limiter)])
 async def interact_grabcut(image_id: int, req: GrabCutRequest, request: Request):
     """
-    交互式 GrabCut 前景分割，返回多边形顶点以适配半自动辅助标注
+    交互式图像前景分割，返回多边形顶点以适配半自动辅助标注
     """
     db = get_db(request)
     config = get_config(request)
@@ -458,12 +551,76 @@ async def interact_grabcut(image_id: int, req: GrabCutRequest, request: Request)
         raise HTTPException(status_code=500, detail="Failed to read image file.")
 
     try:
-        from src.processor.segmentation import InteractiveGrabCutService
-        service = InteractiveGrabCutService(config)
-        polygons = service.run_segmentation(img, bbox=req.bbox, clicks=req.clicks)
-        return {"status": "success", "polygons": polygons}
+        from src.processor.segmentation import InteractiveSegmentationService
+        service = InteractiveSegmentationService(config)
+        res = service.run_segmentation(img, bbox=req.bbox, clicks=req.clicks, algorithm=req.algorithm)
+        return res
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"GrabCut execution engine error: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Interactive segmentation execution engine error: {str(e)}")
+
+
+class VLMLabelRequest(BaseModel):
+    task_type: str  # 'caption' 或者 'vqa'
+    question: Optional[str] = None  # 如果为 VQA 任务，需要传入问题
+    provider: Optional[str] = None  # 选填 API 提供商，如 'openai', 'claude', 'domestic'
+
+@router.post("/images/{image_id}/vlm-prelabel", dependencies=[Depends(heavy_rate_limiter)])
+async def vlm_prelabel(image_id: int, req: VLMLabelRequest, request: Request):
+    """
+    基于在线 VLM API 多模态大模型进行自动批量图像 Caption / VQA 打标。
+    结果将以标准标注格式增量保存，支持后续多模态训练数据包导出。
+    """
+    db = get_db(request)
+    config = get_config(request)
+
+    image_info = db.get_image_by_id(image_id)
+    if not image_info:
+        raise HTTPException(status_code=404, detail="Image not found")
+
+    local_path = image_info["local_path"]
+    if not os.path.exists(local_path):
+        raise HTTPException(status_code=404, detail="Local image file not found on disk.")
+
+    task_type = req.task_type.lower()
+    if task_type not in {"caption", "vqa"}:
+        raise HTTPException(status_code=400, detail="Invalid task_type. Must be 'caption' or 'vqa'.")
+
+    if task_type == "vqa" and not req.question:
+        raise HTTPException(status_code=400, detail="Question is required for VQA tasks.")
+
+    try:
+        from src.inference.api_adapter import APIModelAdapter
+        adapter = APIModelAdapter(config, provider=req.provider)
+
+        if task_type == "caption":
+            result_text = adapter.predict_caption(local_path)
+            label = "vlm_caption"
+        else:
+            result_text = adapter.predict_vqa(local_path, req.question)
+            label = req.question
+
+        # 封装为标准 Annotation 保存格式，以便复用底层的版本控制和多人锁定机制
+        db.save_annotations(
+            image_id=image_id,
+            annotation_type=task_type,
+            ann_list=[{
+                "label": label,
+                "box": None,
+                "polygon": None,
+                "is_ai": True,
+                "confidence": 0.9,
+                "text_payload": result_text
+            }]
+        )
+
+        return {
+            "status": "success",
+            "task_type": task_type,
+            "label": label,
+            "text_payload": result_text
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"VLM pre-labeling execution failed: {str(e)}")
 
 
 
@@ -824,23 +981,23 @@ def run_active_learning_reevaluate_task(config, db, req: ActiveLearningReEvaluat
     global re_evaluate_status
     re_evaluate_status["status"] = "processing"
     re_evaluate_status["message"] = "Starting batch active learning re-evaluation..."
-    
+
     try:
         all_images = db.get_all_images()
         unlabeled_images = [img for img in all_images if img["status"] == "unlabeled"]
         re_evaluate_status["total"] = len(unlabeled_images)
         re_evaluate_status["processed"] = 0
-        
+
         if not unlabeled_images:
             re_evaluate_status["status"] = "completed"
             re_evaluate_status["message"] = "No unlabeled images found."
             return
-            
+
         from src.inference.onnx_adapter import ONNXModelAdapter
         from src.inference.pytorch_adapter import PyTorchModelAdapter
-        from src.trainer.active_evaluator import evaluate_image_active_learning_score
+        from src.inference.active_evaluator import evaluate_image_active_learning_score
         from src.config.annotation_tasks import get_prelabel_prediction_mode, PREDICTION_CLASSIFICATION, PREDICTION_DETECTION
-        
+
         if req.model_source == 'onnx':
             if not req.model_path:
                 raise ValueError("model_path is required for ONNX inference.")
@@ -851,13 +1008,13 @@ def run_active_learning_reevaluate_task(config, db, req: ActiveLearningReEvaluat
             adapter = PyTorchModelAdapter(config, model_path=req.model_path, backbone=req.backbone, model_type=req.task_type)
         else:
             raise ValueError(f"Unsupported model source: {req.model_source}")
-            
+
         prediction_mode = get_prelabel_prediction_mode(req.task_type)
-        
+
         for idx, img_info in enumerate(unlabeled_images):
             img_id = img_info["id"]
             img_path = img_info["local_path"]
-            
+
             try:
                 uncertainty = 0.0
                 if prediction_mode == PREDICTION_CLASSIFICATION:
@@ -867,14 +1024,14 @@ def run_active_learning_reevaluate_task(config, db, req: ActiveLearningReEvaluat
                 elif prediction_mode == PREDICTION_DETECTION:
                     pred_list = adapter.predict_detection(img_path)
                     uncertainty = evaluate_image_active_learning_score('detection', pred_list)
-                
+
                 db.update_image_uncertainty(img_id, uncertainty)
             except Exception as inner_exc:
                 print(f"Error evaluating image {img_id}: {inner_exc}")
-                
+
             re_evaluate_status["processed"] = idx + 1
             re_evaluate_status["message"] = f"Processed {idx + 1}/{len(unlabeled_images)} images."
-            
+
         re_evaluate_status["status"] = "completed"
         re_evaluate_status["message"] = f"Re-evaluation completed. Processed {len(unlabeled_images)} images."
     except Exception as e:
@@ -889,14 +1046,14 @@ async def active_learning_reevaluate_endpoint(req: ActiveLearningReEvaluateReque
     """
     config = get_config(request)
     db = get_db(request)
-    
+
     # 支持 onnx 和 pytorch 本地模型
     if req.model_source not in {"onnx", "pytorch"}:
         raise HTTPException(status_code=400, detail="Only 'onnx' and 'pytorch' model sources are supported for local re-evaluation.")
-        
+
     if not req.model_path:
         raise HTTPException(status_code=400, detail="model_path is required.")
-        
+
     # 安全性沙箱校验，防御路径穿越任意文件读取攻击
     try:
         from src.security.path_policy import resolve_path_inside
@@ -908,10 +1065,10 @@ async def active_learning_reevaluate_endpoint(req: ActiveLearningReEvaluateReque
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-        
+
     if re_evaluate_status["status"] == "processing":
         raise HTTPException(status_code=400, detail="Another active learning re-evaluation task is already running.")
-        
+
     background_tasks.add_task(run_active_learning_reevaluate_task, config, db, req)
     return {
         "status": "success",

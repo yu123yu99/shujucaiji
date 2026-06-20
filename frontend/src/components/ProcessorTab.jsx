@@ -52,6 +52,10 @@ export default function ProcessorTab({
   const [srScale, setSrScale] = useState(2.0);
   const [srSharpen, setSrSharpen] = useState(true);
 
+  // DAG 节点配置状态
+  const [nodeId, setNodeId] = useState('');
+  const [nodeDependencies, setNodeDependencies] = useState('');
+
   // 高级算子状态
   const [reflectionThreshold, setReflectionThreshold] = useState(240);
   const [reflectionRadius, setReflectionRadius] = useState(5);
@@ -304,7 +308,17 @@ export default function ProcessorTab({
       return;
     }
 
-    setPipeline([...pipeline, { type: activeOperator, params }]);
+    const newOp = { type: activeOperator, params };
+    if (nodeId.trim()) {
+      newOp.id = nodeId.trim();
+    }
+    if (nodeDependencies.trim()) {
+      newOp.dependencies = nodeDependencies.split(',').map(d => d.trim()).filter(Boolean);
+    }
+
+    setPipeline([...pipeline, newOp]);
+    setNodeId('');
+    setNodeDependencies('');
     setDebugActiveIndex(null);
     showToast(`成功添加算子：${getProcessingOperatorLabel(activeOperator)} 到流水线`, "success");
   };
@@ -325,7 +339,10 @@ export default function ProcessorTab({
       setProcessedPath(null);
 
       try {
-        const res = await apiService.processImage(selectedImage.id, pipeline);
+        const hasDAG = pipeline.some(op => op.id);
+        const res = hasDAG
+          ? await apiService.processImageDAG(selectedImage.id, pipeline)
+          : await apiService.processImage(selectedImage.id, pipeline);
         setProcessedPath(`/api/processed-image?path=${encodeURIComponent(res.processed_image_path)}&t=${Date.now()}`);
         showToast("图片流水线预处理执行完毕，已渲染最新图像", "success");
         if (onImageProcessed) onImageProcessed(res);
@@ -559,6 +576,8 @@ export default function ProcessorTab({
             ocrClipLimit={ocrClipLimit} setOcrClipLimit={setOcrClipLimit}
             ocrGridSize={ocrGridSize} setOcrGridSize={setOcrGridSize}
             ocrSharpenStrength={ocrSharpenStrength} setOcrSharpenStrength={setOcrSharpenStrength}
+            nodeId={nodeId} setNodeId={setNodeId}
+            nodeDependencies={nodeDependencies} setNodeDependencies={setNodeDependencies}
           />
 
           <button
@@ -591,6 +610,8 @@ export default function ProcessorTab({
                     <div className="processor-pipeline-item-desc" style={{ flex: 1, overflow: 'hidden' }}>
                       <span className="processor-pipeline-item-title">
                         {idx + 1}. {getProcessingOperatorLabel(op.type)}
+                        {op.id ? ` (ID: ${op.id})` : ''}
+                        {op.dependencies && op.dependencies.length > 0 ? ` [Deps: ${op.dependencies.join(', ')}]` : ''}
                       </span>
                       <span className="processor-pipeline-item-params">
                         {JSON.stringify(op.params)}
@@ -769,6 +790,7 @@ export default function ProcessorTab({
                             textOverflow: 'ellipsis'
                           }}>
                             {getProcessingOperatorLabel(op.type)}
+                            {op.id ? ` [${op.id}]` : ''}
                           </span>
                           <span style={{
                             fontSize: '8px',

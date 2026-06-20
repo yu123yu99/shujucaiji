@@ -43,12 +43,15 @@ class HistogramMatchingProcessor(BaseImageProcessor):
         if image is None:
             raise ValueError("Input image is None")
 
-        # 1. 容错检查：如果参考图不存在，优雅退化为直方图均衡化，保证 Pipeline 不中断
-        if not self.reference_path or not os.path.exists(self.reference_path):
-            print(f"Warning: Reference image {self.reference_path} not found. Fallback to histogram equalization.")
-            return self.fallback_processor.process(image)
+        # 1. 容错检查：支持直接传入 np.ndarray 图像对象（在 DAG 拓扑流水线中）
+        if isinstance(self.reference_path, np.ndarray):
+            ref_img = self.reference_path
+        else:
+            if not self.reference_path or not isinstance(self.reference_path, str) or not os.path.exists(self.reference_path):
+                print(f"Warning: Reference image {self.reference_path} not found. Fallback to histogram equalization.")
+                return self.fallback_processor.process(image)
 
-        ref_img = cv2.imread(self.reference_path)
+            ref_img = cv2.imread(self.reference_path)
         if ref_img is None:
             print("Warning: Failed to load reference image. Fallback to histogram equalization.")
             return self.fallback_processor.process(image)

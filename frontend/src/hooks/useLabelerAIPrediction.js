@@ -54,19 +54,45 @@ export function useLabelerAIPrediction({
     }
 
     try {
-      const res = await apiService.predictPrelabel(selectedImage.id, modelSource, taskType, extra);
+      if (modelSource === 'api') {
+        let backendTaskType = taskType;
+        if (taskType === 'segmentation' || taskType === '3d_lidar') {
+          backendTaskType = 'detection';
+        }
+        const res = await apiService.aiPrelabel(selectedImage.id, backendTaskType);
 
-      if (taskType === 'classification') {
-        setClassLabel(res.result.label);
-        showToast(`AI 分类推荐标签为：${res.result.label}`, "success");
+        if (backendTaskType === 'classification') {
+          const ann = res.annotations[0];
+          if (ann) {
+            setClassLabel(ann.label);
+            showToast(`AI 分类推荐标签为：${ann.label}`, "success");
+          } else {
+            showToast("AI 预标注未返回有效的分类标签", "warning");
+          }
+        } else {
+          setBboxes(res.annotations.map(item => ({
+            label: item.label,
+            box: item.box,
+            is_ai: true,
+            confidence: item.confidence !== undefined ? item.confidence : 1.0
+          })));
+          showToast(`多模态 AI 预标注成功！已绘制 ${res.annotations.length} 个备选框`, "success");
+        }
       } else {
-        setBboxes(res.results.map(item => ({
-          label: item.label,
-          box: item.box,
-          is_ai: true,
-          confidence: item.confidence !== undefined ? item.confidence : 1.0
-        })));
-        showToast(`AI 辅助推理成功！已绘制 ${res.results.length} 个备选矩形框`, "success");
+        const res = await apiService.predictPrelabel(selectedImage.id, modelSource, taskType, extra);
+
+        if (taskType === 'classification') {
+          setClassLabel(res.result.label);
+          showToast(`AI 分类推荐标签为：${res.result.label}`, "success");
+        } else {
+          setBboxes(res.results.map(item => ({
+            label: item.label,
+            box: item.box,
+            is_ai: true,
+            confidence: item.confidence !== undefined ? item.confidence : 1.0
+          })));
+          showToast(`AI 辅助推理成功！已绘制 ${res.results.length} 个备选矩形框`, "success");
+        }
       }
     } catch (err) {
       showToast(`AI预标注出错: ${err.message}`, "error");

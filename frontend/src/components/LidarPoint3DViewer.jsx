@@ -797,11 +797,13 @@ export default function LidarPoint3DViewer({
       resizeObserver.observe(canvas.parentElement);
     }
 
+    const threeState = threeRef.current;
+
     return () => {
       resizeObserver.disconnect();
-      
+
       // 1. 深度清除 threeRef.current 中可能挂载的 GPU 动态网格体几何体与材质，彻底阻断内存泄露
-      const t = threeRef.current;
+      const t = threeState;
       if (t) {
         if (t.points) {
           scene.remove(t.points);

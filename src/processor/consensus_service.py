@@ -77,7 +77,7 @@ class ConsensusEvaluator:
         """
         对比两组标注的相似性，并返回详尽的冲突报告。
         """
-        threshold = float(self.config.get("training.consensus_iou_threshold", 0.7))
+        threshold = float(self.config.get("annotation_quality.consensus_iou_threshold", 0.7))
 
         conflicts = []
         diff_matrix = []

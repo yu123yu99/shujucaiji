@@ -8,6 +8,7 @@ import subprocess
 from urllib.parse import urljoin, urlparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from src.config.config_manager import ConfigManager
+from src.crawler.request_credentials import apply_request_credentials
 from src.security.http_client import SafeHttpClient, close_response, iter_content_limited, read_text_limited
 
 class M3U8Downloader:
@@ -35,11 +36,13 @@ class M3U8Downloader:
         self.max_manifest_bytes = int(self.config.get("crawler.security.max_html_bytes"))
         self.max_video_bytes = int(self.config.get("crawler.security.max_video_bytes"))
 
-    def _get_headers(self) -> dict:
+    def _get_headers(self, url: str | None = None) -> dict:
         import random
         headers = dict(self.headers)
         if self.ua_pool:
             headers["User-Agent"] = random.choice(self.ua_pool)
+        if url:
+            apply_request_credentials(self.config, url, headers)
         return headers
 
     def _get_proxy(self) -> dict:
@@ -100,7 +103,7 @@ class M3U8Downloader:
         """
         获取并解析 M3U8 文件。支持递归检测二级 Master Playlist 码率流。
         """
-        headers = self._get_headers()
+        headers = self._get_headers(url)
         proxies = self._get_proxy()
 
         try:
@@ -155,7 +158,7 @@ class M3U8Downloader:
         if os.path.exists(dest_path) and os.path.getsize(dest_path) > 0:
             return True
 
-        headers = self._get_headers()
+        headers = self._get_headers(segment_url)
         proxies = self._get_proxy()
 
         for attempt in range(self.max_retries):

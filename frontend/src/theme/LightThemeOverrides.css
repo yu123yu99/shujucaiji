@@ -6,11 +6,6 @@ body[data-theme="light"] .double-bezel-inner::before {
   opacity: 0 !important;
 }
 
-body[data-theme="light"] .model-logs-line {
-  text-shadow: none !important; /* 移除高强度发光文字特效，降低视觉疲劳 */
-  color: #047857 !important; /* 替换为对比度舒适的高可读性深绿色 */
-}
-
 body[data-theme="light"] .system-pulse-dot {
   box-shadow: none !important; /* 去除呼吸发光效果 */
 }
@@ -148,22 +143,6 @@ body[data-theme="light"] .tab-select-btn.active {
   color: #067264 !important;
   border-color: rgba(16, 185, 129, 0.2) !important;
   box-shadow: 0 2px 8px rgba(16, 185, 129, 0.05) !important;
-}
-
-body[data-theme="light"] .model-logs-panel {
-  background: rgba(255, 255, 255, 0.9) !important;
-  border-color: rgba(0, 0, 0, 0.05) !important;
-  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.03) !important;
-}
-
-body[data-theme="light"] .model-logs-console {
-  background: #f8fafc !important;
-  border-color: rgba(16, 185, 129, 0.25) !important;
-  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.02) !important;
-}
-
-body[data-theme="light"] .model-logs-prompt {
-  color: #059669 !important;
 }
 
 body[data-theme="light"] .keyboard-hud-panel {

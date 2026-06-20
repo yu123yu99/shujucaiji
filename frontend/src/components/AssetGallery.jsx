@@ -217,6 +217,25 @@ const LazyImageCard = ({ img, alMode, isLockedActive, onImageSelected }) => {
       <span className={`image-badge ${alMode ? 'badge-unlabeled' : (img.status === 'labeled' ? 'badge-labeled' : 'badge-unlabeled')}`} style={{ background: alMode ? '#f59e0b' : '' }}>
         {alMode ? '⚠️ 优先标注' : (img.status === 'labeled' ? '已标注' : '未标注')}
       </span>
+
+      <button
+        type="button"
+        className="quick-tune-btn"
+        onClick={(e) => {
+          e.stopPropagation();
+          const card = e.currentTarget.closest('.image-card');
+          if (card) {
+            gsap.timeline()
+              .to(card, { scale: 0.94, duration: 0.08, ease: "power1.inOut" })
+              .to(card, { scale: 1.03, duration: 0.12, ease: "back.out(1.7)" })
+              .call(() => onImageSelected(img));
+          } else {
+            onImageSelected(img);
+          }
+        }}
+      >
+        🎯 去标定
+      </button>
     </div>
   );
 };

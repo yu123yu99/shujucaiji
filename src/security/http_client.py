@@ -1,4 +1,4 @@
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 
 import requests
 
@@ -7,6 +7,12 @@ from src.security.url_policy import OutboundURLPolicy
 
 
 _REDIRECT_STATUSES = {301, 302, 303, 307, 308}
+_CREDENTIAL_HEADER_NAMES = {
+    "authorization",
+    "cookie",
+    "proxy-authorization",
+    "x-api-key",
+}
 
 
 def close_response(response) -> None:
@@ -17,17 +23,48 @@ def close_response(response) -> None:
 
 class SafeHttpClient:
     def __init__(self, config: ConfigManager):
+        self._config = config
         self._policy = OutboundURLPolicy(config)
         self._max_redirects = int(config.get("crawler.security.max_redirects"))
+
+    def _headers_for_url(self, url: str, headers: dict) -> dict:
+        allowed_domains = self._config.get(
+            "crawler.request_credential_allowed_domains",
+            None,
+        )
+        if allowed_domains is None:
+            return dict(headers)
+
+        hostname = str(urlparse(url).hostname or "").lower().rstrip(".")
+        allowed = isinstance(allowed_domains, list) and any(
+            hostname == str(domain).lower().lstrip(".").rstrip(".")
+            or hostname.endswith(
+                f".{str(domain).lower().lstrip('.').rstrip('.')}"
+            )
+            for domain in allowed_domains
+            if str(domain or "").strip()
+        )
+        if allowed:
+            return dict(headers)
+        return {
+            name: value
+            for name, value in headers.items()
+            if str(name).lower() not in _CREDENTIAL_HEADER_NAMES
+        }
 
     def get(self, url: str, **kwargs):
         current_url = url
         for redirect_count in range(self._max_redirects + 1):
             self._policy.validate(current_url)
+            request_kwargs = dict(kwargs)
+            request_kwargs["headers"] = self._headers_for_url(
+                current_url,
+                dict(kwargs.get("headers") or {}),
+            )
             response = requests.get(
                 current_url,
                 allow_redirects=False,
-                **kwargs,
+                **request_kwargs,
             )
             location = getattr(response, "headers", {}).get("Location")
             if response.status_code not in _REDIRECT_STATUSES or not location:

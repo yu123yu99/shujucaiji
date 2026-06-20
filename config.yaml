@@ -3,6 +3,7 @@ active_learning:
   diversity_threshold: 8
   max_candidates: 100
   similarity_filter_threshold: 0.9
+  drift_confidence_threshold: 0.5
 calibration:
   K:
     cx: 320
@@ -32,6 +33,7 @@ celery:
   task_track_started: true
   telemetry:
     gpu_device_index: 0
+  worker_start_command: python -m celery -A src.runtime.celery_app worker --loglevel=info
   worker_prefetch_multiplier: 1
 crawler:
   allowed_image_extensions:
@@ -48,6 +50,7 @@ crawler:
   - .mkv
   - .ogg
   - .m3u8
+  - .mpd
   delay_seconds: 1.0
   download_chunk_size: 8192
   headers:
@@ -58,14 +61,22 @@ crawler:
     ffmpeg_path: ''
     max_workers: 4
     ts_timeout_seconds: 10
+  dash:
+    enabled: true
+    max_workers: 4
+    output_extension: .mp4
+    segment_timeout_seconds: 10
   max_retries: 3
   max_videos_to_download: 5
   proxies: []
+  queue:
+    max_batch_retry_jobs: 50
   retry_backoff_factor: 2.0
   retry_initial_delay: 1.0
   respect_robots_txt: true
   robots_fail_closed: false
   robots_user_agent: '*'
+  site_profile_auto_apply: true
   security:
     allow_private_networks: false
     allowed_ports:
@@ -89,6 +100,7 @@ crawler:
   video_download_chunk_size: 1048576
   browser_fallback:
     enabled: false
+    candidate_preview_limit: 8
     stealth_mode: true
     scroll_pause_ms: 250
     scroll_steps: 3
@@ -106,6 +118,12 @@ crawler:
     max_aspect_ratio: 5.0
     blur_threshold: 50.0
     entropy_threshold: 2.0
+  asset_catalog:
+    auto_register: true
+    source_type: crawler
+    modality_by_media_type:
+      image: image
+      video: video
   provenance_manifest_subdir: "crawl_manifests"
 video_processing:
   default_scene_threshold: 0.5
@@ -119,6 +137,614 @@ data_augmentation:
   brightness_min: 0.8
   flip_prob: 0.5
   noise_std: 5.0
+  output_prefix: aug_
+assets:
+  supported_modalities:
+  - image
+  - video
+  - audio
+  - text
+  - pointcloud
+  - table
+  - document
+  - binary
+  supported_source_types:
+  - external
+  - upload
+  - crawler
+  - processor
+  - import
+  - sensor
+  - legacy
+  default_source_type: external
+  legacy_sync:
+    enabled: true
+    strict: true
+    source_type: legacy
+    image_modality: image
+    video_modality: video
+    image_asset_id_prefix: "image:"
+    video_asset_id_prefix: "video:"
+    image_ref_kind: image
+    video_ref_kind: video_task
+    image_default_status: ready
+    video_default_status: processing
+    image_status_map:
+      unlabeled: ready
+      labeled: labeled
+      processing: processing
+      discarded: archived
+    video_status_map:
+      processing: processing
+      completed: ready
+      failed: failed
+  allowed_statuses:
+  - collected
+  - processing
+  - ready
+  - annotating
+  - labeled
+  - exported
+  - failed
+  - archived
+  default_status: collected
+  annotated_status: labeled
+  derived_default_status: ready
+  processing_source_type: processor
+  annotation_complete_statuses:
+  - labeled
+  - exported
+  supported_lifecycle_stages:
+  - collection
+  - processing
+  - annotation
+  - dataset_versions
+  - training_prep
+  - failed
+  - archived
+  status_transitions:
+    collected: [processing, ready, failed, archived]
+    processing: [ready, failed, archived]
+    ready: [processing, annotating, labeled, archived]
+    annotating: [labeled, ready, failed, archived]
+    labeled: [processing, exported, archived]
+    exported: [processing, archived]
+    failed: [processing, archived]
+    archived: []
+  default_lifecycle_stage: collection
+  lifecycle_stage_by_status:
+    collected: collection
+    processing: processing
+    ready: annotation
+    annotating: annotation
+    labeled: dataset_versions
+    exported: training_prep
+    failed: failed
+    archived: archived
+  default_list_limit: 50
+  max_list_limit: 200
+  export_page_size: 200
+  max_metadata_bytes: 65536
+  max_annotation_payload_bytes: 262144
+  annotation_templates:
+  - annotation_type: transcript
+    label: 音视频转写
+    modalities: [audio, video]
+    description: 保存音频或视频的转写文本，适合语音识别、会议记录、质检语料准备。
+    payload_template:
+      text: ""
+      speaker: ""
+      language: zh
+      time_range: ""
+    required_payload_fields: [text]
+  - annotation_type: intent
+    label: 文本意图
+    modalities: [text, document]
+    description: 标记文本、文档片段或对话样本的业务意图。
+    payload_template:
+      intent: ""
+      confidence_note: ""
+      evidence: ""
+    required_payload_fields: [intent]
+  - annotation_type: topic
+    label: 主题标签
+    modalities: [text, document, table, image, video]
+    description: 记录资产主题、领域或粗粒度分类标签。
+    payload_template:
+      topic: ""
+      tags: []
+    required_payload_fields: [topic]
+  - annotation_type: summary
+    label: 摘要说明
+    modalities: [text, document, audio, video]
+    description: 保存长文本、文档、音视频材料的摘要。
+    payload_template:
+      summary: ""
+      key_points: []
+    required_payload_fields: [summary]
+  - annotation_type: region
+    label: 图像/视频区域
+    modalities: [image, video]
+    description: 记录二维区域、目标框或分割外轮廓。
+    payload_template:
+      objects: []
+    required_payload_fields: [objects]
+  - annotation_type: pointcloud_bbox
+    label: 点云 3D 框
+    modalities: [pointcloud]
+    description: 记录点云目标的三维框、类别和朝向。
+    payload_template:
+      boxes: []
+    required_payload_fields: [boxes]
+  - annotation_type: table_schema
+    label: 表格字段语义
+    modalities: [table]
+    description: 记录表格列含义、字段类型和清洗备注。
+    payload_template:
+      columns: []
+      notes: ""
+    required_payload_fields: [columns]
+  - annotation_type: document_qa
+    label: 文档问答
+    modalities: [document, text]
+    description: 保存用于检索增强或指令数据准备的问答对。
+    payload_template:
+      question: ""
+      answer: ""
+      evidence: ""
+    required_payload_fields: [question, answer]
+  - annotation_type: sensor_event
+    label: 传感器事件
+    modalities: [binary, table]
+    description: 标记传感器帧、日志或二进制解析结果中的事件。
+    payload_template:
+      event: ""
+      timestamp: ""
+      attributes: {}
+    required_payload_fields: [event]
+  default_annotation_type_by_modality:
+    image: region
+    video: transcript
+    audio: transcript
+    text: intent
+    document: summary
+    pointcloud: pointcloud_bbox
+    table: table_schema
+    binary: sensor_event
+  max_processing_payload_bytes: 262144
+  lineage_max_depth: 20
+  workspaces:
+    default_status: active
+    allowed_statuses: [active, archived]
+    default_membership_role: member
+    max_metadata_bytes: 65536
+    default_list_limit: 25
+    max_list_limit: 100
+  processing_jobs:
+    queued_status: queued
+    running_status: running
+    completed_status: completed
+    failed_status: failed
+    processing_asset_status: processing
+    default_priority: 0
+    min_priority: -100
+    max_priority: 100
+    default_list_limit: 20
+    max_list_limit: 100
+    default_max_attempts: 3
+    min_max_attempts: 1
+    max_max_attempts: 10
+    default_lease_seconds: 60
+    min_lease_seconds: 10
+    max_lease_seconds: 3600
+  processing_job_events:
+    default_list_limit: 50
+    max_list_limit: 200
+  processing_workers:
+    offline_after_seconds: 120
+    require_registered_workers: false
+    max_metadata_bytes: 8192
+    default_list_limit: 20
+    max_list_limit: 100
+  local_processing:
+    enabled: true
+    worker_id: local-processing-worker
+    display_name: Local Processing Worker
+    output_dir: data/processed/generic
+    default_batch_limit: 5
+    max_batch_limit: 25
+    operator_bindings:
+      normalize_text:
+        kind: text_normalize
+        output_modality: text
+        output_mime_type: text/plain
+        output_extension: .txt
+        output_name_suffix: normalized
+        output_filename_template: "{source_stem}.{suffix}.{job_id}{extension}"
+        encoding: utf-8
+        read_errors: strict
+        ensure_trailing_newline: true
+        max_input_bytes: 10485760
+        metadata_key: local_processing
+      normalize_table:
+        kind: table_normalize
+        output_modality: table
+        output_mime_type: text/csv
+        output_extension: .csv
+        output_name_suffix: normalized
+        output_filename_template: "{source_stem}.{suffix}.{job_id}{extension}"
+        encoding: utf-8
+        read_errors: strict
+        input_delimiter: ","
+        output_delimiter: ","
+        quotechar: '"'
+        output_lineterminator: "\n"
+        trim_headers: true
+        trim_cells: true
+        drop_empty_rows: true
+        ensure_trailing_newline: true
+        max_input_bytes: 52428800
+        metadata_key: local_processing
+      extract_document_text:
+        kind: document_text_extract
+        output_modality: text
+        output_mime_type: text/plain
+        output_extension: .txt
+        output_name_suffix: extracted
+        output_filename_template: "{source_stem}.{suffix}.{job_id}{extension}"
+        encoding: utf-8
+        read_errors: strict
+        html_extensions: [.html, .htm]
+        plain_text_extensions: [.md, .txt]
+        docx_extensions: [.docx]
+        docx_document_xml_path: word/document.xml
+        pdf_extensions: [.pdf]
+        pdf_backend: pypdf
+        pdf_page_separator: "\n"
+        pdf_max_pages: 1000
+        ignored_html_tags: [script, style, head, title]
+        html_block_tags: [body, article, section, header, footer, h1, h2, h3, h4, h5, h6, p, div, li, tr]
+        strip_html_tags: true
+        trim_lines: true
+        collapse_blank_lines: true
+        ensure_trailing_newline: true
+        max_input_bytes: 52428800
+        metadata_key: local_processing
+      normalize_wav:
+        kind: wav_normalize
+        output_modality: audio
+        output_mime_type: audio/wav
+        output_extension: .wav
+        output_name_suffix: normalized
+        output_filename_template: "{source_stem}.{suffix}.{job_id}{extension}"
+        max_input_bytes: 268435456
+        max_duration_seconds: 7200.0
+        allowed_input_sample_width_bytes: [1, 2, 3, 4]
+        max_input_channels: 8
+        output_sample_width_bytes: 2
+        silence_threshold_dbfs: -50.0
+        clipping_threshold_ratio: 0.999
+        metadata_key: local_processing
+        temp_extension: .partial
+      normalize_pointcloud:
+        kind: pointcloud_normalize
+        output_modality: pointcloud
+        output_mime_type: application/octet-stream
+        output_extension: .bin
+        output_name_suffix: normalized
+        output_filename_template: "{source_stem}.{suffix}.{job_id}{extension}"
+        input_bin_dimension: 4
+        output_bin_dimension: 4
+        bin_source_format: bin_float32_xyzi
+        pcd_ascii_source_format: pcd_ascii
+        output_format: bin_float32_xyzi
+        pcd_encoding: utf-8
+        pcd_required_fields: [x, y, z, intensity]
+        pcd_supported_data_modes: [ascii]
+        max_input_bytes: 1073741824
+        allowed_input_extensions: [.bin, .pcd]
+        metadata_key: local_processing
+        temp_extension: .partial
+      normalize_video:
+        kind: video_normalize
+        output_modality: video
+        output_mime_type: video/mp4
+        output_extension: .mp4
+        output_name_suffix: normalized
+        output_filename_template: "{source_stem}.{suffix}.{job_id}{extension}"
+        max_input_bytes: 10737418240
+        max_duration_seconds: 7200.0
+        max_input_frames: 432000
+        max_width: 7680
+        max_height: 4320
+        minimum_fps: 0.1
+        allowed_input_extensions: [.mp4, .avi, .mov, .mkv, .m4v, .webm]
+        output_codec: avc1
+        source_format: opencv_video
+        output_format: mp4_h264
+        metadata_key: local_processing
+        temp_name_suffix: .partial.mp4
+  processing_operator_registry:
+    allow_unregistered: true
+    operators:
+    - name: normalize_text
+      version: "1.0"
+      label: Text normalization
+      category: normalization
+      input_modalities: [text]
+      output_modalities: [text]
+      enabled: true
+      parameter_schema:
+        type: object
+        properties:
+          trim_trailing_whitespace: {type: boolean, default: true}
+          collapse_blank_lines: {type: boolean, default: true}
+        additionalProperties: false
+    - name: normalize_table
+      version: "1.0"
+      label: Table normalization
+      category: normalization
+      input_modalities: [table]
+      output_modalities: [table]
+      enabled: true
+      parameter_schema:
+        type: object
+        properties: {}
+        additionalProperties: false
+    - name: extract_document_text
+      version: "1.0"
+      label: Document text extraction
+      category: extraction
+      input_modalities: [document]
+      output_modalities: [text]
+      enabled: true
+      parameter_schema:
+        type: object
+        properties: {}
+        additionalProperties: false
+    - name: normalize_wav
+      version: "1.0"
+      label: WAV 音频规范化
+      description: 将未压缩 PCM WAV 转换为统一采样率、声道数和 16 位深度，并生成训练前质量指标。
+      category: normalization
+      input_modalities: [audio]
+      output_modalities: [audio]
+      enabled: true
+      parameter_schema:
+        type: object
+        properties:
+          target_sample_rate:
+            type: integer
+            enum: [8000, 16000, 22050, 32000, 44100, 48000]
+            default: 16000
+          target_channels:
+            type: integer
+            enum: [1, 2]
+            default: 1
+          target_sample_width_bits:
+            type: integer
+            enum: [16]
+            default: 16
+        additionalProperties: false
+    - name: normalize_pointcloud
+      version: "1.0"
+      label: 点云规范化
+      description: 对点云文件进行范围过滤与体素下采样，输出统一 float32 XYZI 二进制格式，并生成训练前质量指标。
+      category: normalization
+      input_modalities: [pointcloud]
+      output_modalities: [pointcloud]
+      enabled: true
+      parameter_schema:
+        type: object
+        properties:
+          voxel_size:
+            type: number
+            minimum: 0.01
+            maximum: 5.0
+            default: 0.5
+          x_min:
+            type: number
+            default: -100.0
+          x_max:
+            type: number
+            default: 100.0
+          y_min:
+            type: number
+            default: -100.0
+          y_max:
+            type: number
+            default: 100.0
+          z_min:
+            type: number
+            default: -20.0
+          z_max:
+            type: number
+            default: 20.0
+        additionalProperties: false
+    - name: normalize_video
+      version: "1.0"
+      label: 视频规范化
+      description: 将常见视频容器转码为标准 H.264 MP4，可按帧步长进行时序抽稀，并生成训练前质量指标。
+      category: normalization
+      input_modalities: [video]
+      output_modalities: [video]
+      enabled: true
+      parameter_schema:
+        type: object
+        properties:
+          frame_step:
+            type: integer
+            minimum: 1
+            maximum: 120
+            default: 1
+        additionalProperties: false
+    - name: mean_filter
+      version: "1.0"
+      label: 均值滤波
+      category: enhancement
+      input_modalities: [image]
+      output_modalities: [image]
+      enabled: true
+      parameter_schema:
+        type: object
+        properties:
+          kernel_size: {type: integer, minimum: 3, maximum: 15, default: 3}
+        additionalProperties: true
+    - name: median_filter
+      version: "1.0"
+      label: 中值滤波
+      category: enhancement
+      input_modalities: [image]
+      output_modalities: [image]
+      enabled: true
+      parameter_schema:
+        type: object
+        properties:
+          kernel_size: {type: integer, minimum: 3, maximum: 15, default: 3}
+        additionalProperties: true
+    - name: gaussian_blur
+      version: "1.0"
+      label: 高斯滤波
+      category: enhancement
+      input_modalities: [image]
+      output_modalities: [image]
+      enabled: true
+      parameter_schema:
+        type: object
+        properties:
+          kernel_size: {type: integer, minimum: 3, maximum: 15, default: 3}
+          sigma: {type: number, minimum: 0.1, maximum: 5, default: 1}
+        additionalProperties: true
+    - name: histogram_equalization
+      version: "1.0"
+      label: 直方图均衡化
+      category: enhancement
+      input_modalities: [image]
+      output_modalities: [image]
+      enabled: true
+      parameter_schema: {type: object, additionalProperties: true}
+    - name: resize
+      version: "1.0"
+      label: 尺寸缩放
+      category: transformation
+      input_modalities: [image]
+      output_modalities: [image]
+      enabled: true
+      parameter_schema:
+        type: object
+        properties:
+          width: {type: integer, minimum: 1, default: 640}
+          height: {type: integer, minimum: 1, default: 480}
+        additionalProperties: true
+    - name: binarization
+      version: "1.0"
+      label: 图像二值化
+      category: extraction
+      input_modalities: [image]
+      output_modalities: [image]
+      enabled: true
+      parameter_schema: {type: object, additionalProperties: true}
+    - name: canny_edge
+      version: "1.0"
+      label: Canny 边缘检测
+      category: extraction
+      input_modalities: [image]
+      output_modalities: [image]
+      enabled: true
+      parameter_schema:
+        type: object
+        properties:
+          threshold1: {type: number, minimum: 0, maximum: 255, default: 100}
+          threshold2: {type: number, minimum: 0, maximum: 255, default: 200}
+        additionalProperties: true
+    - name: hough_circles
+      version: "1.0"
+      label: 霍夫圆特征提取
+      category: extraction
+      input_modalities: [image]
+      output_modalities: [image]
+      enabled: true
+      parameter_schema: {type: object, additionalProperties: true}
+    - name: grabcut
+      version: "1.0"
+      label: GrabCut 前景分割
+      category: segmentation
+      input_modalities: [image]
+      output_modalities: [image]
+      enabled: true
+      parameter_schema: {type: object, additionalProperties: true}
+    - name: polygon_segmentation
+      version: "1.0"
+      label: 轮廓多边形分割
+      category: segmentation
+      input_modalities: [image]
+      output_modalities: [image]
+      enabled: true
+      parameter_schema: {type: object, additionalProperties: true}
+    - name: perspective_transform
+      version: "1.0"
+      label: 透视变换校正
+      category: transformation
+      input_modalities: [image]
+      output_modalities: [image]
+      enabled: true
+      parameter_schema: {type: object, additionalProperties: true}
+    - name: blur_detection
+      version: "1.0"
+      label: 模糊度检测清洗
+      category: quality
+      input_modalities: [image]
+      output_modalities: [image]
+      enabled: true
+      parameter_schema: {type: object, additionalProperties: true}
+    - name: duplicate_detection
+      version: "1.0"
+      label: 感知哈希排重
+      category: quality
+      input_modalities: [image]
+      output_modalities: [image]
+      enabled: true
+      parameter_schema: {type: object, additionalProperties: true}
+    - name: reflection_removal
+      version: "1.0"
+      label: 自适应反光消除
+      category: quality
+      input_modalities: [image]
+      output_modalities: [image]
+      enabled: true
+      parameter_schema: {type: object, additionalProperties: true}
+    - name: dehazing
+      version: "1.0"
+      label: 暗通道图像去雾
+      category: adaptation
+      input_modalities: [image]
+      output_modalities: [image]
+      enabled: true
+      parameter_schema: {type: object, additionalProperties: true}
+    - name: histogram_matching
+      version: "1.0"
+      label: 直方图规定化
+      category: adaptation
+      input_modalities: [image]
+      output_modalities: [image]
+      enabled: true
+      parameter_schema: {type: object, additionalProperties: true}
+    - name: super_resolution
+      version: "1.0"
+      label: 超分辨率重建
+      category: adaptation
+      input_modalities: [image]
+      output_modalities: [image]
+      enabled: true
+      parameter_schema: {type: object, additionalProperties: true}
+    - name: ocr_enhance
+      version: "1.0"
+      label: OCR 文字增强
+      category: adaptation
+      input_modalities: [image]
+      output_modalities: [image]
+      enabled: true
+      parameter_schema: {type: object, additionalProperties: true}
 database:
   allow_sqlite_fallback: false
   backup_dir: data/backups
@@ -241,21 +867,6 @@ models:
       request_delay_seconds: 0.8
   local:
     roles:
-      classification_finetune_base:
-        backbone: resnet50
-        model_path: data/models/resnet50.pth
-        model_source: pytorch
-        task_type: classification
-      detection_finetune_base:
-        backbone: yolov8
-        model_path: data/models/yolov8n.pt
-        model_source: pytorch
-        task_type: detection
-      segmentation_finetune_base:
-        backbone: yolov8-seg
-        model_path: data/models/yolov8n-seg.pt
-        model_source: pytorch
-        task_type: segmentation
       video_frame_prelabel:
         confidence_threshold: 0.25
         model_path: data/models/yolov8n.onnx
@@ -391,10 +1002,6 @@ processors:
     local_max_total_pixels: 50000000
     local_adaptive_fps_step: 5
     max_workers: 4
-quantization:
-  max_eval_images: 10
-  output_suffix: _quant_int8
-  weight_type: QUInt8
 ros2:
   fallback_simulation: true
   marker_topic: /shujucaiji/labeled_bbox_markers
@@ -420,6 +1027,10 @@ server:
   debug: false
   export_bbox_fitter_on_startup: true
   host: 127.0.0.1
+  openapi:
+    description: Backend API for data crawling, processing, annotation, dataset versioning, export packaging, and training preparation handoff.
+    title: Intelligent Data Preparation Platform API
+    version: 1.0.0
   port: 8000
   public_model_files:
   - bbox_fitter.onnx
@@ -432,7 +1043,6 @@ server:
       apikey_vip_level3: 3.0
     requests_per_minute_common: 300
     requests_per_minute_heavy: 60
-  reset_training_status_on_startup: true
   run_startup_health_checks: true
   security_headers:
     content_security_policy: 'default-src ''self''; img-src ''self'' data: blob:;
@@ -490,6 +1100,16 @@ storage:
     interval_seconds: 3600
     orphan_safe_age_seconds: 1800
     preview_max_age_seconds: 900
+    preview_rules:
+      export_package_extensions:
+      - .zip
+      processed_preview_prefixes:
+      - proc_
+      video_status_extensions:
+      - .json
+      video_status_prefixes:
+      - video_status_
+    preview_sample_limit: 20
     quarantine:
       audit_log: data/logs/cleanup_audit.jsonl
       dir: data/quarantine
@@ -498,20 +1118,41 @@ storage:
       - storage.raw_data_dir
       - storage.processed_data_dir
       - storage.export_dir
+      - storage.pipeline_manifest_dir
+      - storage.dataset_version_dir
       - storage.runs_dir
       - storage.temp_upload_dir
-      - storage.temp_yolo_train_dir
       - storage.reports_dir
       - storage.model_dir
       retention_seconds: 604800
+    report_extensions:
+    - .md
+    - .html
+    - .png
+    - .jpg
+    - .jpeg
+    - .json
     reports_to_keep: 3
     temp_upload_max_age_seconds: 86400
   export_dir: data/exports
   export_temp_dir: data/temp_exports
   integrity:
+    auto_refresh: true
+    auto_refresh_on_empty: true
+    batch_size: 200
+    issue_limit: 200
+    max_run_seconds: 3600
+    prefer_celery: true
     report_limit: 200
+    snapshot_ttl_seconds: 900
+    sources:
+    - generic
+    - image
+    - video
   logs_dir: data/logs
   model_dir: data/models
+  pipeline_manifest_dir: data/runs/pipeline_manifests
+  dataset_version_dir: data/runs/dataset_versions
   processed_data_dir: data/processed
   raw_data_dir: data/raw
   reports_dir: data/reports
@@ -523,9 +1164,30 @@ storage:
     region_name: us-east-1
     secret_key: YOUR_S3_SECRET_KEY
   temp_upload_dir: data/temp_uploads
-  temp_yolo_train_dir: data/temp_yolo_train
   type: local
   upload:
+    asset_catalog:
+      auto_register: true
+      source_type: upload
+      status: ready
+    allowed_extensions_by_modality:
+      image: [.jpg, .jpeg, .png, .webp, .bmp]
+      video: [.mp4, .webm, .avi, .mov, .mkv, .ogg, .m3u8, .mpd]
+      audio: [.wav, .mp3, .flac, .m4a, .aac, .ogg, .opus]
+      text: [.txt, .json, .jsonl, .xml, .yaml, .yml]
+      pointcloud: [.pcd, .ply, .las, .laz, .bin]
+      table: [.csv, .tsv, .xls, .xlsx, .parquet, .feather]
+      document: [.pdf, .doc, .docx, .md, .html, .htm]
+      binary: [.bin, .dat, .npy, .npz]
+    modality_subdirectories:
+      image: images
+      video: videos
+      audio: audio
+      text: text
+      pointcloud: pointcloud
+      table: tables
+      document: documents
+      binary: binary
     allowed_image_extensions:
     - .jpg
     - .jpeg
@@ -544,6 +1206,7 @@ storage:
     - .mkv
     - .ogg
     - .m3u8
+    - .mpd
     chunk_size_bytes: 5242880
     fingerprint_prefix_bytes: 10485760
     max_total_size_bytes: 2147483648
@@ -554,54 +1217,158 @@ temporal_aligner:
   max_history_len: 20
   measurement_noise_cov: 0.2
   process_noise_cov: 0.05
-training:
-  auto_prelabel_batch_size: 20
-  class_count_ratio: 0.5
-  classification_img_size: 224
-  clip_grad_max_norm: 10.0
+annotation_quality:
   consensus_iou_threshold: 0.7
-  default_batch_size: 8
-  default_device: cpu
-  default_epochs: 10
-  default_learning_rate: 0.001
-  default_optimizer: adam
-  disk_expansion_prevention: true
-  gpu_lock_file: data/locks/finetune.lock
-  gpus:
-  - cuda:0
-  keep_models: 3
-  min_class_count: 5
-  min_fine_tune_samples: 10
-  min_free_ram_gb: 2.0
-  minority_oversample_ratio: 2.0
-  normalization_mean:
-  - 0.485
-  - 0.456
-  - 0.406
-  normalization_std:
-  - 0.229
-  - 0.224
-  - 0.225
-  onnx_opset_version: 12
-  onnx_quantization: true
-  peft:
+  generic:
     enabled: true
-    lora_alpha: 16
-    lora_bias: none
-    lora_dropout: 0.05
-    lora_r: 8
-    modules_to_save:
-    - fc
-    - classifier
-  prelabel_lock_file: data/locks/prelabel.lock
-  random_seed: 42
-  scheduler_poll_interval_seconds: 5.0
-  sgd_momentum: 0.9
-  sgd_weight_decay: 0.0001
+    blocking_severities: [error]
+    issue_limit: 200
+    require_non_empty_custom_payload: true
+    minimum_confidence_by_source:
+      ai: 0.5
+    batch_max_items: 100
+
+inference:
+  classification:
+    image_size: 224
+    normalization_mean:
+    - 0.485
+    - 0.456
+    - 0.406
+    normalization_std:
+    - 0.229
+    - 0.224
+    - 0.225
+  model_export:
+    onnx_opset_version: 12
+    yolo_image_size: 640
+
+prelabel:
+  auto_batch_size: 20
+  lock_file: data/locks/prelabel.lock
   task_watchdog_timeout_seconds: 45.0
-  yolo_imgsz: 640
-  yolo_workers: 0
-  model_archive:
+
+dataset_versions:
+  training_ready_min_samples: 1
+  status_key_prefix: dataset_version_
+
+training_preparation:
+  generic:
+    minimum_annotated_assets: 1
+  minimum_samples: 10
+  task_types:
+  - classification
+  - detection
+  - segmentation
+  export_formats:
+  - manifest
+  - yolo
+  - coco
+  - webdataset
+  snapshot:
     enabled: true
-    max_keep_versions: 3
-    archive_dir: "data/models/archive"
+    status_key: training_preparation_snapshot
+    ttl_seconds: 900
+  ready_action:
+    key: handoff_training_package
+    label: 交付训练数据包
+    description: 已有可复用数据集版本满足训练准备条件，可交付给外部训练流程。
+
+workflow:
+  progress:
+    stage_order:
+    - collection
+    - data_quality
+    - processing
+    - annotation
+    - dataset_versions
+    - exports
+    - training_prep
+    stage_labels:
+      collection: 数据采集
+      data_quality: 数据质量
+      processing: 处理加工
+      annotation: 数据标注
+      dataset_versions: 版本固化
+      exports: 导出产物
+      training_prep: 训练准备
+    complete_statuses:
+    - ready
+    blocking_statuses:
+    - attention
+    - blocked
+  next_actions:
+    collect_data:
+      label: 采集数据
+      description: 先导入、爬取或上传可用于处理和标注的数据。
+      target_tab: crawler
+      target_section: crawl_jobs
+      cta_label: 前往采集
+    scan_data_quality:
+      label: 扫描数据完整性
+      description: 数据质量快照尚未生成或已经过期，请先完成存储完整性扫描。
+      target_tab: archive
+      target_section: storage_integrity
+      cta_label: 开始完整性扫描
+    repair_missing_files:
+      label: 修复存储问题
+      description: 存在物理文件缺失或不可访问的资产，应先恢复文件、修正权限或清理失效记录。
+      target_tab: archive
+      target_section: storage_hygiene
+      cta_label: 检查存储问题
+    annotate_data:
+      label: 补充标注
+      description: 当前资产尚未形成可训练样本，建议进入标注工作台。
+      target_tab: labeler
+      target_section: asset_annotation
+      cta_label: 进入标注工作台
+    create_dataset_version:
+      label: 固化数据集版本
+      description: 将已标注资产导出并固化为可复用训练输入。
+      target_tab: model
+      target_section: dataset_versions
+      cta_label: 前往版本固化
+    fix_export_readiness:
+      label: 修复导出预检
+      description: 已有可训练样本，但尚未满足配置导出格式的打包要求。
+      target_tab: labeler
+      target_section: export_readiness
+      cta_label: 检查导出预检
+    review_training_preparation:
+      label: 复核训练准备
+      description: 训练准备摘要存在未覆盖的阻塞项，请查看任务、导出与数据集版本明细。
+      target_tab: model
+      target_section: readiness_report
+      cta_label: 复核准备状态
+    handoff_training_package:
+      label: 交付训练数据包
+      description: 已有可复用数据集版本满足训练准备条件，可交付给外部训练流程。
+      target_tab: model
+      target_section: dataset_versions
+      cta_label: 查看可交付版本
+
+tracking:
+  use_sam_guided: true
+
+export:
+  package_verification:
+    enabled: true
+    allowed_extensions: [.zip]
+    max_entries: 100000
+    max_total_uncompressed_bytes: 53687091200
+    max_compression_ratio: 1000.0
+    max_manifest_bytes: 268435456
+    hash_chunk_size_bytes: 1048576
+  manifest:
+    assets_subdir: assets
+    filename: manifest.jsonl
+    include_local_files: true
+    metadata_filename: dataset.json
+    schema_version: "1.0"
+  split_ratio:
+    train: 0.8
+    val: 0.1
+    test: 0.1
+  random_seed: 42
+  webdataset:
+    max_shard_size_mb: 100

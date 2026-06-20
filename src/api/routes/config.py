@@ -5,6 +5,11 @@ from typing import Optional
 
 from src.api.dependencies import get_config, get_db
 from src.config.model_roles import get_public_model_roles
+from src.crawler.credential_profiles import (
+    CrawlerCredentialProfileError,
+    list_public_crawler_credential_profiles,
+)
+from src.crawler.site_profiles import CrawlerSiteProfileError, list_public_crawler_profiles
 from src.security.auth import require_admin_access
 
 router = APIRouter()
@@ -70,6 +75,28 @@ async def get_model_roles(request: Request):
     try:
         return get_public_model_roles(get_config(request))
     except ValueError as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@router.get("/config/crawler-profiles")
+async def get_crawler_profiles(request: Request):
+    """
+    Return safe crawler profile metadata for the frontend selector.
+    """
+    try:
+        return list_public_crawler_profiles(get_config(request), get_db(request))
+    except CrawlerSiteProfileError as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@router.get("/config/crawler-credential-profiles")
+async def get_crawler_credential_profiles(request: Request):
+    """
+    Return crawler credential profile metadata without secret values or env names.
+    """
+    try:
+        return list_public_crawler_credential_profiles(get_config(request))
+    except CrawlerCredentialProfileError as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 
 
@@ -521,7 +548,8 @@ async def get_system_health_status(request: Request):
         "circuit_breakers": cb_status,
         "redis_connected": redis_connected,
         "celery_active": celery_active,
-        "celery_workers_count": celery_workers_count
+        "celery_workers_count": celery_workers_count,
+        "worker_start_command": config.get("celery.worker_start_command")
     }
 
 

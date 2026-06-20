@@ -32,7 +32,6 @@ class LocalStorageAdapter(BaseStorageAdapter):
                 os.path.abspath(self.config.get("storage.model_dir", "data/models")),
                 os.path.abspath(self.config.get("storage.export_dir", "data/exports")),
                 os.path.abspath(self.config.get("storage.runs_dir", "data/runs")),
-                os.path.abspath(self.config.get("storage.temp_yolo_train_dir", "data/temp_yolo_train")),
             ]
             is_allowed = False
             for d in allowed_dirs:

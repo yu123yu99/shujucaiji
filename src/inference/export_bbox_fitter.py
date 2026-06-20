@@ -5,6 +5,7 @@ OBB BBox Fitter ONNX Model Exporter
 """
 import os
 import logging
+import warnings
 
 logger = logging.getLogger(__name__)
 
@@ -58,17 +59,26 @@ def export_default_fitter_model(save_path: str):
         dummy_input = torch.randn(1, 10, dtype=torch.float32)
 
         # 导出 ONNX 模型，限制输入输出节点命名以防硬编码
-        torch.onnx.export(
-            model,
-            dummy_input,
-            save_path,
-            export_params=True,
-            opset_version=11,
-            do_constant_folding=True,
-            input_names=['input_features'],
-            output_names=['fitted_bbox'],
-            dynamic_axes={'input_features': {0: 'batch_size'}, 'fitted_bbox': {0: 'batch_size'}}
-        )
+        with warnings.catch_warnings():
+            warnings.filterwarnings(
+                "ignore",
+                message=r"`isinstance\(treespec, LeafSpec\)` is deprecated.*",
+                category=FutureWarning,
+            )
+            torch.onnx.export(
+                model,
+                dummy_input,
+                save_path,
+                dynamo=True,
+                verbose=False,
+                export_params=True,
+                opset_version=18,
+                input_names=["input_features"],
+                output_names=["fitted_bbox"],
+                dynamic_shapes={
+                    "x": {0: torch.export.Dim("batch_size")},
+                },
+            )
         logger.info(f"Successfully exported bbox fitter ONNX model to: {save_path}")
         return True
     except Exception as e:

@@ -1,5 +1,28 @@
 # shujucaiji
 
+## 可迁移部署配置
+
+先将 `.env.example` 复制为 `.env`，再填写目标机器上的 Python、PostgreSQL 路径与
+数据库密码。`run_platform.bat` 会自动读取该文件，Docker Compose 也会使用同一份
+`.env` 完成 PostgreSQL 初始化。真实密码与外部服务密钥只保存在已被 Git 忽略的
+`.env` 中，不要写入仓库。
+
+Windows 原生启动：
+
+```powershell
+Copy-Item .env.example .env
+notepad .env
+.\run_platform.bat
+```
+
+其他机器使用 Docker 部署：
+
+```powershell
+Copy-Item .env.example .env
+notepad .env
+docker compose up -d --build
+```
+
 本项目是面向图像、视频、音频、文本、文档、表格、点云与二进制资产的通用数据准备平台。平台覆盖数据采集与导入、质量检查、处理加工、结构化标注、数据集版本固化和标准格式导出，为后续外部模型训练提供可追溯的数据输入；平台本身不执行模型训练。后端使用 Python，前端使用 Vite + React，默认数据库为本机 PostgreSQL。
 
 ## 环境

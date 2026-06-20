@@ -4,8 +4,10 @@
 Unit Tests for Collaborative WebSocket Manager & ORT-Web Snap-Fitting Models
 """
 import os
+import warnings
 import pytest
 from unittest.mock import AsyncMock, MagicMock
+import onnx
 import onnxruntime as ort
 import numpy as np
 
@@ -54,9 +56,16 @@ def test_export_bbox_fitter_model_onnx(tmp_path):
     save_path = str(tmp_path / "bbox_fitter.onnx")
 
     # 执行生成导出
-    res = export_default_fitter_model(save_path)
+    with warnings.catch_warnings(record=True) as caught_warnings:
+        warnings.simplefilter("always")
+        res = export_default_fitter_model(save_path)
+
+    assert caught_warnings == []
     assert res is True
     assert os.path.exists(save_path)
+
+    exported_model = onnx.load(save_path)
+    assert [item.version for item in exported_model.opset_import] == [18]
 
     # 用 onnxruntime 校验模型的加载以及输入输出张量结构是否正确
     session = ort.InferenceSession(save_path, providers=["CPUExecutionProvider"])

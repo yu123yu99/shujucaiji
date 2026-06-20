@@ -1,5 +1,6 @@
 @echo off
 setlocal EnableExtensions
+cd /d "%~dp0"
 rem COLLECTIVE.AI Platform Launcher
 rem Avoid using double colon (::) inside parentheses as it causes fatal syntax errors in CMD.
 
@@ -10,12 +11,18 @@ echo ==========================================================
 echo           COLLECTIVE.AI PLATFORM ENGINE LAUNCHER
 echo ==========================================================
 
+if "%PLATFORM_ENV_FILE%"=="" set "PLATFORM_ENV_FILE=%CD%\.env"
+call :load_environment_file
+
 if "%PYTHON_EXE%"=="" set "PYTHON_EXE=D:\Anaconda3\envs\shujucaiji\python.exe"
 if "%POSTGRES_HOME%"=="" set "POSTGRES_HOME=D:\PostgreSQL"
 if "%PGDATA%"=="" set "PGDATA=%POSTGRES_HOME%\data"
 if "%DATABASE_HOST%"=="" set "DATABASE_HOST=127.0.0.1"
 if "%DATABASE_PORT%"=="" set "DATABASE_PORT=5432"
 if "%DATABASE_USER%"=="" set "DATABASE_USER=postgres"
+if "%DATABASE_NAME%"=="" set "DATABASE_NAME=shujucaiji"
+if "%REDIS_URL%"=="" set "REDIS_URL=redis://127.0.0.1:6379/0"
+if "%REDIS_PORT%"=="" set "REDIS_PORT=6379"
 if "%SERVER_PORT%"=="" set "SERVER_PORT=8000"
 if "%SERVER_URL%"=="" set "SERVER_URL=http://127.0.0.1:%SERVER_PORT%"
 if "%FRONTEND_PORT%"=="" set "FRONTEND_PORT=5173"
@@ -23,6 +30,8 @@ if "%FRONTEND_URL%"=="" set "FRONTEND_URL=http://127.0.0.1:%FRONTEND_PORT%/"
 if "%FRONTEND_DIR%"=="" set "FRONTEND_DIR=%CD%\frontend"
 if "%SERVER_STARTUP_TIMEOUT_SECONDS%"=="" set "SERVER_STARTUP_TIMEOUT_SECONDS=60"
 if "%ASYNC_HEALTH_TIMEOUT_SECONDS%"=="" set "ASYNC_HEALTH_TIMEOUT_SECONDS=45"
+if "%RUNTIME_ENVIRONMENT_PYTHON_EXECUTABLE_PATH%"=="" set "RUNTIME_ENVIRONMENT_PYTHON_EXECUTABLE_PATH=%PYTHON_EXE%"
+if "%RUNTIME_ENVIRONMENT_POSTGRESQL_INSTALL_DIR%"=="" set "RUNTIME_ENVIRONMENT_POSTGRESQL_INSTALL_DIR=%POSTGRES_HOME%"
 
 call :bridge_password_env
 call :ensure_database_password
@@ -62,6 +71,14 @@ echo ==========================================================
 if not "%LAUNCHER_SKIP_OPEN%"=="1" start "" "%FRONTEND_URL%"
 if "%LAUNCHER_NO_PAUSE%"=="1" exit /b 0
 pause
+exit /b 0
+
+:load_environment_file
+if not exist "%PLATFORM_ENV_FILE%" exit /b 0
+echo [*] Loading environment configuration from %PLATFORM_ENV_FILE%...
+for /f "usebackq eol=# tokens=1,* delims==" %%A in ("%PLATFORM_ENV_FILE%") do (
+    if not "%%A"=="" if not defined %%A set "%%A=%%B"
+)
 exit /b 0
 
 :fatal
@@ -132,13 +149,13 @@ echo [OK] PostgreSQL authentication probe passed.
 exit /b 0
 
 :ensure_redis
-netstat -ano | findstr ":6379" >nul
+netstat -ano | findstr ":%REDIS_PORT%" >nul
 if %errorlevel% equ 0 (
-    echo [OK] Active Redis instance detected on port 6379.
+    echo [OK] Active Redis instance detected on port %REDIS_PORT%.
     exit /b 0
 )
 
-echo [Info] Redis not running on port 6379. Attempting to auto-start local Redis...
+echo [Info] Redis not running on port %REDIS_PORT%. Attempting to auto-start local Redis...
 
 if exist "%ProgramFiles%\Redis\redis-server.exe" (
     echo [Redis Launcher] Found Windows Redis in Program Files. Launching...
@@ -156,7 +173,7 @@ if exist "%ProgramFiles%\Redis\redis-server.exe" (
         timeout /t 2 /nobreak >nul
     )
 
-    netstat -ano | findstr ":6379" >nul
+    netstat -ano | findstr ":%REDIS_PORT%" >nul
     if %errorlevel% neq 0 (
         if exist "%ProgramFiles%\Docker\Docker\Docker Desktop.exe" (
             echo [Docker Launcher] Docker Desktop detected. Checking daemon status...
@@ -174,17 +191,17 @@ if exist "%ProgramFiles%\Redis\redis-server.exe" (
     )
 )
 
-netstat -ano | findstr ":6379" >nul
+netstat -ano | findstr ":%REDIS_PORT%" >nul
 if %errorlevel% equ 0 (
-    echo [OK] Active Redis instance detected on port 6379.
+    echo [OK] Active Redis instance detected on port %REDIS_PORT%.
 ) else (
-    echo [Warning] Redis service is NOT running on port 6379 and auto-start failed.
+    echo [Warning] Redis service is NOT running on port %REDIS_PORT% and auto-start failed.
     echo [Info] System will degrade to local BackgroundTasks for supported operations.
 )
 exit /b 0
 
 :start_celery_if_redis
-netstat -ano | findstr ":6379" >nul
+netstat -ano | findstr ":%REDIS_PORT%" >nul
 if %errorlevel% neq 0 exit /b 0
 
 powershell -NoProfile -ExecutionPolicy Bypass -Command "if (Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'python*' -and $_.CommandLine -match '-m celery' -and $_.CommandLine -match 'src.runtime.celery_app' }) { exit 0 } else { exit 1 }" >nul 2>nul

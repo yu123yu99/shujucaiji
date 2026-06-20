@@ -153,6 +153,45 @@ def test_windows_launcher_supports_noninteractive_verification_mode():
     assert "LAUNCHER_SKIP_OPEN" in source
 
 
+def test_windows_launcher_loads_portable_environment_file_from_project_root():
+    source = Path("run_platform.bat").read_text(encoding="utf-8")
+
+    assert 'cd /d "%~dp0"' in source
+    assert 'if "%PLATFORM_ENV_FILE%"=="" set "PLATFORM_ENV_FILE=%CD%\\.env"' in source
+    assert "call :load_environment_file" in source
+    assert 'for /f "usebackq eol=# tokens=1,* delims=="' in source
+
+
+def test_windows_launcher_bridges_runtime_preflight_paths():
+    source = Path("run_platform.bat").read_text(encoding="utf-8")
+
+    assert 'RUNTIME_ENVIRONMENT_PYTHON_EXECUTABLE_PATH=%PYTHON_EXE%' in source
+    assert 'RUNTIME_ENVIRONMENT_POSTGRESQL_INSTALL_DIR=%POSTGRES_HOME%' in source
+
+
+def test_portable_environment_template_covers_native_and_compose_runtime():
+    source = Path(".env.example").read_text(encoding="utf-8")
+
+    for key in (
+        "PYTHON_EXE",
+        "POSTGRES_HOME",
+        "DATABASE_HOST",
+        "DATABASE_PORT",
+        "DATABASE_USER",
+        "DATABASE_PASSWORD",
+        "DATABASE_NAME",
+        "POSTGRES_USER",
+        "POSTGRES_PASSWORD",
+        "POSTGRES_DB",
+        "REDIS_URL",
+        "SERVER_PORT",
+        "FRONTEND_PORT",
+    ):
+        assert f"{key}=" in source
+
+    assert "060122" not in source
+
+
 def test_frontend_api_timeout_is_runtime_configured():
     runtime_source = Path("frontend/src/config/runtime.js").read_text(encoding="utf-8")
     api_source = Path("frontend/src/services/api.js").read_text(encoding="utf-8")

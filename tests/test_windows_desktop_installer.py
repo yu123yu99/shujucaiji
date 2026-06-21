@@ -169,13 +169,20 @@ def test_windows_installer_build_script_stages_static_frontend_without_node_runt
 
 def test_windows_installer_build_script_bundles_offline_runtime_and_icon():
     source = _read("packaging/windows/build_installer.ps1")
+    icon_path = INSTALLER_ROOT / "assets" / "app.ico"
 
     assert "BundleOfflineRuntime" in source
     assert ".runtime\\python" in source
     assert "Copy-OfflinePythonRuntime" in source
     assert "Test-OfflinePythonRuntime" in source
+    assert "IconSource" in source
+    assert "SHUJICAIJI_ICON_SOURCE" in source
+    assert "Resolve-ApplicationIconSource" in source
     assert "Write-ApplicationIcon" in source
+    assert "Copy-Item -LiteralPath $SourcePath" in source
     assert "app.ico" in source
+    assert icon_path.is_file()
+    assert icon_path.stat().st_size > 0
     assert "Invoke-WebRequest" not in source
     assert "pip install" not in source
 

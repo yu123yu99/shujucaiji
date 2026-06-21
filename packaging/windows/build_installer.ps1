@@ -3,6 +3,7 @@ param(
     [string]$Version = "",
     [string]$MakensisPath = "",
     [string]$RuntimeSource = "",
+    [string]$IconSource = "",
     [bool]$BundleOfflineRuntime = $true,
     [switch]$SkipFrontendBuild,
     [switch]$NoCompile
@@ -94,6 +95,27 @@ function Resolve-OfflineRuntimeSource {
     return $resolvedSource
 }
 
+function Resolve-ApplicationIconSource {
+    $configuredSource = $IconSource
+    if ([string]::IsNullOrWhiteSpace($configuredSource)) {
+        $configuredSource = $env:SHUJICAIJI_ICON_SOURCE
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($configuredSource)) {
+        if (-not (Test-Path $configuredSource)) {
+            throw "Application icon source was not found: $configuredSource"
+        }
+        return (Resolve-Path $configuredSource).Path
+    }
+
+    $bundledIcon = Join-Path $PSScriptRoot "assets\app.ico"
+    if (Test-Path $bundledIcon) {
+        return (Resolve-Path $bundledIcon).Path
+    }
+
+    return ""
+}
+
 function Copy-RequiredTree {
     param([Parameter(Mandatory = $true)][string]$RelativePath)
 
@@ -125,11 +147,20 @@ function Copy-RequiredFile {
 }
 
 function Write-ApplicationIcon {
-    param([Parameter(Mandatory = $true)][string]$Path)
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [string]$SourcePath = ""
+    )
 
-    Add-Type -AssemblyName System.Drawing
     $parent = Split-Path -Parent $Path
     New-Item -ItemType Directory -Force -Path $parent | Out-Null
+
+    if (-not [string]::IsNullOrWhiteSpace($SourcePath)) {
+        Copy-Item -LiteralPath $SourcePath -Destination $Path -Force
+        return
+    }
+
+    Add-Type -AssemblyName System.Drawing
 
     $bitmap = New-Object System.Drawing.Bitmap 256, 256
     $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
@@ -282,7 +313,8 @@ foreach ($excluded in @("node_modules", "tests", ".pytest_cache", "__pycache__")
 }
 
 $iconPath = Join-Path $StagingDir "assets\app.ico"
-Write-ApplicationIcon -Path $iconPath
+$iconSourcePath = Resolve-ApplicationIconSource
+Write-ApplicationIcon -Path $iconPath -SourcePath $iconSourcePath
 
 if ($BundleOfflineRuntime) {
     $runtimeSourcePath = Resolve-OfflineRuntimeSource

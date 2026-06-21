@@ -401,7 +401,7 @@ export default function GenericAssetWorkbench({
     <section className="glass-panel bento-item dashboard-card generic-asset-workbench" aria-label="通用资产标注工作台">
       <div className="generic-asset-workbench-head">
         <div>
-          <span className="dashboard-card-kicker">ASSET WORKBENCH</span>
+          <span className="dashboard-card-kicker">资产工作台</span>
           <h3>通用资产处理与标注</h3>
           <p>选择任意模态资产，推进处理状态、保存结构化标注或登记派生结果。</p>
         </div>

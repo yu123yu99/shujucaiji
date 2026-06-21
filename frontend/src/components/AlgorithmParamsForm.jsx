@@ -147,7 +147,7 @@ export default function AlgorithmParamsForm({
 
       {activeOperator === 'histogram_equalization' && (
         <span className="processor-param-info-text">
-          💡 彩色图像将自动在 YCrCb 空间进行亮度通道均衡化，保留原色彩。
+          彩色图像将自动在 YCrCb 空间进行亮度通道均衡化，保留原色彩。
         </span>
       )}
 

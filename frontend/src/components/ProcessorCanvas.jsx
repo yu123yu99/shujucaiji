@@ -189,7 +189,7 @@ export default function ProcessorCanvas({
               {/* 左侧：原视频或AI融合流 */}
               <div className="viewport-box">
                 <span className="processor-viewport-box-label">
-                  {livePreviewActive ? '🎨 实时 AI 融合推理检测画面:' : `原始采集视频: ${selectedVideo.filename}`}
+                  {livePreviewActive ? '实时 AI 融合推理检测画面:' : `原始采集视频: ${selectedVideo.filename}`}
                 </span>
 
                 {livePreviewActive ? (
@@ -205,7 +205,7 @@ export default function ProcessorCanvas({
                       }}
                     />
                     <div className="processor-live-error-panel">
-                      <span>⚠️ 实时 AI 推理异常中断</span>
+                      <span>实时 AI 推理异常中断</span>
                       <span className="processor-live-error-subtext">请检查所选 ONNX 模型是否兼容检测输出格式</span>
                     </div>
                     <div className="processor-live-badge">

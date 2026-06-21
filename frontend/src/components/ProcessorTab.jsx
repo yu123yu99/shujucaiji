@@ -652,7 +652,7 @@ export default function ProcessorTab({
                             animation: 'spin 0.8s linear infinite'
                           }}></span>
                         ) : (
-                          '🛠️ 调试'
+                          '调试'
                         )}
                       </button>
                     )}
@@ -896,7 +896,7 @@ export default function ProcessorTab({
               disabled={cleanupLoading}
               title="一键物理清除 data/processed 下的全部由算子预览产生的临时大图与转码切片"
             >
-              <span>{cleanupLoading ? '正在清空...' : '🧹 一键释放临时预览缓存'}</span>
+              <span>{cleanupLoading ? '正在清空...' : '释放临时预览缓存'}</span>
             </button>
           </div>
 

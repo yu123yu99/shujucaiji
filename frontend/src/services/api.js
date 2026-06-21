@@ -11,15 +11,34 @@ function buildRequestHeaders(options = {}) {
 }
 
 async function fetchWithTimeout(url, options = {}) {
+  const {
+    timeoutMs = runtimeConfig.apiRequestTimeoutMs,
+    timeoutMessage = '请求超时，请稍后重试',
+    signal: externalSignal,
+    ...requestOptions
+  } = options;
   const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => controller.abort(), runtimeConfig.apiRequestTimeoutMs);
+  let timedOut = false;
+  const timeoutId = window.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
 
   try {
     return await globalThis.fetch(url, {
-      ...options,
-      headers: buildRequestHeaders(options),
-      signal: options.signal || controller.signal
+      ...requestOptions,
+      headers: buildRequestHeaders(requestOptions),
+      signal: externalSignal || controller.signal
     });
+  } catch (error) {
+    if (timedOut && !externalSignal) {
+      const timeoutError = new Error(timeoutMessage);
+      timeoutError.name = 'TimeoutError';
+      timeoutError.code = 'REQUEST_TIMEOUT';
+      timeoutError.cause = error;
+      throw timeoutError;
+    }
+    throw error;
   } finally {
     window.clearTimeout(timeoutId);
   }
@@ -165,7 +184,9 @@ export const apiService = {
     const response = await fetch(`${BASE_URL}/crawl`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url, ...crawlOptions })
+      body: JSON.stringify({ url, ...crawlOptions }),
+      timeoutMs: runtimeConfig.crawlRequestTimeoutMs,
+      timeoutMessage: '采集请求超时，请减少分页或资源数量后重试'
     });
     if (!response.ok) throw await createApiError(response, 'Crawl failed');
     return response.json();
@@ -666,7 +687,9 @@ export const apiService = {
     const response = await fetch(`${BASE_URL}/crawl-video`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url, ...crawlOptions })
+      body: JSON.stringify({ url, ...crawlOptions }),
+      timeoutMs: runtimeConfig.crawlRequestTimeoutMs,
+      timeoutMessage: '采集请求超时，请减少分页或资源数量后重试'
     });
     if (!response.ok) {
       throw await createApiError(response, 'Crawl video failed');

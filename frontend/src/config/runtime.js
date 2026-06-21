@@ -2,6 +2,7 @@ import { DEFAULT_LABELER_AI_MODEL_ROLE } from './modelRolePresets';
 
 const DEFAULT_API_BASE_URL = '/api';
 const DEFAULT_API_REQUEST_TIMEOUT_MS = 5000;
+const DEFAULT_CRAWL_REQUEST_TIMEOUT_MS = 600000;
 
 function readNumberEnv(value, fallback) {
   const parsed = Number(value);
@@ -14,6 +15,10 @@ export const runtimeConfig = Object.freeze({
   apiRequestTimeoutMs: readNumberEnv(
     import.meta.env.VITE_API_REQUEST_TIMEOUT_MS,
     DEFAULT_API_REQUEST_TIMEOUT_MS
+  ),
+  crawlRequestTimeoutMs: readNumberEnv(
+    import.meta.env.VITE_CRAWL_REQUEST_TIMEOUT_MS,
+    DEFAULT_CRAWL_REQUEST_TIMEOUT_MS
   ),
   labelerDefaults: Object.freeze({
     modelSource: import.meta.env.VITE_LABELER_DEFAULT_MODEL_SOURCE || DEFAULT_LABELER_AI_MODEL_ROLE.modelSource,

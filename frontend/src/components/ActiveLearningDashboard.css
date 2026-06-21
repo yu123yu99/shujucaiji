@@ -1,6 +1,29 @@
 /* Active learning dashboard local visual polish */
 .active-learning-page {
   color: var(--text-primary);
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 4px;
+  scrollbar-gutter: stable;
+}
+
+.active-learning-page > .flex-row {
+  display: grid !important;
+  grid-template-columns: minmax(360px, 0.9fr) minmax(0, 1.6fr);
+  gap: 20px !important;
+  align-items: start;
+}
+
+.active-learning-page > .flex-row > .active-learning-card,
+.active-learning-page > .flex-row > .flex-row {
+  min-width: 0;
+}
+
+.active-learning-page > .flex-row > .flex-row {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(260px, 1fr));
 }
 
 .active-learning-page .glass-panel {

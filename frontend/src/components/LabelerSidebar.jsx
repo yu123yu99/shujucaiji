@@ -49,7 +49,8 @@ export default function LabelerSidebar({
   isReadOnly,
   setShowConfigModal,
   loadApiSettings,
-  filterTuningPanel
+  filterTuningPanel,
+  footerContent = null
 }) {
   const selectedImageName = selectedImage?.filename || selectedImage?.name || '';
   const selectedImageLabel = selectedImageName.length > 24
@@ -266,8 +267,8 @@ export default function LabelerSidebar({
                 </div>
                 <span style={{ fontSize: '10px', color: '#94a3b8', lineHeight: '1.4', display: 'block' }}>
                   {semiAutoMode === 'bbox'
-                    ? '🖱️ 框选：鼠标在右侧图像上拉框包裹目标物体，后端自动提取轮廓。'
-                    : '🖱️ 魔棒：左键点击物体内部添加绿色前景点，Ctrl/Shift+左键添加红色背景点。'}
+                    ? '框选：鼠标在右侧图像上拉框包裹目标物体，后端自动提取轮廓。'
+                    : '魔棒：左键点击物体内部添加绿色前景点，Ctrl/Shift+左键添加红色背景点。'}
                 </span>
                 {semiAutoClicks.length > 0 && (
                   <button
@@ -281,7 +282,7 @@ export default function LabelerSidebar({
                 )}
               </div>
             ) : (
-              <span>🖱️ 多边形勾勒：在右侧连续左击连线，按 <b>Enter</b> 闭合，支持 Ctrl+Z 撤销。</span>
+              <span>多边形勾勒：在右侧连续左击连线，按 <b>Enter</b> 闭合，支持 Ctrl+Z 撤销。</span>
             )}
 
             {polygonPoints.length > 0 && (
@@ -436,7 +437,7 @@ export default function LabelerSidebar({
                           style={{ fontSize: '9px', padding: 0, color: 'var(--danger)', background: 'transparent', border: 'none', cursor: 'pointer' }}
                           title="删除此问答对"
                         >
-                          🗑️
+                          删除
                         </button>
                       </div>
                       <textarea
@@ -480,6 +481,11 @@ export default function LabelerSidebar({
               </button>
             </div>
           </section>
+        )}
+        {footerContent && (
+          <div className="labeler-sidebar-footer-content">
+            {footerContent}
+          </div>
         )}
       </div>
     </div>

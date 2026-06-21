@@ -114,6 +114,7 @@ export default function CrawlerTab({
   const [videos, setVideos] = useState([]);
   const [uploadLoading, setUploadLoading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(null);
+  const [workspaceView, setWorkspaceView] = useState('setup');
 
   const [imgSubTab, setImgSubTab] = useState('library'); // library, trash
   const [actionLoading, setActionLoading] = useState(false);
@@ -137,7 +138,7 @@ export default function CrawlerTab({
   // 一键式数据集生成流水线状态
   const [pipelineMode, setPipelineMode] = useState(false);
   const [pipelineExportFormat, setPipelineExportFormat] = useState('coco');
-  const [pipelinePrelabelType, setPipelinePrelabelType] = useState('caption');
+  const [pipelinePrelabelType, setPipelinePrelabelType] = useState('none');
   const [pipelinePrelabelPrompt, setPipelinePrelabelPrompt] = useState('');
   const [pipelinePrelabelQuestion, setPipelinePrelabelQuestion] = useState('');
   const [pipelineDagNodes, setPipelineDagNodes] = useState([
@@ -978,141 +979,169 @@ export default function CrawlerTab({
 
   return (
     <div ref={containerRef} className="crawler-container">
-      {/* 左侧爬虫输入面板 (已抽取为高内聚子组件) */}
       <div className="crawler-left-column">
-      <CrawlerForm
-        crawlMode={crawlMode}
-        setCrawlMode={setCrawlMode}
-        url={url}
-        setUrl={setUrl}
-        crawlBatchUrls={crawlBatchUrls}
-        setCrawlBatchUrls={setCrawlBatchUrls}
-        assetWorkspaces={assetWorkspaces}
-        crawlWorkspaceId={crawlWorkspaceId}
-        setCrawlWorkspaceId={setCrawlWorkspaceId}
-        loading={loading}
-        handleCrawl={handleCrawl}
-        handleCreateCrawlBatch={handleCreateCrawlBatch}
-        handleDiscoverCrawlLinks={handleDiscoverCrawlLinks}
-        preflightLoading={preflightLoading}
-        crawlPreflight={crawlPreflight}
-        crawlDiagnostics={crawlDiagnostics}
-        crawlMediaFilters={crawlMediaFilters}
-        handlePreflight={handlePreflight}
-        applyPreflightRecommendation={applyPreflightRecommendation}
-        savePreflightAsSiteProfile={savePreflightAsSiteProfile}
-        prelabelTaskType={prelabelTaskType}
-        setPrelabelTaskType={setPrelabelTaskType}
-        prelabelModelSource={prelabelModelSource}
-        setPrelabelModelSource={setPrelabelModelSource}
-        prelabelModelPath={prelabelModelPath}
-        setPrelabelModelPath={setPrelabelModelPath}
-        models={models}
-        prelabelBackbone={prelabelBackbone}
-        setPrelabelBackbone={setPrelabelBackbone}
-        prelabelApiProvider={prelabelApiProvider}
-        setPrelabelApiProvider={setPrelabelApiProvider}
-        prelabelConfidence={prelabelConfidence}
-        setPrelabelConfidence={setPrelabelConfidence}
-        prelabelLoading={prelabelLoading}
-        handleStartPrelabel={handleStartPrelabel}
-        prelabelStatus={prelabelStatus}
-        setPrelabelStatus={setPrelabelStatus}
-        apiProvidersConfig={apiProvidersConfig}
-        uploadLoading={uploadLoading}
-        uploadProgress={uploadProgress}
-        handleImageUpload={handleImageUpload}
-        crawlBrowserFallbackEnabled={crawlBrowserFallbackEnabled}
-        setCrawlBrowserFallbackEnabled={setCrawlBrowserFallbackEnabled}
-        crawlBrowserScrollSteps={crawlBrowserScrollSteps}
-        setCrawlBrowserScrollSteps={setCrawlBrowserScrollSteps}
-        crawlBrowserAutoInteract={crawlBrowserAutoInteract}
-        setCrawlBrowserAutoInteract={setCrawlBrowserAutoInteract}
-        crawlBrowserSniffEnabled={crawlBrowserSniffEnabled}
-        setCrawlBrowserSniffEnabled={setCrawlBrowserSniffEnabled}
-        crawlPaginationEnabled={crawlPaginationEnabled}
-        setCrawlPaginationEnabled={setCrawlPaginationEnabled}
-        crawlPaginationMaxPages={crawlPaginationMaxPages}
-        setCrawlPaginationMaxPages={setCrawlPaginationMaxPages}
-        crawlDomSelectorsText={crawlDomSelectorsText}
-        setCrawlDomSelectorsText={setCrawlDomSelectorsText}
-        crawlerProfiles={crawlerProfiles}
-        crawlerSiteProfiles={crawlerSiteProfiles}
-        crawlSiteProfile={crawlSiteProfile}
-        setCrawlSiteProfile={setCrawlSiteProfile}
-        onToggleSiteProfile={handleToggleCrawlerSiteProfile}
-        onDeleteSiteProfile={handleDeleteCrawlerSiteProfile}
-        crawlerCredentialProfiles={crawlerCredentialProfiles}
-        crawlCredentialProfile={crawlCredentialProfile}
-        setCrawlCredentialProfile={setCrawlCredentialProfile}
-        crawlerSessionProfiles={crawlerSessionProfiles}
-        crawlSessionProfile={crawlSessionProfile}
-        setCrawlSessionProfile={setCrawlSessionProfile}
-        refreshCrawlerSessions={refreshCrawlerSessions}
-        showToast={showToast}
-        showConfirm={showConfirm}
-        crawlAuthorizationStatus={crawlAuthorizationStatus}
-        setCrawlAuthorizationStatus={setCrawlAuthorizationStatus}
-        crawlIntendedUse={crawlIntendedUse}
-        setCrawlIntendedUse={setCrawlIntendedUse}
-        crawlTermsUrl={crawlTermsUrl}
-        setCrawlTermsUrl={setCrawlTermsUrl}
-        crawlGovernanceNotes={crawlGovernanceNotes}
-        setCrawlGovernanceNotes={setCrawlGovernanceNotes}
-        pipelineMode={pipelineMode}
-        setPipelineMode={setPipelineMode}
-        pipelineExportFormat={pipelineExportFormat}
-        setPipelineExportFormat={setPipelineExportFormat}
-        pipelinePrelabelType={pipelinePrelabelType}
-        setPipelinePrelabelType={setPipelinePrelabelType}
-        pipelinePrelabelPrompt={pipelinePrelabelPrompt}
-        setPipelinePrelabelPrompt={setPipelinePrelabelPrompt}
-        pipelinePrelabelQuestion={pipelinePrelabelQuestion}
-        setPipelinePrelabelQuestion={setPipelinePrelabelQuestion}
-        pipelineDagNodes={pipelineDagNodes}
-        setPipelineDagNodes={setPipelineDagNodes}
-        pipelineTaskId={pipelineTaskId}
-        pipelineStatus={pipelineStatus}
-        setPipelineStatus={setPipelineStatus}
-        pipelineLoading={pipelineLoading}
-        handleStartPipeline={handleStartPipeline}
-        activeImages={activeImages}
-        pipelineTestImage={pipelineTestImage}
-        setPipelineTestImage={setPipelineTestImage}
-        pipelineTestLoading={pipelineTestLoading}
-        pipelineTestResult={pipelineTestResult}
-        setPipelineTestResult={setPipelineTestResult}
-        handleTestPrelabel={handleTestPrelabel}
-      />
+        <div className="crawler-workspace-tabs" role="tablist" aria-label="采集工作区">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={workspaceView === 'setup'}
+            className={workspaceView === 'setup' ? 'is-active' : ''}
+            onClick={() => setWorkspaceView('setup')}
+          >
+            采集设置
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={workspaceView === 'jobs'}
+            className={workspaceView === 'jobs' ? 'is-active' : ''}
+            onClick={() => setWorkspaceView('jobs')}
+          >
+            任务队列
+            {crawlJobs.length > 0 && <span>{crawlJobs.length}</span>}
+          </button>
+        </div>
 
-      <CrawlerDiagnosticsPanel diagnostics={crawlDiagnostics} />
-      <div data-workflow-section="crawl_jobs">
-        <CrawlerJobList
-          jobs={crawlJobs}
-          loading={loading}
-          queueWorkerStatus={queueWorkerStatus}
-          queueWorkerLoading={queueWorkerLoading}
-          statusFilter={crawlJobStatusFilter}
-          onStatusFilterChange={setCrawlJobStatusFilter}
-          selectedJob={selectedCrawlJob}
-          detailLoading={crawlJobDetailLoading}
-          onOpenJobDetail={handleOpenCrawlJobDetail}
-          onCloseJobDetail={handleCloseCrawlJobDetail}
-          onRefresh={loadCrawlJobs}
-          onRestoreJob={restoreCrawlJobOptions}
-          onRetryJob={handleRetryCrawlJob}
-          onRetryJobs={handleRetryCrawlJobs}
-          onExecuteJob={handleExecuteCrawlJob}
-          onCancelJob={handleCancelCrawlJob}
-          onExecuteNext={handleExecuteNextCrawlJob}
-          onExecuteQueue={handleExecuteQueuedCrawlJobs}
-          onStartWorker={handleStartCrawlerQueueWorker}
-          onStopWorker={handleStopCrawlerQueueWorker}
-        />
-      </div>
+        <div className="crawler-workspace-content workspace-scroll-region">
+          {workspaceView === 'setup' && (
+            <>
+              <CrawlerForm
+                crawlMode={crawlMode}
+                setCrawlMode={setCrawlMode}
+                url={url}
+                setUrl={setUrl}
+                crawlBatchUrls={crawlBatchUrls}
+                setCrawlBatchUrls={setCrawlBatchUrls}
+                assetWorkspaces={assetWorkspaces}
+                crawlWorkspaceId={crawlWorkspaceId}
+                setCrawlWorkspaceId={setCrawlWorkspaceId}
+                loading={loading}
+                handleCrawl={handleCrawl}
+                handleCreateCrawlBatch={handleCreateCrawlBatch}
+                handleDiscoverCrawlLinks={handleDiscoverCrawlLinks}
+                preflightLoading={preflightLoading}
+                crawlPreflight={crawlPreflight}
+                crawlDiagnostics={crawlDiagnostics}
+                crawlMediaFilters={crawlMediaFilters}
+                handlePreflight={handlePreflight}
+                applyPreflightRecommendation={applyPreflightRecommendation}
+                savePreflightAsSiteProfile={savePreflightAsSiteProfile}
+                prelabelTaskType={prelabelTaskType}
+                setPrelabelTaskType={setPrelabelTaskType}
+                prelabelModelSource={prelabelModelSource}
+                setPrelabelModelSource={setPrelabelModelSource}
+                prelabelModelPath={prelabelModelPath}
+                setPrelabelModelPath={setPrelabelModelPath}
+                models={models}
+                prelabelBackbone={prelabelBackbone}
+                setPrelabelBackbone={setPrelabelBackbone}
+                prelabelApiProvider={prelabelApiProvider}
+                setPrelabelApiProvider={setPrelabelApiProvider}
+                prelabelConfidence={prelabelConfidence}
+                setPrelabelConfidence={setPrelabelConfidence}
+                prelabelLoading={prelabelLoading}
+                handleStartPrelabel={handleStartPrelabel}
+                prelabelStatus={prelabelStatus}
+                setPrelabelStatus={setPrelabelStatus}
+                apiProvidersConfig={apiProvidersConfig}
+                uploadLoading={uploadLoading}
+                uploadProgress={uploadProgress}
+                handleImageUpload={handleImageUpload}
+                crawlBrowserFallbackEnabled={crawlBrowserFallbackEnabled}
+                setCrawlBrowserFallbackEnabled={setCrawlBrowserFallbackEnabled}
+                crawlBrowserScrollSteps={crawlBrowserScrollSteps}
+                setCrawlBrowserScrollSteps={setCrawlBrowserScrollSteps}
+                crawlBrowserAutoInteract={crawlBrowserAutoInteract}
+                setCrawlBrowserAutoInteract={setCrawlBrowserAutoInteract}
+                crawlBrowserSniffEnabled={crawlBrowserSniffEnabled}
+                setCrawlBrowserSniffEnabled={setCrawlBrowserSniffEnabled}
+                crawlPaginationEnabled={crawlPaginationEnabled}
+                setCrawlPaginationEnabled={setCrawlPaginationEnabled}
+                crawlPaginationMaxPages={crawlPaginationMaxPages}
+                setCrawlPaginationMaxPages={setCrawlPaginationMaxPages}
+                crawlDomSelectorsText={crawlDomSelectorsText}
+                setCrawlDomSelectorsText={setCrawlDomSelectorsText}
+                crawlerProfiles={crawlerProfiles}
+                crawlerSiteProfiles={crawlerSiteProfiles}
+                crawlSiteProfile={crawlSiteProfile}
+                setCrawlSiteProfile={setCrawlSiteProfile}
+                onToggleSiteProfile={handleToggleCrawlerSiteProfile}
+                onDeleteSiteProfile={handleDeleteCrawlerSiteProfile}
+                crawlerCredentialProfiles={crawlerCredentialProfiles}
+                crawlCredentialProfile={crawlCredentialProfile}
+                setCrawlCredentialProfile={setCrawlCredentialProfile}
+                crawlerSessionProfiles={crawlerSessionProfiles}
+                crawlSessionProfile={crawlSessionProfile}
+                setCrawlSessionProfile={setCrawlSessionProfile}
+                refreshCrawlerSessions={refreshCrawlerSessions}
+                showToast={showToast}
+                showConfirm={showConfirm}
+                crawlAuthorizationStatus={crawlAuthorizationStatus}
+                setCrawlAuthorizationStatus={setCrawlAuthorizationStatus}
+                crawlIntendedUse={crawlIntendedUse}
+                setCrawlIntendedUse={setCrawlIntendedUse}
+                crawlTermsUrl={crawlTermsUrl}
+                setCrawlTermsUrl={setCrawlTermsUrl}
+                crawlGovernanceNotes={crawlGovernanceNotes}
+                setCrawlGovernanceNotes={setCrawlGovernanceNotes}
+                pipelineMode={pipelineMode}
+                setPipelineMode={setPipelineMode}
+                pipelineExportFormat={pipelineExportFormat}
+                setPipelineExportFormat={setPipelineExportFormat}
+                pipelinePrelabelType={pipelinePrelabelType}
+                setPipelinePrelabelType={setPipelinePrelabelType}
+                pipelinePrelabelPrompt={pipelinePrelabelPrompt}
+                setPipelinePrelabelPrompt={setPipelinePrelabelPrompt}
+                pipelinePrelabelQuestion={pipelinePrelabelQuestion}
+                setPipelinePrelabelQuestion={setPipelinePrelabelQuestion}
+                pipelineDagNodes={pipelineDagNodes}
+                setPipelineDagNodes={setPipelineDagNodes}
+                pipelineTaskId={pipelineTaskId}
+                pipelineStatus={pipelineStatus}
+                setPipelineStatus={setPipelineStatus}
+                pipelineLoading={pipelineLoading}
+                handleStartPipeline={handleStartPipeline}
+                activeImages={activeImages}
+                pipelineTestImage={pipelineTestImage}
+                setPipelineTestImage={setPipelineTestImage}
+                pipelineTestLoading={pipelineTestLoading}
+                pipelineTestResult={pipelineTestResult}
+                setPipelineTestResult={setPipelineTestResult}
+                handleTestPrelabel={handleTestPrelabel}
+              />
+              <CrawlerDiagnosticsPanel diagnostics={crawlDiagnostics} />
+            </>
+          )}
+
+          {workspaceView === 'jobs' && (
+            <div data-workflow-section="crawl_jobs">
+              <CrawlerJobList
+                jobs={crawlJobs}
+                loading={loading}
+                queueWorkerStatus={queueWorkerStatus}
+                queueWorkerLoading={queueWorkerLoading}
+                statusFilter={crawlJobStatusFilter}
+                onStatusFilterChange={setCrawlJobStatusFilter}
+                selectedJob={selectedCrawlJob}
+                detailLoading={crawlJobDetailLoading}
+                onOpenJobDetail={handleOpenCrawlJobDetail}
+                onCloseJobDetail={handleCloseCrawlJobDetail}
+                onRefresh={loadCrawlJobs}
+                onRestoreJob={restoreCrawlJobOptions}
+                onRetryJob={handleRetryCrawlJob}
+                onRetryJobs={handleRetryCrawlJobs}
+                onExecuteJob={handleExecuteCrawlJob}
+                onCancelJob={handleCancelCrawlJob}
+                onExecuteNext={handleExecuteNextCrawlJob}
+                onExecuteQueue={handleExecuteQueuedCrawlJobs}
+                onStartWorker={handleStartCrawlerQueueWorker}
+                onStopWorker={handleStopCrawlerQueueWorker}
+              />
+            </div>
+          )}
+        </div>
       </div>
 
-      {/* 右侧采集资源显示网格 (已抽取为高内聚子组件) */}
       <AssetGallery
         crawlMode={crawlMode}
         imgSubTab={imgSubTab}

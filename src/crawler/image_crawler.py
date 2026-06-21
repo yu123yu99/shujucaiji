@@ -459,19 +459,6 @@ class GeneralImageCrawler(BaseCrawler):
             ):
                 img_urls.add(url)
 
-        if not img_urls:
-            try:
-                from src.crawler.llm_extractor import LLMMediaExtractor
-                extractor = LLMMediaExtractor(self.config)
-                if extractor.enabled:
-                    print(f"[Crawler LLM Fallback] 使用 VLM/LLM 辅助提取图像资产 URL: {base_url}")
-                    llm_urls = extractor.extract_media_urls(html, base_url, media_type="image")
-                    if llm_urls:
-                        print(f"[Crawler LLM Fallback] 大模型成功提取到 {len(llm_urls)} 个 URL")
-                        img_urls.update(llm_urls)
-            except Exception as e:
-                print(f"[Crawler LLM Fallback] Failed to run LLM extraction: {e}")
-
         return unique_preserving_order(img_urls)
 
 

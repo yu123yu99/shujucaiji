@@ -91,7 +91,7 @@ export default function ActiveLearningDashboard({ onImageSelected, showToast }) 
     return () => clearInterval(interval);
   }, [loadSystemStatus]);
 
-  // 2. HTML5 Canvas 二维特征空间雷域与呼吸散点动态渲染
+  // 2. HTML5 Canvas 二维特征空间静态排名视图
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -99,14 +99,10 @@ export default function ActiveLearningDashboard({ onImageSelected, showToast }) 
     const W = canvas.width;
     const H = canvas.height;
 
-    let animId = null;
-    let time = 0;
-
     const render = () => {
-      time += 0.02;
       ctx.clearRect(0, 0, W, H);
 
-      // A. 绘制赛博雷达同心圆刻度底图
+      // A. 绘制克制的同心参考线
       ctx.strokeStyle = 'rgba(94, 234, 212, 0.05)';
       ctx.lineWidth = 1;
       for (let r = 40; r <= 180; r += 40) {
@@ -115,11 +111,11 @@ export default function ActiveLearningDashboard({ onImageSelected, showToast }) 
         ctx.stroke();
       }
 
-      // B. 绘制旋转扫过的荧光霓虹雷达扫描线
-      ctx.strokeStyle = 'rgba(94, 234, 212, 0.15)';
+      // B. 绘制固定参考轴，避免无意义连续动画
+      ctx.strokeStyle = 'rgba(94, 234, 212, 0.10)';
       ctx.beginPath();
       ctx.moveTo(200, 200);
-      ctx.lineTo(200 + 180 * Math.cos(time), 200 + 180 * Math.sin(time));
+      ctx.lineTo(320, 320);
       ctx.stroke();
 
       // 绘制决策边界圈 (不确定度 = 0.5 附近)
@@ -129,21 +125,16 @@ export default function ActiveLearningDashboard({ onImageSelected, showToast }) 
       ctx.arc(200, 200, 70, 0, Math.PI * 2);
       ctx.stroke();
 
-      // C. 绘制有极高不确定度的特征粒子
+      // C. 绘制不确定度样本点
       candidates.forEach(pt => {
-        const pulse = 1.0 + 0.18 * Math.sin(time * 3 + pt.id);
-        const radius = (6 + pt.score * 8) * pulse;
+        const radius = 6 + pt.score * 8;
 
         ctx.save();
-        ctx.shadowBlur = 10 * pulse;
 
-        // 颜色：不确定度极高时渲染玫瑰红，中等渲染荧光青
         if (pt.score > 0.75) {
-          ctx.fillStyle = 'rgba(244, 63, 94, 0.85)'; // 玫瑰红
-          ctx.shadowColor = '#f43f5e';
+          ctx.fillStyle = 'rgba(244, 63, 94, 0.85)';
         } else {
-          ctx.fillStyle = 'rgba(94, 234, 212, 0.85)'; // 霓虹青
-          ctx.shadowColor = '#5eead4';
+          ctx.fillStyle = 'rgba(94, 234, 212, 0.85)';
         }
 
         ctx.beginPath();
@@ -151,12 +142,9 @@ export default function ActiveLearningDashboard({ onImageSelected, showToast }) 
         ctx.fill();
         ctx.restore();
       });
-
-      animId = requestAnimationFrame(render);
     };
 
     render();
-    return () => cancelAnimationFrame(animId);
   }, [candidates]);
 
   // 3. 鼠标悬停 Canvas 检测最近特征粒子
@@ -192,7 +180,7 @@ export default function ActiveLearningDashboard({ onImageSelected, showToast }) 
   // 4. 一键挖掘并推送至智能标定流水线
   const handlePushToLabel = (item) => {
     if (!item) return;
-    showToast(`🛸 成功锁定${hasMeasuredUncertainty ? '高不确定度样本' : '待评估样本'}: ${item.filename}，进入智能标注！`, "success");
+    showToast(`已选择${hasMeasuredUncertainty ? '高不确定度样本' : '待评估样本'}: ${item.filename}，进入智能标注`, "success");
 
     // 弹性切换并唤醒上层标注卡片
     if (onImageSelected) {
@@ -203,8 +191,8 @@ export default function ActiveLearningDashboard({ onImageSelected, showToast }) 
   // GSAP 精美卡片 Stagger 动效
   useGSAP(() => {
     gsap.fromTo(".active-learning-card",
-      { opacity: 0, y: 25 },
-      { opacity: 1, y: 0, duration: 0.55, stagger: 0.08, ease: "power2.out" }
+      { opacity: 0, y: 8 },
+      { opacity: 1, y: 0, duration: 0.18, stagger: 0.03, ease: "power2.out" }
     );
   }, { dependencies: [candidates], scope: containerRef });
 
@@ -213,7 +201,7 @@ export default function ActiveLearningDashboard({ onImageSelected, showToast }) 
       {/* 头部装饰 */}
       <div className="flex-column">
         <span className="processor-canvas-title" style={{ fontSize: '18px', color: '#f3f4f6', letterSpacing: '0.5px' }}>
-          🧠 主动学习与样本优先级队列
+          主动学习与样本优先级队列
         </span>
         <span style={{ fontSize: '12px', color: 'rgba(255, 255, 255, 0.4)', marginTop: '4px' }}>
           {candidateSubtitle}
@@ -232,7 +220,7 @@ export default function ActiveLearningDashboard({ onImageSelected, showToast }) 
           boxShadow: '0 0 12px rgba(234, 179, 8, 0.15)',
           width: '100%'
         }}>
-          ⚠️ 监测到异步计算节点 (Celery Worker) 离线，相关批处理会使用本地降级通道执行；大任务建议启动 Worker 后再运行。
+          监测到异步计算节点 (Celery Worker) 离线，相关批处理会使用本地降级通道执行；大任务建议启动 Worker 后再运行。
         </div>
       )}
 
@@ -240,7 +228,7 @@ export default function ActiveLearningDashboard({ onImageSelected, showToast }) 
         {/* 左侧：不确定度 2D 极坐标雷域大盘 */}
         <div className="glass-panel active-learning-card flex-column align-center" style={{ flex: '1 1 420px', padding: '20px', position: 'relative' }}>
           <span style={{ fontSize: '13px', fontWeight: 'bold', color: '#5eead4', borderBottom: '1px solid rgba(255,255,255,0.06)', width: '100%', paddingBottom: '10px', marginBottom: '15px' }}>
-            🛰️ 不确定度排名极坐标视图
+            不确定度排名视图
           </span>
 
           <div style={{ position: 'relative', width: '400px', height: '400px', backgroundColor: 'rgba(5, 8, 15, 0.45)', borderRadius: '12px', border: '1px solid rgba(255,255,255,0.05)', overflow: 'hidden' }}>
@@ -282,7 +270,7 @@ export default function ActiveLearningDashboard({ onImageSelected, showToast }) 
                     {rankingMetricLabel}: <b style={{ color: hoveredPoint.score > 0.75 ? '#f43f5e' : '#5eead4' }}>{hoveredPoint.score.toFixed(3)}</b>
                   </span>
                   <span style={{ fontSize: '9px', color: '#d9b86c', marginTop: '2px', fontWeight: 'bold' }}>
-                    🚨 点击此点立刻一键派发标注
+                    点击此点派发标注
                   </span>
                 </div>
               </div>
@@ -306,7 +294,7 @@ export default function ActiveLearningDashboard({ onImageSelected, showToast }) 
               </div>
             ) : candidates.length === 0 ? (
               <div className="flex-column align-center justify-center" style={{ flex: 1, color: 'rgba(255,255,255,0.3)', fontSize: '11px' }}>
-                🟢 大盘已标注完毕，飞轮运转完美！
+                当前样本已全部完成标注。
               </div>
             ) : (
               <div className="flex-column gap-8" style={{ width: '100%' }}>
@@ -351,7 +339,7 @@ export default function ActiveLearningDashboard({ onImageSelected, showToast }) 
                         color: item.score > 0.75 ? '#ef8f8f' : '#5eead4'
                       }}
                     >
-                      🛸 挖掘
+                      挖掘
                     </button>
                   </div>
                 ))}
@@ -362,7 +350,7 @@ export default function ActiveLearningDashboard({ onImageSelected, showToast }) 
           {/* 通道 2：跨帧追踪漂移预警纠偏通道 */}
           <div className="glass-panel active-learning-card flex-column" style={{ flex: '1 1 280px', padding: '20px' }}>
             <span style={{ fontSize: '13px', fontWeight: 'bold', color: '#f43f5e', borderBottom: '1px solid rgba(255,255,255,0.06)', paddingBottom: '10px', marginBottom: '15px' }}>
-              ⚠️ 跨帧跟踪漂移预警纠偏通道
+              跨帧跟踪漂移预警纠偏通道
             </span>
 
             {driftLoading ? (
@@ -372,7 +360,7 @@ export default function ActiveLearningDashboard({ onImageSelected, showToast }) 
               </div>
             ) : driftCandidates.length === 0 ? (
               <div className="flex-column align-center justify-center" style={{ flex: 1, color: 'rgba(255,255,255,0.3)', fontSize: '11px' }}>
-                🟢 跟踪完美：当前无漂移预警，时序稳定性极佳！
+                当前无漂移预警，时序稳定性良好。
               </div>
             ) : (
               <div className="flex-column gap-8" style={{ width: '100%' }}>
@@ -401,7 +389,7 @@ export default function ActiveLearningDashboard({ onImageSelected, showToast }) 
                       <div className="flex-column">
                         <span style={{ fontSize: '11px', fontWeight: 'bold', color: '#f3f4f6' }}>{item.filename.substring(0, 15)}...</span>
                         <span style={{ fontSize: '9px', color: 'rgba(244, 63, 94, 0.8)', marginTop: '2px', fontWeight: 'bold' }}>
-                          ⚠️ 检测到目标漂移
+                          检测到目标漂移
                         </span>
                       </div>
                     </div>
@@ -418,7 +406,7 @@ export default function ActiveLearningDashboard({ onImageSelected, showToast }) 
                         color: '#ef8f8f'
                       }}
                     >
-                      🛠️ 纠偏
+                      纠偏
                     </button>
                   </div>
                 ))}

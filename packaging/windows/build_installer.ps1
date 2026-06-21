@@ -17,7 +17,7 @@ $StagingDir = Join-Path $BuildRoot "staging"
 $OutputDir = Join-Path $ProjectRoot "dist"
 
 function Resolve-Version {
-    $fallbackVersion = "1.0.5"
+    $fallbackVersion = "1.0.6"
 
     if (-not [string]::IsNullOrWhiteSpace($Version)) {
         return $Version

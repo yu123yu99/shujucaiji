@@ -5,7 +5,6 @@ import { apiService } from '../services/api';
 import { gsap } from 'gsap';
 import { useStatus } from '../context/StatusContext';
 import { useWorkflowTargetFocus } from '../hooks/useWorkflowTargetFocus';
-import SystemHealthPanel from './SystemHealthPanel';
 import { FileWarning, RefreshCw, Search, ShieldCheck, Trash2 } from 'lucide-react';
 
 function formatStorageBytes(bytes = 0) {
@@ -388,7 +387,7 @@ export default function ArchiveDashboard() {
   const handleDelete = async (id) => {
     showConfirm(
       "彻底物理粉碎数据资产",
-      "⚠️ 该操作将不可逆地物理删除磁盘上的原始图片文件及所有历史标注记录，防范数据冗余。是否继续粉碎？",
+      "该操作将不可逆地物理删除磁盘上的原始图片文件及所有历史标注记录。是否继续删除？",
       async () => {
         try {
           await apiService.deleteImage(id);
@@ -533,7 +532,7 @@ export default function ArchiveDashboard() {
                 transition: 'all 0.2s'
               }}
             >
-              🔄 找回并重刷
+              找回并重刷
             </button>
             <button
               onClick={() => handleDelete(previewPoint.id)}
@@ -551,7 +550,7 @@ export default function ArchiveDashboard() {
                 transition: 'all 0.2s'
               }}
             >
-              🔥 彻底物理粉碎
+              彻底删除
             </button>
           </div>
         </div>
@@ -568,9 +567,6 @@ export default function ArchiveDashboard() {
 
   return (
     <div className="archive-dashboard-container" style={{ display: 'flex', flexDirection: 'column', gap: '20px', padding: '10px 0' }}>
-
-      {/* 赛博朋克全局底座健康监控 HUD */}
-      <SystemHealthPanel showToast={showToast} />
 
       {/* 顶部标题与描述栏 */}
       <div className="glass-panel crawler-title-sec" style={{ position: 'relative', overflow: 'hidden' }}>
@@ -836,7 +832,7 @@ export default function ArchiveDashboard() {
               }}
               disabled={!!currentTaskId}
             >
-              {currentTaskId ? "RUNNING PIPELINE..." : "启动清洗归档 Pipeline"}
+              {currentTaskId ? "清洗归档任务运行中..." : "启动清洗归档任务"}
             </button>
           </div>
         </form>
@@ -847,7 +843,7 @@ export default function ArchiveDashboard() {
         <div className="glass-panel" style={{ padding: '20px', border: '1px solid rgba(255,140,0,0.3)', background: 'rgba(255,140,0,0.02)' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
             <span style={{ fontSize: '0.8rem', color: '#FF8C00', fontWeight: 'bold' }}>
-              ⚠️ PIPELINE BACKGROUND TASK RUNNING
+              后台清洗归档任务运行中
             </span>
             <span style={{ fontSize: '0.8rem', fontFamily: 'monospace', color: '#FF8C00' }}>
               {progress}%

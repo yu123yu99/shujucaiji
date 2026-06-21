@@ -228,7 +228,7 @@ export default function CrawlerForm({
           margin: '12px 0 8px 0'
         }}>
           <span style={{ fontSize: '12px', fontWeight: 'bold', color: 'var(--accent)', display: 'flex', alignItems: 'center', gap: '4px' }}>
-            <span>✨ 一键式数据集生成流水线</span>
+            <span>数据集生成流水线</span>
           </span>
           <label className="crawler-advanced-toggle" style={{ margin: 0 }}>
             <input
@@ -243,7 +243,7 @@ export default function CrawlerForm({
 
         <p className="crawler-desc">
           {pipelineMode
-            ? '启用后，将按照“网页抓取 -> DAG图像预处理 -> AI大模型预标注 -> 一键数据集打包”全流程自动串联执行。'
+            ? '启用后，将按照“网页抓取 -> DAG 图像预处理 -> 可选智能标注 -> 数据集打包”串联执行；智能标注默认关闭。'
             : (crawlMode === 'image'
               ? '输入包含图片的网页 URL，系统将自动嗅探并下载其中的主流格式图片并录入。'
               : '输入网页 URL，提取其中的多媒体视频资源，自动切片并建立离线数据集。')}
@@ -305,7 +305,7 @@ export default function CrawlerForm({
               gap: '12px'
             }}>
               <h4 style={{ fontSize: '11px', fontWeight: 'bold', color: '#fff', margin: 0, display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <span>⚙️ 数据集流水线配置</span>
+                <span>数据集流水线配置</span>
               </h4>
 
               {/* 1. 可视化物理预处理拓扑链 (DAG Editor) */}
@@ -412,7 +412,7 @@ export default function CrawlerForm({
                                 }}
                                 title="配置节点参数"
                               >
-                                ⚙️
+                                参数
                               </button>
                             )}
                           </div>
@@ -553,7 +553,7 @@ export default function CrawlerForm({
                     gap: '8px'
                   }}>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                      <span style={{ fontSize: '10px', color: '#00d2ff', fontWeight: 'bold' }}>🧪 单图 Prompt 效果测试探针</span>
+                      <span style={{ fontSize: '10px', color: '#00d2ff', fontWeight: 'bold' }}>单图 Prompt 效果测试</span>
                     </div>
 
                     <div className="flex-column gap-6">
@@ -606,7 +606,7 @@ export default function CrawlerForm({
                           <span>正在调用大模型预测...</span>
                         </>
                       ) : (
-                        <span>🔍 运行单图打标 Live 测试</span>
+                        <span>运行单图打标测试</span>
                       )}
                     </button>
 
@@ -623,7 +623,7 @@ export default function CrawlerForm({
                         gap: '6px'
                       }}>
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid rgba(255,255,255,0.06)', paddingBottom: '4px' }}>
-                          <span style={{ fontSize: '10px', color: '#00f5c4', fontWeight: 'bold' }}>📡 AI 模型回显数据 (Live Output)</span>
+                          <span style={{ fontSize: '10px', color: '#00f5c4', fontWeight: 'bold' }}>模型回显数据</span>
                           <button
                             type="button"
                             onClick={() => setPipelineTestResult(null)}
@@ -653,7 +653,7 @@ export default function CrawlerForm({
                               if (ann.box) {
                                 return (
                                   <div key={idx} style={{ padding: '2px 0', borderBottom: '1px solid rgba(255,255,255,0.03)' }}>
-                                    🏷️ <strong>{ann.label}</strong> (置信度: {ann.confidence.toFixed(2)})
+                                    <strong>{ann.label}</strong> (置信度: {ann.confidence.toFixed(2)})
                                     <div style={{ color: 'rgba(255,255,255,0.5)', paddingLeft: '8px' }}>
                                       检测框: [{ann.box.map(b => b.toFixed(1)).join(', ')}]
                                     </div>
@@ -662,7 +662,7 @@ export default function CrawlerForm({
                               }
                               return (
                                 <div key={idx} style={{ padding: '2px 0' }}>
-                                  💬 <strong>{ann.label}</strong>:
+                                  <strong>{ann.label}</strong>:
                                   <div style={{ color: '#fff', paddingLeft: '8px', marginTop: '2px', background: 'rgba(255,255,255,0.02)', borderRadius: '4px', padding: '4px' }}>
                                     {typeof ann.text_payload === 'object' ? JSON.stringify(ann.text_payload, null, 2) : ann.text_payload}
                                   </div>
@@ -707,7 +707,7 @@ export default function CrawlerForm({
           >
             <span>
               {pipelineMode
-                ? (pipelineLoading ? '流水线处理中...' : '🚀 启动一键数据集流水线')
+                ? (pipelineLoading ? '流水线处理中...' : '启动数据集流水线')
                 : (loading ? '正在采集...' : crawlTrainingAuthorizationBlocked ? '先确认授权' : '开始采集')}
             </span>
             <span className="btn-icon-circle">
@@ -734,8 +734,8 @@ export default function CrawlerForm({
           }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
               <span style={{ fontSize: '12px', fontWeight: 'bold', color: 'var(--accent)' }}>
-                {pipelineStatus.status === 'processing' ? '⚡ 流水线处理中...' :
-                 pipelineStatus.status === 'completed' ? '🎉 流水线已全部完成' : '❌ 流水线执行失败'}
+                {pipelineStatus.status === 'processing' ? '流水线处理中...' :
+                 pipelineStatus.status === 'completed' ? '流水线已全部完成' : '流水线执行失败'}
               </span>
               <span style={{ fontSize: '11px', color: '#fff' }}>{pipelineStatus.progress}%</span>
             </div>
@@ -780,7 +780,7 @@ export default function CrawlerForm({
                     gap: '4px'
                   }}
                 >
-                  <span>📥 下载一键生成的数据集 ZIP</span>
+                  <span>下载生成的数据集 ZIP</span>
                 </a>
                 <p style={{ fontSize: '10px', color: 'rgba(255, 255, 255, 0.4)', textAlign: 'center', margin: 0 }}>
                   内含已处理的物理样本及 {pipelineExportFormat.toUpperCase()} 标注清单文件
@@ -1252,7 +1252,7 @@ export default function CrawlerForm({
               </div>
 
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '4px 0', borderTop: '1px solid rgba(255,255,255,0.04)' }}>
-                <span className="crawler-label-text" style={{ fontSize: '10px' }}>🤖 智能真机交互 (加载更多)</span>
+                <span className="crawler-label-text" style={{ fontSize: '10px' }}>自动页面交互（加载更多）</span>
                 <input
                   type="checkbox"
                   checked={crawlBrowserAutoInteract}
@@ -1263,7 +1263,7 @@ export default function CrawlerForm({
               </div>
 
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '4px 0', borderTop: '1px solid rgba(255,255,255,0.04)' }}>
-                <span className="crawler-label-text" style={{ fontSize: '10px' }}>🔍 网络接口响应链接嗅探</span>
+                <span className="crawler-label-text" style={{ fontSize: '10px' }}>网络响应链接嗅探</span>
                 <input
                   type="checkbox"
                   checked={crawlBrowserSniffEnabled}
@@ -1350,6 +1350,16 @@ export default function CrawlerForm({
 
         {/* 伪标签批量预标注面板 */}
         <div className="flex-column gap-12">
+          <details className="crawler-optional-panel" data-panel="prelabel">
+            <summary className="crawler-optional-summary">
+              <span>
+                <small>可选能力</small>
+                <strong>离线伪标签自动标注</strong>
+              </span>
+              <em>普通采集不会调用 API，需要时展开并手动启动</em>
+            </summary>
+
+          <div className="crawler-optional-content flex-column gap-12">
           <h3 className="crawler-title-sec">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="crawler-icon-auto">
               <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
@@ -1358,7 +1368,7 @@ export default function CrawlerForm({
           </h3>
 
           <p className="crawler-desc-sm">
-            一键对海量未标注图片运行后台推理、标签沉淀与置信度过滤。
+            对未标注图片运行后台推理、标签沉淀与置信度过滤。仅点击启动后执行。
           </p>
 
           {/* 任务类型选择 */}
@@ -1443,13 +1453,13 @@ export default function CrawlerForm({
                 className="input-field crawler-select-field"
                 disabled={prelabelLoading}
               >
-                <option value="openai">OpenAI (GPT-4o) {!apiProvidersConfig.openai ? " ⚠️ 未配置" : ""}</option>
-                <option value="anthropic">Anthropic (Claude 3.5) {!apiProvidersConfig.claude ? " ⚠️ 未配置" : ""}</option>
-                <option value="domestic">国内大模型 (DeepSeek-VL) {!apiProvidersConfig.domestic ? " ⚠️ 未配置" : ""}</option>
+                <option value="openai">OpenAI (GPT-4o) {!apiProvidersConfig.openai ? "（未配置）" : ""}</option>
+                <option value="anthropic">Anthropic (Claude 3.5) {!apiProvidersConfig.claude ? "（未配置）" : ""}</option>
+                <option value="domestic">国内大模型 (DeepSeek-VL) {!apiProvidersConfig.domestic ? "（未配置）" : ""}</option>
               </select>
               {isApiMissing && (
                 <div style={{ fontSize: '0.7rem', color: 'var(--danger)', marginTop: '2px', fontFamily: 'monospace' }}>
-                  ⚠️ 警告: 该云端供应商密钥尚未配置！请点击顶部齿轮/钥匙图标，在“云端 API settings”中更新后才能启动伪标注。
+                  该云端供应商密钥尚未配置。请在系统设置中补充 API 配置后再启动伪标注。
                 </div>
               )}
             </div>
@@ -1488,7 +1498,7 @@ export default function CrawlerForm({
             disabled={prelabelLoading || isApiMissing}
             onClick={handleStartPrelabel}
           >
-            <span>{prelabelLoading ? '正在预标注...' : isApiMissing ? '⚠️ 供应商 API 未配置' : '🚀 启动批量伪标签标注'}</span>
+            <span>{prelabelLoading ? '正在预标注...' : isApiMissing ? '供应商 API 未配置' : '启动批量伪标签标注'}</span>
             <span className="btn-icon-circle">
               {prelabelLoading ? (
                 <span className="spinner-container"></span>
@@ -1522,7 +1532,7 @@ export default function CrawlerForm({
           {prelabelStatus && (prelabelStatus.status === 'completed' || prelabelStatus.status === 'failed') && (
             <div className={`transition-item crawler-status-box ${prelabelStatus.status === 'completed' ? 'completed' : 'failed'}`}>
               <div className="crawler-status-title">
-                {prelabelStatus.status === 'completed' ? '🎉 自动标注完成' : '❌ 自动标注失败'}
+                {prelabelStatus.status === 'completed' ? '自动标注完成' : '自动标注失败'}
               </div>
               <div>{prelabelStatus.message}</div>
               <button
@@ -1534,8 +1544,10 @@ export default function CrawlerForm({
               </button>
             </div>
           )}
-        </div>
+          </div>
+          </details>
       </div>
+    </div>
     </div>
   );
 }
@@ -1673,7 +1685,7 @@ function PipelineRadarChart({ diagnostics = {}, savedCount = 0 }) {
       {/* 右侧：统计细节与净化拦截成果 */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', flexGrow: 1 }}>
         <div style={{ fontSize: '9px', color: 'rgba(255,255,255,0.4)', borderBottom: '1px solid rgba(255,255,255,0.05)', paddingBottom: '2px', fontWeight: 'bold' }}>
-          📊 数据清洗与合规报告
+          数据清洗与合规报告
         </div>
         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '9px' }}>
           <span style={{ color: 'rgba(255,255,255,0.35)' }}>嗅探总数:</span>

@@ -193,7 +193,7 @@ export default function SystemHealthPanel({ showToast }) {
           </div>
 
           <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', background: 'var(--shimmer-bg)', padding: '6px 8px', borderRadius: '4px', border: '1px solid var(--border-color)', textAlign: 'center', marginTop: '5px' }}>
-            ℹ️ VIP Level 3 API-Key 会自动在底层触发 {rate_limiter.requests_per_minute_common * 3} 次/分钟 自适应加倍限额
+            VIP Level 3 API-Key 会自动在底层触发 {rate_limiter.requests_per_minute_common * 3} 次/分钟自适应加倍限额
           </div>
         </div>
       </div>
@@ -277,7 +277,7 @@ export default function SystemHealthPanel({ showToast }) {
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '200px', overflowY: 'auto', paddingRight: '4px' }} className="custom-scrollbar">
           {workers.length === 0 ? (
             <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', padding: '15px 0', textAlign: 'center' }}>
-              ⚠️ 当前未检出任何活动状态的 Celery 分布式 Worker。系统将自适应降级为本地轻量级 BackgroundTasks 运行。
+              当前未检出任何活动状态的 Celery 分布式 Worker。系统将自适应降级为本地轻量级 BackgroundTasks 运行。
             </div>
           ) : (
             workers.map((w) => {

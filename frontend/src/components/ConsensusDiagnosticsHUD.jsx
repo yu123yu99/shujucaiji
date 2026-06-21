@@ -175,7 +175,7 @@ export default function ConsensusDiagnosticsHUD({ imageId, showToast, onResolveC
             {/* 左侧：版本树与回滚链 */}
             <div style={{ flex: '1.2', borderRight: '1px solid rgba(255,255,255,0.08)', paddingRight: '15px' }}>
               <div style={{ fontSize: '10px', color: '#10b981', fontWeight: 'bold', marginBottom: '8px', fontFamily: '"Outfit", "Inter", sans-serif' }}>
-                📜 历史标注版本链树
+                历史标注版本链树
               </div>
               {loading ? (
                 <div style={{ fontSize: '9px', color: 'rgba(255,255,255,0.4)' }}>正在加载历史版本...</div>

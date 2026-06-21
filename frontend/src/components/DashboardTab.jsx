@@ -635,11 +635,18 @@ export default function DashboardTab({ showToast, onNavigate }) {
           </section>
         )}
 
-        <AssetCatalogPanel
-          lifecycleSummary={lifecycleSummary}
-          onRegistered={loadDashboardData}
-          showToast={showToast}
-        />
+        <details className="dashboard-detail-disclosure" style={{ gridColumn: 'span 12' }}>
+          <summary>
+            <span>资产与运行明细</span>
+            <small>按需查看资产目录、标注分布、API 状态和 Worker 负载</small>
+          </summary>
+
+          <div className="dashboard-detail-disclosure-body">
+            <AssetCatalogPanel
+              lifecycleSummary={lifecycleSummary}
+              onRegistered={loadDashboardData}
+              showToast={showToast}
+            />
 
         <div className="glass-panel bento-item dashboard-card flex-column" style={{ gridColumn: 'span 6', padding: '24px', minHeight: '330px' }}>
           <div className="flex-row justify-between align-center" style={{ marginBottom: '22px' }}>
@@ -806,6 +813,8 @@ export default function DashboardTab({ showToast, onNavigate }) {
             </span>
           )}
         </div>
+          </div>
+        </details>
       </div>
     </div>
   );

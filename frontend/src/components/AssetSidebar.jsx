@@ -109,7 +109,7 @@ export default function AssetSidebar({
                 className="btn-secondary"
                 style={{ flex: 1, padding: '4px', fontSize: '9px', height: '22px', border: '1px solid rgba(239, 68, 68, 0.3)', color: '#ef4444' }}
               >
-                🗑️ 批量丢弃过滤框
+                批量丢弃过滤框
               </button>
               <button
                 type="button"
@@ -117,7 +117,7 @@ export default function AssetSidebar({
                 className="btn-secondary"
                 style={{ flex: 1, padding: '4px', fontSize: '9px', height: '22px', border: '1px solid rgba(16, 185, 129, 0.3)', color: 'var(--accent-color)' }}
               >
-                ✓ 一键转为人工
+                转为人工
               </button>
             </div>
           </div>

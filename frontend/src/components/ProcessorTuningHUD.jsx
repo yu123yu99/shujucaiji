@@ -95,7 +95,7 @@ export default function ProcessorTuningHUD({
     setLoading(true);
     try {
       await apiService.saveProcessorSettings(params);
-      showToast('🎉 图像滤镜参数已成功写入全局 config.yaml 对应算子字段中！', 'success');
+      showToast('图像滤镜参数已写入全局 config.yaml 对应算子字段。', 'success');
     } catch (err) {
       showToast(`物理保存失败: ${err.message}`, 'error');
     } finally {
@@ -335,7 +335,7 @@ export default function ProcessorTuningHUD({
             disabled={loading}
             onClick={handleSaveToGlobal}
           >
-            <span>{loading ? '保存中...' : '💾 应用为物理全局默认值'}</span>
+            <span>{loading ? '保存中...' : '应用为物理全局默认值'}</span>
           </button>
         </div>
       )}

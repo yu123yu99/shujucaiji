@@ -34,7 +34,7 @@ const LazyImage = ({ src, alt, className }) => {
   };
 
   return (
-    <div ref={setRef} style={{ width: '100%', height: '100%', minHeight: '130px', display: 'flex', position: 'relative', overflow: 'hidden' }}>
+    <div ref={setRef} className="crawler-image-media">
       {isIntersecting && (
         <img
           ref={imgRef}
@@ -44,10 +44,6 @@ const LazyImage = ({ src, alt, className }) => {
           onLoad={handleImageLoad}
           style={{
             opacity: imageLoaded ? 1 : 0,
-            width: '100%',
-            height: '100%',
-            objectFit: 'cover',
-            display: 'block'
           }}
           onError={(e) => {
             e.currentTarget.style.display = 'none';
@@ -68,8 +64,7 @@ const LazyImage = ({ src, alt, className }) => {
             alignItems: 'center',
             justifyContent: 'center',
             width: '100%',
-            height: '100%',
-            minHeight: '130px'
+            height: '100%'
           }}
         >
           <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1" style={{ opacity: 0.25 }}>
@@ -128,115 +123,77 @@ const LazyImageCard = ({ img, alMode, isLockedActive, onImageSelected }) => {
   }
 
   const isLocked = isLockedActive(img);
+  const statusLabel = alMode ? '优先标注' : (img.status === 'labeled' ? '已标注' : '待标注');
+  const statusTone = alMode ? 'is-priority' : (img.status === 'labeled' ? 'is-labeled' : 'is-unlabeled');
+
+  const handleOpen = () => onImageSelected(img);
 
   return (
-    <div
+    <article
       ref={setRef}
       className={`image-card transition-item ${alMode ? 'al-recommended-card' : ''}`}
-      onClick={(e) => {
-        const card = e.currentTarget;
-        gsap.timeline()
-          .to(card, { scale: 0.94, duration: 0.08, ease: "power1.inOut" })
-          .to(card, { scale: 1.03, duration: 0.12, ease: "back.out(1.7)" })
-          .call(() => onImageSelected(img));
+      onClick={handleOpen}
+      onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) return;
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          handleOpen();
+        }
       }}
-      onMouseMove={(e) => {
-        const card = e.currentTarget;
-        const rect = card.getBoundingClientRect();
-        const x = e.clientX - rect.left;
-        const y = e.clientY - rect.top;
-        const xc = ((x / rect.width) - 0.5) * 2;
-        const yc = ((y / rect.height) - 0.5) * 2;
-        const rotateX = -yc * 12;
-        const rotateY = xc * 12;
-        card.style.transform = `perspective(900px) rotateX(${rotateX}deg) rotateY(${rotateY}deg) scale3d(1.018, 1.018, 1.018)`;
-        card.style.boxShadow = `0 16px 34px rgba(0, 0, 0, 0.34)`;
-        card.style.zIndex = '10';
-      }}
-      onMouseLeave={(e) => {
-        const card = e.currentTarget;
-        card.style.transform = `perspective(1000px) rotateX(0deg) rotateY(0deg) scale3d(1, 1, 1)`;
-        card.style.boxShadow = alMode ? '0 10px 24px rgba(0, 0, 0, 0.22)' : 'none';
-        card.style.zIndex = '1';
-      }}
-      style={{
-        border: alMode ? '1px solid rgba(245, 158, 11, 0.4)' : '1px solid rgba(255,255,255,0.06)',
-        boxShadow: alMode ? '0 10px 24px rgba(0, 0, 0, 0.22)' : 'none',
-        position: 'relative',
-        transition: 'transform 0.1s ease-out, box-shadow 0.1s ease-out',
-        cursor: 'pointer',
-        transformStyle: 'preserve-3d'
-      }}
+      role="button"
+      tabIndex={0}
+      aria-label={`${img.filename}，${statusLabel}`}
     >
-      {isLocked && (
-        <div
-          className="lock-hud-badge animate-pulse"
-          title={`正在被 ${img.locked_by} 编辑中 (双击可强制解除占用)`}
-          style={{
-            position: 'absolute',
-            top: '8px',
-            right: '8px',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '4px',
-            background: 'rgba(239, 68, 68, 0.9)',
-            color: '#ffffff',
-            padding: '3px 8px',
-            borderRadius: '4px',
-            fontSize: '9px',
-            fontWeight: 'bold',
-            fontFamily: 'monospace',
-            boxShadow: '0 8px 18px rgba(0, 0, 0, 0.28)',
-            zIndex: 5
-          }}
-        >
-          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" style={{ marginRight: '2px' }}>
-            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
-            <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+      <div className="crawler-image-preview">
+        {isLocked && (
+          <div
+            className="lock-hud-badge"
+            title={`正在被 ${img.locked_by} 编辑中`}
+          >
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true">
+              <rect x="3" y="11" width="18" height="10" rx="2"/>
+              <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+            </svg>
+            <span>{img.locked_by}</span>
+          </div>
+        )}
+
+        <LazyImage
+          src={`/api/images/${img.id}/binary`}
+          alt={img.filename}
+          className="crawler-image-el"
+        />
+
+        <div className="crawler-image-fallback">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1" aria-hidden="true">
+            <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
+            <circle cx="8.5" cy="8.5" r="1.5"/>
+            <polyline points="21 15 16 10 5 21"/>
           </svg>
-          <span>{img.locked_by}</span>
+          <span>预览不可用</span>
         </div>
-      )}
-
-      <LazyImage
-        src={`/api/images/${img.id}/binary`}
-        alt={img.filename}
-        className="crawler-image-el"
-        fallbackClass="crawler-image-fallback"
-      />
-
-      <div className="crawler-image-fallback">
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1">
-          <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
-          <circle cx="8.5" cy="8.5" r="1.5"/>
-          <polyline points="21 15 16 10 5 21"/>
-        </svg>
-        <span>{img.filename.substring(0, 10)}...</span>
       </div>
 
-      <span className={`image-badge ${alMode ? 'badge-unlabeled' : (img.status === 'labeled' ? 'badge-labeled' : 'badge-unlabeled')}`} style={{ background: alMode ? '#f59e0b' : '' }}>
-        {alMode ? '⚠️ 优先标注' : (img.status === 'labeled' ? '已标注' : '未标注')}
-      </span>
-
-      <button
-        type="button"
-        className="quick-tune-btn"
-        onClick={(e) => {
-          e.stopPropagation();
-          const card = e.currentTarget.closest('.image-card');
-          if (card) {
-            gsap.timeline()
-              .to(card, { scale: 0.94, duration: 0.08, ease: "power1.inOut" })
-              .to(card, { scale: 1.03, duration: 0.12, ease: "back.out(1.7)" })
-              .call(() => onImageSelected(img));
-          } else {
-            onImageSelected(img);
-          }
-        }}
-      >
-        🎯 去标定
-      </button>
-    </div>
+      <footer className="crawler-image-meta">
+        <div className="crawler-image-copy">
+          <strong className="crawler-image-filename" title={img.filename}>{img.filename}</strong>
+          <span className={`crawler-image-state ${statusTone}`}>
+            <i aria-hidden="true" />
+            {statusLabel}
+          </span>
+        </div>
+        <button
+          type="button"
+          className="quick-tune-btn"
+          onClick={(event) => {
+            event.stopPropagation();
+            handleOpen();
+          }}
+        >
+          标定
+        </button>
+      </footer>
+    </article>
   );
 };
 
@@ -433,7 +390,7 @@ export default function AssetGallery({
                   className={`tab-select-btn ${imgSubTab === 'library' ? 'active' : ''}`}
                   style={{ padding: '3px 10px', fontSize: '11px', borderRadius: '4px' }}
                 >
-                  图库大屏
+                  图片库
                 </button>
                 <button
                   type="button"
@@ -441,7 +398,7 @@ export default function AssetGallery({
                   className={`tab-select-btn ${imgSubTab === 'trash' ? 'active' : ''}`}
                   style={{ padding: '3px 10px', fontSize: '11px', borderRadius: '4px' }}
                 >
-                  🗑️ 回收站
+                  回收站
                 </button>
               </div>
             )}
@@ -508,10 +465,10 @@ export default function AssetGallery({
                   <circle cx="8.5" cy="8.5" r="1.5"/>
                   <polyline points="21 15 16 10 5 21"/>
                 </svg>
-                {alMode ? '暂无急需标注的图像建议。系统对当前所有未标注样本的把握度较高！' : '暂无数据或被过滤。请在左侧输入网址开始采集。'}
+                {alMode ? '暂无急需标注的图像建议。系统对当前未标注样本的把握度较高。' : '暂无数据或被过滤。请在左侧输入网址开始采集。'}
               </div>
             ) : (
-              <div className="resource-grid" style={{ perspective: '1000px' }}>
+              <div className="resource-grid">
                 {filteredImages.map((img) => (
                   <LazyImageCard
                     key={img.id}

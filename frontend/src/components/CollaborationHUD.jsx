@@ -35,8 +35,8 @@ export default function CollaborationHUD({ images, onImageSelected }) {
         <span className={`collaboration-hud-dot ${lockedImages.length > 0 ? 'active' : ''}`} />
         <span className="collaboration-hud-text">
           {lockedImages.length === 0
-            ? "🟢 协作大盘：当前系统无独占冲突，全量样本可编辑"
-            : `🔒 协作大盘：当前有 ${lockedImages.length} 个样本被独占编辑中`}
+            ? "协作大盘：当前系统无独占冲突，全量样本可编辑"
+            : `协作大盘：当前有 ${lockedImages.length} 个样本被独占编辑中`}
         </span>
       </div>
 
@@ -89,7 +89,7 @@ export default function CollaborationHUD({ images, onImageSelected }) {
                       </div>
                     </div>
                     <div className="collaboration-card-footer" style={{ borderTop: `1px solid ${color}20` }}>
-                      🚀 点击气泡瞬间切换至该标注
+                      点击气泡切换至该标注
                     </div>
                   </div>
                 )}

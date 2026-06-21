@@ -97,7 +97,7 @@ export default function LabelerCanvas({
         >
           {isSmallScreen && (
             <div className="small-screen-warning-hud">
-              <span className="small-screen-warning-icon">⚠️</span>
+              <span className="small-screen-warning-icon">提示</span>
               <span>屏幕较窄 (低于1200px)，建议在宽屏设备上标定以保障高精度</span>
             </div>
           )}

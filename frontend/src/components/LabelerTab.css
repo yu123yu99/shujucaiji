@@ -7,6 +7,100 @@
   align-items: center;
 }
 
+/* Inline keyboard reference: stays in the sidebar flow and never covers the canvas. */
+.labeler-sidebar-footer-content {
+  margin-top: 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-color);
+}
+
+.keyboard-help-panel {
+  overflow: hidden;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
+}
+
+.keyboard-help-toggle {
+  width: 100%;
+  min-height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 11px;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.keyboard-help-toggle > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.keyboard-help-toggle > svg {
+  transition: transform var(--transition-fast);
+}
+
+.keyboard-help-panel.is-open .keyboard-help-toggle > svg {
+  transform: rotate(180deg);
+}
+
+.keyboard-help-toggle:hover {
+  background: rgba(148, 163, 184, 0.06);
+  color: var(--text-primary);
+}
+
+.keyboard-help-content {
+  display: grid;
+  gap: 7px;
+  padding: 10px 11px 11px;
+  border-top: 1px solid var(--border-color);
+}
+
+.labeler-sidebar-footer-content .keyboard-hud-row {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.keyboard-help-keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.labeler-sidebar-footer-content .keyboard-hud-row kbd {
+  min-width: 26px;
+  min-height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  color: var(--text-secondary);
+  box-shadow: none;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+}
+
+.labeler-sidebar-footer-content .keyboard-hud-row > span:last-child {
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
 .labeler-title {
   font-size: 16px;
   margin: 0;

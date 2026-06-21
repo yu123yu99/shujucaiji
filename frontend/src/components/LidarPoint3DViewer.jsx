@@ -1098,14 +1098,14 @@ export default function LidarPoint3DViewer({
       highFpsCountRef.current = 0;
       if (lowFpsCountRef.current >= 8 && !isSmoothMode) {
         setIsSmoothMode(true);
-        showToast("⚠️ 监测到运行帧率偏低，已自动激活流畅模式 (降低点云密度)", "warning");
+        showToast("监测到运行帧率偏低，已自动激活流畅模式 (降低点云密度)", "warning");
       }
     } else {
       highFpsCountRef.current += 1;
       lowFpsCountRef.current = 0;
       if (highFpsCountRef.current >= 40 && isSmoothMode && instantFps > 45) {
         setIsSmoothMode(false);
-        showToast("✓ 运行帧率恢复稳定，自动返回高精点云画质", "success");
+        showToast("运行帧率恢复稳定，自动返回高精点云画质", "success");
       }
     }
     lastSmoothModeRef.current = isSmoothMode;
@@ -1248,7 +1248,7 @@ export default function LidarPoint3DViewer({
 
   // 2D Overlay 已平滑重构合并至 WebGL 3D 渲染，保持高性能
 
-  // ⚡ 下游 PointPillars 感知模型前向推理与高精 3D IoU 计算方法
+  // 下游 PointPillars 感知模型前向推理与高精 3D IoU 计算方法
   const runDownstreamInference = async () => {
     if (!imageId) {
       showToast("无有效的当前帧图片ID，无法启动推理", "warning");
@@ -1281,7 +1281,7 @@ export default function LidarPoint3DViewer({
         }
 
         setShowDownstreamPanel(true);
-        showToast(`✓ 前向推理成功！检测到目标，3D IoU 对比已同步完成。`, "success");
+        showToast(`前向推理成功，检测到目标，3D IoU 对比已同步完成。`, "success");
       } else {
         setPredBox(null);
         setIou3D(0.0);
@@ -1298,12 +1298,12 @@ export default function LidarPoint3DViewer({
   const handlePointerDownGeneric = (e, viewType) => {
     // 拦截对已被他人占用的细粒度实体锁的越权操作
     if (lockedBBoxes['default_box'] && lockedBBoxes['default_box'] !== myUsername) {
-      showToast(`⚠️ 抱歉，当前 3D 边界框已被标注员 ${lockedBBoxes['default_box']} 锁定，您无法进行编辑。`, "warning");
+      showToast(`当前 3D 边界框已被标注员 ${lockedBBoxes['default_box']} 锁定，您无法进行编辑。`, "warning");
       e.stopPropagation();
       return;
     }
     if (isLockedByOther) {
-      showToast(`⚠️ 抱歉，当前帧已被标注员 ${lockedByUsername} 锁定，您无法进行编辑。`, "warning");
+      showToast(`当前帧已被标注员 ${lockedByUsername} 锁定，您无法进行编辑。`, "warning");
       e.stopPropagation();
       return;
     }

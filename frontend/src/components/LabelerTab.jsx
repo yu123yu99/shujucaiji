@@ -13,7 +13,6 @@ import LabelerSidebar from './LabelerSidebar';
 import { CalibrationControlPanel, ExtrapolationHUD, SeqLockDiagnosticsHUD } from './Lidar3DControlPanel';
 import KeyboardHelperHUD from './KeyboardHelperHUD';
 import ProcessorTuningHUD from './ProcessorTuningHUD';
-import ActiveLearningHUD from './ActiveLearningHUD';
 import ConsensusDiagnosticsHUD from './ConsensusDiagnosticsHUD';
 import './LabelerTab.css';
 
@@ -335,9 +334,9 @@ export default function LabelerTab({
       setConsensusReport(res);
       setShowConsensusOverlay(true);
       if (res.is_consensus) {
-        showToast("✓ 多版本共识检测通过！无空间几何冲突。", "success");
+        showToast("多版本共识检测通过，无空间几何冲突。", "success");
       } else {
-        showToast(`⚠️ 检测到 ${res.conflicts.length} 处标注版本冲突！`, "warning");
+        showToast(`检测到 ${res.conflicts.length} 处标注版本冲突。`, "warning");
       }
     } catch (err) {
       showToast(`共识比对计算失败: ${err.message}`, "error");
@@ -358,7 +357,7 @@ export default function LabelerTab({
         username
       );
       if (res.status === 'success') {
-        showToast(`✓ 成功通过策略 [${strategy}] 融合/仲裁该图片标注！`, "success");
+        showToast(`已通过策略 [${strategy}] 融合/仲裁该图片标注。`, "success");
         const data = await apiService.getImageDetails(selectedImage.id);
         const annotations = data.annotations || [];
         setBboxes(annotations.map(ann => ({
@@ -468,10 +467,10 @@ export default function LabelerTab({
           const status = await apiService.getImageLockStatus(activeImageId, currentTaskType);
           if (!isEffectActive) return;
           setLockedByUser(status.locked_by);
-          showToast(`⚠️ 本图片 ${currentTaskType} 标定类别已被 [${status.locked_by}] 锁定！您处于只读预览状态。`, "warning");
+          showToast(`本图片 ${currentTaskType} 标定类别已被 [${status.locked_by}] 锁定，您处于只读预览状态。`, "warning");
         } catch (_) {
           if (!isEffectActive) return;
-          showToast(`⚠️ 本图片 ${currentTaskType} 标定类别已被其他协作用户锁定。`, "warning");
+          showToast(`本图片 ${currentTaskType} 标定类别已被其他协作用户锁定。`, "warning");
         }
       }
 
@@ -704,7 +703,7 @@ export default function LabelerTab({
           const labelY = Math.min(...bbox.polygon.map(pt => pt[1] * (img.naturalHeight * scale) + yOffset));
           offCtx.fillStyle = isDriftWarning ? '#ef4444' : (bbox.is_ai ? '#ef4444' : '#d9b86c');
           offCtx.font = `bold ${Math.max(10, 12 / zoom)}px sans-serif`;
-          const labelText = isDriftWarning ? `⚠️ 漂移: ${bbox.label} (${bbox.confidence.toFixed(2)})` : `${bbox.label} [${idx + 1}]`;
+          const labelText = isDriftWarning ? `漂移: ${bbox.label} (${bbox.confidence.toFixed(2)})` : `${bbox.label} [${idx + 1}]`;
           offCtx.fillText(labelText, labelX + 5, labelY + 16);
         } else {
           offCtx.shadowBlur = breatheIntensity;
@@ -738,7 +737,7 @@ export default function LabelerTab({
 
           offCtx.fillStyle = isDriftWarning ? '#ef4444' : (bbox.is_ai ? '#ef4444' : '#6366f1');
           offCtx.font = `bold ${Math.max(10, 12 / zoom)}px sans-serif`;
-          const labelText = isDriftWarning ? `⚠️ 漂移: ${bbox.label} (${bbox.confidence.toFixed(2)})` : `${bbox.label} [${idx + 1}]`;
+          const labelText = isDriftWarning ? `漂移: ${bbox.label} (${bbox.confidence.toFixed(2)})` : `${bbox.label} [${idx + 1}]`;
           offCtx.fillText(labelText, bx + 5, by + 16);
         }
       });
@@ -1046,7 +1045,7 @@ export default function LabelerTab({
         ctx.fillStyle = '#ffffff';
         ctx.font = 'bold 11px sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText('⚠️ 自相交警告：检测到几何连线自相交（非简单多边形），在此状态下无法闭合保存。请按 Ctrl+Z 撤销。', canvas.width / 2, 28);
+        ctx.fillText('自相交警告：检测到几何连线自相交（非简单多边形），在此状态下无法闭合保存。请按 Ctrl+Z 撤销。', canvas.width / 2, 28);
         ctx.textAlign = 'start';
       }
     }
@@ -1146,7 +1145,7 @@ export default function LabelerTab({
     }
 
     if (checkSelfIntersection(polygonPoints)) {
-      showAlert("几何图形无效", "⚠️ 检测到多边形边缘线存在交叉重叠（自相交），这将导致导出的标签文件无法被标注框架识别。请撤销当前错误描点。");
+      showAlert("几何图形无效", "检测到多边形边缘线存在交叉重叠（自相交），这将导致导出的标签文件无法被标注框架识别。请撤销当前错误描点。");
       return;
     }
 
@@ -1329,7 +1328,7 @@ export default function LabelerTab({
     }
 
     if (isReadOnly && e.button !== 2) {
-      showToast("⚠️ 当前为只读预览模式，无法执行绘制。图片目前正被其他协作用户锁定。", "warning");
+      showToast("当前为只读预览模式，无法执行绘制。图片目前正被其他协作用户锁定。", "warning");
       return;
     }
 
@@ -1617,7 +1616,7 @@ export default function LabelerTab({
     setPropagateLoading(true);
     try {
       const res = await apiService.propagateVideoAnnotations(selectedImage.id, targetImageIds, taskType);
-      showToast(`✓ 时序标注跨帧传播成功！已自动追踪生成 ${res.propagated_count} 张后续帧的标注数据。`, "success");
+      showToast(`时序标注跨帧传播成功，已自动追踪生成 ${res.propagated_count} 张后续帧的标注数据。`, "success");
     } catch (err) {
       showToast(`跨帧追踪传播失败: ${err.message}`, "error");
     } finally {
@@ -1652,7 +1651,7 @@ export default function LabelerTab({
     if (!selectedImage) return;
 
     if (isReadOnly) {
-      showToast("⚠️ 当前处于只读模式，无法保存修改。图片正被其他用户编辑占用。", "error");
+      showToast("当前处于只读模式，无法保存修改。图片正被其他用户编辑占用。", "error");
       return;
     }
 
@@ -1679,7 +1678,7 @@ export default function LabelerTab({
   const handleSaveVlm = async () => {
     if (!selectedImage) return;
     if (isReadOnly) {
-      showToast("⚠️ 当前处于只读模式，无法保存修改。图片正被其他用户编辑占用。", "error");
+      showToast("当前处于只读模式，无法保存修改。图片正被其他用户编辑占用。", "error");
       return;
     }
 
@@ -1721,11 +1720,11 @@ export default function LabelerTab({
       if (res.status === 'success') {
         if (mode === 'caption') {
           setCaptionText(res.text_payload);
-          showToast("✓ 图像描述 (Caption) 生成完成！已载入编辑区。", "success");
+          showToast("图像描述 (Caption) 生成完成，已载入编辑区。", "success");
         } else {
           const newVqa = { question: res.label, answer: res.text_payload };
           setVqaList(prev => [...prev, newVqa]);
-          showToast(`✓ 问答对 [${res.label}] 生成完成！已载入编辑区。`, "success");
+          showToast(`问答对 [${res.label}] 生成完成，已载入编辑区。`, "success");
         }
         refreshExportReadiness();
       }
@@ -1771,7 +1770,7 @@ export default function LabelerTab({
           const statusData = await statusRes.json();
           if (statusData.status === "completed") {
             clearInterval(pollInterval);
-            showToast("🎉 数据集打包完成，已开始下载 ZIP！", "success");
+            showToast("数据集打包完成，已开始下载 ZIP。", "success");
             const downloadResponse = await apiFetch(`/api/export-dataset/download?task_id=${taskId}`);
             if (!downloadResponse.ok) {
               throw new Error(`下载数据集失败，状态码: ${downloadResponse.status}`);
@@ -1882,6 +1881,13 @@ export default function LabelerTab({
               drawCanvas();
             }}
             useCloudOpenCV={useCloudOpenCV}
+          />
+        }
+        footerContent={
+          <KeyboardHelperHUD
+            showKeyboardHelp={showKeyboardHelp}
+            setShowKeyboardHelp={setShowKeyboardHelp}
+            taskType={taskType}
           />
         }
       />
@@ -2124,18 +2130,6 @@ export default function LabelerTab({
           </section>
         </div>
       ), document.body)}
-
-      {/* 快捷键全局 HUD 指示大盘 */}
-      <KeyboardHelperHUD
-        showKeyboardHelp={showKeyboardHelp}
-        setShowKeyboardHelp={setShowKeyboardHelp}
-        taskType={taskType}
-      />
-
-
-
-      {/* 主动学习（Active Learning）在线去重与置信度动态聚类可视化大盘 */}
-      <ActiveLearningHUD showToast={showToast} />
 
       {/* 多人协作共识仲裁与时序版本回滚大盘 */}
       <ConsensusDiagnosticsHUD

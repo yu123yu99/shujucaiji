@@ -60,7 +60,7 @@ function VideoTaskRow({ task, showConfirm, apiService, showToast, loadVideoTasks
         className="processor-pipeline-remove-btn"
         style={{ fontSize: '11px', color: 'var(--danger)' }}
       >
-        🗑️
+        删除
       </button>
     </div>
   );
@@ -122,7 +122,7 @@ export default function VideoTaskPanel({
         throw new Error("后端未返回合法的任务ID");
       }
 
-      showToast("✓ 任务已成功提交到后台排队队列！开始进行流式进度接收。", "info");
+      showToast("任务已提交到后台队列，开始接收进度。", "info");
 
       const sseUrl = `/api/import-frames/sse?task_id=${taskId}`;
       const eventSource = new EventSource(sseUrl);
@@ -136,11 +136,11 @@ export default function VideoTaskPanel({
           } else if (data.status === 'completed') {
             setImportProgress(100);
             setImportStatusMessage(data.message || '切帧完成！');
-            showToast(data.message || '✓ 视频抽帧与 AI 自动预标注全部完成！', 'success');
+            showToast(data.message || '视频抽帧与 AI 自动预标注已完成。', 'success');
             setImporting(false);
             eventSource.close();
           } else if (data.status === 'failed') {
-            setImportStatusMessage(`❌ 失败: ${data.message}`);
+            setImportStatusMessage(`失败: ${data.message}`);
             showToast(`切帧失败: ${data.message}`, 'error');
             setImporting(false);
             eventSource.close();
@@ -163,11 +163,11 @@ export default function VideoTaskPanel({
             } else if (statusData.status === 'completed') {
               setImportProgress(100);
               setImportStatusMessage(statusData.message || '切帧完成！');
-              showToast(statusData.message || '✓ 视频抽帧与 AI 自动预标注全部完成！', 'success');
+              showToast(statusData.message || '视频抽帧与 AI 自动预标注已完成。', 'success');
               setImporting(false);
               clearInterval(interval);
             } else if (statusData.status === 'failed') {
-              setImportStatusMessage(`❌ 失败: ${statusData.message}`);
+              setImportStatusMessage(`失败: ${statusData.message}`);
               showToast(`切帧失败: ${statusData.message}`, 'error');
               setImporting(false);
               clearInterval(interval);

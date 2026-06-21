@@ -5,6 +5,73 @@ import test from 'node:test';
 const readSource = (relativePath) =>
   readFile(new URL(`../${relativePath}`, import.meta.url), 'utf8');
 
+test('application shell uses persistent collapsible side navigation and dark-only chrome', async () => {
+  const [app, styles] = await Promise.all([
+    readSource('src/App.jsx'),
+    readSource('src/App.css')
+  ]);
+
+  assert.match(app, /const NAV_COLLAPSED_STORAGE_KEY = 'platform\.navigation\.collapsed';/);
+  assert.match(app, /className={`app-shell \$\{navigationCollapsed \? 'is-collapsed' : 'is-expanded'\}`}/);
+  assert.match(app, /className="app-sidebar"/);
+  assert.match(app, /aria-label="主功能导航"/);
+  assert.match(app, /aria-expanded={!navigationCollapsed}/);
+  assert.match(app, /localStorage\.setItem\(NAV_COLLAPSED_STORAGE_KEY/);
+  assert.doesNotMatch(app, /toggleTheme|LightThemeOverrides|<Sun|<Moon/);
+
+  assert.match(styles, /\.app-shell\s*\{[^}]*grid-template-columns:\s*220px minmax\(0, 1fr\)/s);
+  assert.match(styles, /\.app-shell\.is-collapsed\s*\{[^}]*grid-template-columns:\s*64px minmax\(0, 1fr\)/s);
+  assert.match(styles, /@media screen and \(max-width: 1439px\)[\s\S]*?\.app-shell[\s\S]*?grid-template-columns:\s*64px minmax\(0, 1fr\)/);
+  assert.match(styles, /@media screen and \(max-width: 900px\)[\s\S]*?\.app-sidebar[\s\S]*?position:\s*fixed/);
+});
+
+test('crawler workspace separates setup and task queue instead of stacking both in a narrow rail', async () => {
+  const [crawler, styles] = await Promise.all([
+    readSource('src/components/CrawlerTab.jsx'),
+    readSource('src/components/CrawlerTab.css')
+  ]);
+
+  assert.match(crawler, /const \[workspaceView, setWorkspaceView\] = useState\('setup'\);/);
+  assert.match(crawler, /className="crawler-workspace-tabs"/);
+  assert.match(crawler, /role="tablist"/);
+  assert.match(crawler, /aria-selected={workspaceView === 'setup'}/);
+  assert.match(crawler, /aria-selected={workspaceView === 'jobs'}/);
+  assert.match(crawler, /workspaceView === 'setup'/);
+  assert.match(crawler, /workspaceView === 'jobs'/);
+
+  assert.match(styles, /\.crawler-container\s*\{[^}]*grid-template-columns:\s*minmax\(320px, 360px\) minmax\(0, 1fr\)/s);
+  assert.match(styles, /\.crawler-workspace-tabs/);
+  assert.match(styles, /\.crawler-job-summary-grid\s*\{[^}]*grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/s);
+  assert.doesNotMatch(styles, /border-left:\s*3px solid/);
+});
+
+test('crawler image library renders independent asset cards without overlap', async () => {
+  const [gallery, styles] = await Promise.all([
+    readSource('src/components/AssetGallery.jsx'),
+    readSource('src/components/CrawlerTab.css')
+  ]);
+
+  assert.match(gallery, /className="crawler-image-preview"/);
+  assert.match(gallery, /className="crawler-image-meta"/);
+  assert.match(gallery, /className={`crawler-image-state \$\{statusTone\}`}/);
+  assert.doesNotMatch(gallery, /className={`image-badge/);
+  assert.doesNotMatch(gallery, /onMouseMove=/);
+
+  assert.match(styles, /\.crawler-container \.resource-grid\s*\{[^}]*grid-auto-rows:\s*max-content;/s);
+  assert.match(styles, /\.crawler-container \.image-card\s*\{[^}]*grid-template-rows:\s*auto auto;[^}]*aspect-ratio:\s*auto;/s);
+  assert.match(styles, /\.crawler-image-preview\s*\{[^}]*aspect-ratio:\s*4 \/ 3;/s);
+  assert.match(styles, /\.crawler-container \.crawler-image-el\s*\{[^}]*object-fit:\s*contain;/s);
+});
+
+test('desktop workspaces use a single bounded scroll surface without page overflow', async () => {
+  const styles = await readSource('src/App.css');
+
+  assert.match(styles, /\.app-main\s*\{[^}]*min-height:\s*0;[^}]*overflow:\s*hidden;/s);
+  assert.match(styles, /\.workspace-page\s*\{[^}]*min-height:\s*0;[^}]*overflow:\s*hidden;/s);
+  assert.match(styles, /\.workspace-scroll-region\s*\{[^}]*overflow:\s*auto;/s);
+  assert.match(styles, /body\s*\{[^}]*overflow:\s*hidden;/s);
+});
+
 test('model workspace uses a dedicated scroll container', async () => {
   const [component, styles] = await Promise.all([
     readSource('src/components/ModelTab.jsx'),
@@ -23,6 +90,28 @@ test('API service routes requests through the timeout wrapper', async () => {
   assert.match(source, /export const apiFetch = fetchWithTimeout;/);
   assert.match(source, /const fetch = apiFetch;/);
   assert.match(source, /buildRequestHeaders/);
+});
+
+test('crawler requests use a dedicated configurable timeout with a friendly error', async () => {
+  const [runtimeConfig, apiService] = await Promise.all([
+    readSource('src/config/runtime.js'),
+    readSource('src/services/api.js')
+  ]);
+
+  assert.match(runtimeConfig, /DEFAULT_CRAWL_REQUEST_TIMEOUT_MS\s*=\s*600000/);
+  assert.match(runtimeConfig, /VITE_CRAWL_REQUEST_TIMEOUT_MS/);
+  assert.match(runtimeConfig, /crawlRequestTimeoutMs:/);
+  assert.match(apiService, /timeoutMs\s*=\s*runtimeConfig\.apiRequestTimeoutMs/);
+  assert.match(apiService, /timeoutError\.code\s*=\s*'REQUEST_TIMEOUT'/);
+  assert.match(apiService, /采集请求超时，请减少分页或资源数量后重试/);
+  assert.match(
+    apiService,
+    /async crawlImages\(url, crawlOptions = \{\}\)[\s\S]*?timeoutMs:\s*runtimeConfig\.crawlRequestTimeoutMs/
+  );
+  assert.match(
+    apiService,
+    /async crawlVideos\(url, crawlOptions = \{\}\)[\s\S]*?timeoutMs:\s*runtimeConfig\.crawlRequestTimeoutMs/
+  );
 });
 
 test('crawler surfaces backend diagnostics to operators', async () => {

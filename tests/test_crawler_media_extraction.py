@@ -138,6 +138,29 @@ def test_pagination_navigator_uses_single_page_defaults_when_limits_are_omitted(
     assert navigator.diagnostics()["pagination_enabled"] is False
 
 
+def test_image_media_discovery_never_calls_external_ai_api(monkeypatch):
+    from src.inference.api_adapter import APIModelAdapter
+
+    config = DummyConfig()
+    config.values["crawler.llm_extraction.enabled"] = True
+    crawler = GeneralImageCrawler(config)
+    api_calls = []
+
+    monkeypatch.setattr(
+        APIModelAdapter,
+        "call_text_api",
+        lambda *_args, **_kwargs: api_calls.append(True),
+    )
+
+    urls = crawler._extract_image_urls(
+        "https://example.test/gallery",
+        "<html><body><p>No media assets</p></body></html>",
+    )
+
+    assert urls == []
+    assert api_calls == []
+
+
 def test_video_download_sends_scoped_credentials_to_media_request(
     tmp_path,
     monkeypatch,

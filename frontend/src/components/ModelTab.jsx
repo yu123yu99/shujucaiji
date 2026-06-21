@@ -389,7 +389,7 @@ export default function ModelTab({ showToast }) {
     <div className="main-display-panel model-workspace-scroll training-preparation-workspace">
       <header className="training-preparation-header">
         <div>
-          <span className="training-preparation-kicker">Training preparation</span>
+          <span className="training-preparation-kicker">训练准备</span>
           <h2>把标注数据整理成可交付版本</h2>
           <p>检查样本和类别映射，固化数据集版本，核对导出包与谱系。模型训练由外部流程接管。</p>
         </div>

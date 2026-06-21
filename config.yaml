@@ -106,6 +106,10 @@ crawler:
     scroll_steps: 3
     timeout_ms: 15000
     wait_until: networkidle
+  pagination:
+    enabled: false
+    max_pages: 3
+    max_allowed_pages: 25
   cookies: {}
   dom_filters:
     default:

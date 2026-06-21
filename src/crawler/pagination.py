@@ -112,12 +112,15 @@ class PaginationNavigator:
         robots_checker,
         delay_callback: Callable[[], None],
     ):
-        self.enabled = bool(config.get("crawler.pagination.enabled"))
-        configured_max = int(config.get("crawler.pagination.max_pages"))
-        hard_max = int(config.get("crawler.pagination.max_allowed_pages"))
-        if configured_max <= 0 or hard_max <= 0:
-            raise ValueError("crawler pagination page limits must be greater than zero.")
-        self.max_pages = min(configured_max, hard_max) if self.enabled else 1
+        self.enabled = bool(config.get("crawler.pagination.enabled", False))
+        if self.enabled:
+            configured_max = int(config.get("crawler.pagination.max_pages"))
+            hard_max = int(config.get("crawler.pagination.max_allowed_pages"))
+            if configured_max <= 0 or hard_max <= 0:
+                raise ValueError("crawler pagination page limits must be greater than zero.")
+            self.max_pages = min(configured_max, hard_max)
+        else:
+            self.max_pages = 1
         self.fetch_html = fetch_html
         self.robots_checker = robots_checker
         self.delay_callback = delay_callback

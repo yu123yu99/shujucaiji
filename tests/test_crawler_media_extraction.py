@@ -50,6 +50,11 @@ class EmptyCrawlerDB:
         return []
 
 
+class AllowAllRobots:
+    def evaluate(self, _url):
+        return {"allowed": True}
+
+
 def _enable_request_credentials(config):
     config.values.update(
         {
@@ -108,6 +113,29 @@ def test_image_download_sends_scoped_credentials_to_media_request(
     assert saved_path
     assert captured_headers["Authorization"] == "Bearer media-secret"
     assert captured_headers["Cookie"] == "session=cookie-secret"
+
+
+def test_pagination_navigator_uses_single_page_defaults_when_limits_are_omitted():
+    from src.crawler.pagination import PaginationNavigator
+
+    config = DummyConfig()
+    config.values.pop("crawler.pagination.max_pages")
+    config.values.pop("crawler.pagination.max_allowed_pages")
+    config.values["crawler.pagination.enabled"] = False
+
+    navigator = PaginationNavigator(
+        config,
+        lambda _url: "<html><body>single page</body></html>",
+        AllowAllRobots(),
+        lambda: None,
+    )
+
+    pages = list(navigator.iter_pages("https://example.test/gallery"))
+
+    assert pages == [
+        ("https://example.test/gallery", "<html><body>single page</body></html>")
+    ]
+    assert navigator.diagnostics()["pagination_enabled"] is False
 
 
 def test_video_download_sends_scoped_credentials_to_media_request(

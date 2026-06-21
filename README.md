@@ -19,7 +19,7 @@
 推荐把安装包发给最终用户：
 
 ```text
-dist\Shujucaiji_Setup_1.0.4.exe
+dist\Shujucaiji_Setup_1.0.5.exe
 ```
 
 用户在 Windows 上双击安装即可。安装和首次启动不要求目标电脑预装 Python、Node.js、PostgreSQL 或 Redis。
@@ -238,4 +238,3 @@ Windows 安装器相关测试：
 - Windows 代码签名证书。
 - Release 页面中的安装包 SHA-256 校验值。
 - 简短的安装和卸载说明。
-

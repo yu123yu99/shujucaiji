@@ -2,8 +2,8 @@ import datetime
 import os
 import uuid
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel
-from typing import Any, Optional
+from pydantic import BaseModel, Field
+from typing import Any, Literal, Optional
 from urllib.parse import urlparse
 from src.api.dependencies import get_config, get_db
 from src.assets.catalog import (
@@ -37,15 +37,25 @@ router = APIRouter()
 # --- 请求数据模型（Pydantic 验证） ---
 class BrowserFallbackOptions(BaseModel):
     enabled: Optional[bool] = None
+    prefer_browser: Optional[bool] = None
     timeout_ms: Optional[int] = None
     wait_until: Optional[str] = None
     scroll_steps: Optional[int] = None
     scroll_pause_ms: Optional[int] = None
     stealth_mode: Optional[bool] = None
     auto_interact: Optional[bool] = None
+    include_frames: Optional[bool] = None
     response_sniff_enabled: Optional[bool] = None
+    max_candidate_attempts: Optional[int] = None
     click_steps: Optional[int] = None
     click_selectors: Optional[list[str]] = None
+
+
+class ExternalResolverOptions(BaseModel):
+    mode: Optional[Literal["auto", "off"]] = None
+    quality: Optional[Literal["balanced", "best", "compact"]] = None
+    max_height: Optional[int] = Field(default=None, gt=0, le=4320)
+    allow_separate_av: Optional[bool] = None
 
 
 class PaginationOptions(BaseModel):
@@ -75,6 +85,7 @@ class CrawlRequest(BaseModel):
     credential_profile: Optional[str] = None
     session_profile: Optional[str] = None
     browser_fallback: Optional[BrowserFallbackOptions] = None
+    resolver_options: Optional[ExternalResolverOptions] = None
     pagination: Optional[PaginationOptions] = None
     cookies: Optional[list[dict]] = None
     dom_selectors: Optional[list[str]] = None
@@ -113,6 +124,7 @@ class CrawlBatchRequest(BaseModel):
     credential_profile: Optional[str] = None
     session_profile: Optional[str] = None
     browser_fallback: Optional[BrowserFallbackOptions] = None
+    resolver_options: Optional[ExternalResolverOptions] = None
     pagination: Optional[PaginationOptions] = None
     cookies: Optional[list[dict]] = None
     dom_selectors: Optional[list[str]] = None
@@ -172,6 +184,7 @@ def _build_crawler_config(
     cookies: list[dict] | None = None,
     dom_selectors: list[str] | None = None,
     media_filters: MediaFilterOptions | None = None,
+    resolver_options: ExternalResolverOptions | None = None,
 ):
     profile = resolve_crawler_site_profile(
         base_config,
@@ -216,13 +229,16 @@ def _build_crawler_config(
     if browser_fallback:
         fb_field_to_config_key = {
             "enabled": "crawler.browser_fallback.enabled",
+            "prefer_browser": "crawler.browser_fallback.prefer_browser",
             "timeout_ms": "crawler.browser_fallback.timeout_ms",
             "wait_until": "crawler.browser_fallback.wait_until",
             "scroll_steps": "crawler.browser_fallback.scroll_steps",
             "scroll_pause_ms": "crawler.browser_fallback.scroll_pause_ms",
             "stealth_mode": "crawler.browser_fallback.stealth_mode",
             "auto_interact": "crawler.browser_fallback.auto_interact",
+            "include_frames": "crawler.browser_fallback.include_frames",
             "response_sniff_enabled": "crawler.browser_fallback.response_sniff_enabled",
+            "max_candidate_attempts": "crawler.browser_fallback.max_candidate_attempts",
             "click_steps": "crawler.browser_fallback.click_steps",
             "click_selectors": "crawler.browser_fallback.click_selectors",
         }
@@ -230,6 +246,18 @@ def _build_crawler_config(
             val = getattr(browser_fallback, field_name, None)
             if val is not None:
                 overrides[config_key] = val
+
+    if resolver_options:
+        resolver_field_to_config_key = {
+            "mode": "crawler.external_resolver.mode",
+            "quality": "crawler.external_resolver.default_quality",
+            "max_height": "crawler.external_resolver.default_max_height",
+            "allow_separate_av": "crawler.external_resolver.allow_separate_av",
+        }
+        for field_name, config_key in resolver_field_to_config_key.items():
+            value = getattr(resolver_options, field_name, None)
+            if value is not None:
+                overrides[config_key] = value
 
     if pagination:
         pag_field_to_config_key = {
@@ -447,6 +475,7 @@ def _build_manifest_request_options(
     credential_profile: str | None = None,
     session_profile: str | None = None,
     browser_fallback: BrowserFallbackOptions | None = None,
+    resolver_options: ExternalResolverOptions | None = None,
     pagination: PaginationOptions | None = None,
     media_filters: MediaFilterOptions | None = None,
     source_governance: dict | None = None,
@@ -457,6 +486,7 @@ def _build_manifest_request_options(
         "credential_profile": credential_profile,
         "session_profile": session_profile,
         "browser_fallback": _model_to_dict(browser_fallback),
+        "resolver_options": _model_to_dict(resolver_options),
         "pagination": _model_to_dict(pagination),
         "media_filters": _model_to_dict(media_filters),
         "source_governance": source_governance,
@@ -471,14 +501,15 @@ def _build_crawl_job_request_options(
     source_governance: dict | None = None,
 ) -> dict[str, Any]:
     options = _build_manifest_request_options(
-        req.site_profile,
-        req.credential_profile,
-        req.session_profile,
-        req.browser_fallback,
-        req.pagination,
-        req.media_filters,
-        source_governance,
-        req.workspace_id,
+        site_profile=req.site_profile,
+        credential_profile=req.credential_profile,
+        session_profile=req.session_profile,
+        browser_fallback=req.browser_fallback,
+        resolver_options=req.resolver_options,
+        pagination=req.pagination,
+        media_filters=req.media_filters,
+        source_governance=source_governance,
+        workspace_id=req.workspace_id,
     )
     options["media_type"] = media_type
     if isinstance(req, CrawlVideoRequest):
@@ -723,6 +754,7 @@ def _batch_item_request(req: CrawlBatchRequest, url: str) -> CrawlRequest:
         "credential_profile": req.credential_profile,
         "session_profile": req.session_profile,
         "browser_fallback": req.browser_fallback,
+        "resolver_options": req.resolver_options,
         "pagination": req.pagination,
         "cookies": req.cookies,
         "dom_selectors": req.dom_selectors,
@@ -753,6 +785,7 @@ def _discover_item_request(req: CrawlDiscoverRequest, media_type: str, url: str)
         "credential_profile": req.credential_profile,
         "session_profile": req.session_profile,
         "browser_fallback": req.browser_fallback,
+        "resolver_options": req.resolver_options,
         "pagination": req.pagination,
         "cookies": req.cookies,
         "dom_selectors": req.dom_selectors,
@@ -804,6 +837,7 @@ def _write_crawl_manifest(
     credential_profile: str | None = None,
     session_profile: str | None = None,
     browser_fallback: BrowserFallbackOptions | None = None,
+    resolver_options: ExternalResolverOptions | None = None,
     pagination: PaginationOptions | None = None,
     media_filters: MediaFilterOptions | None = None,
     source_governance: dict | None = None,
@@ -813,14 +847,15 @@ def _write_crawl_manifest(
         media_type=media_type,
         source_page_url=source_page_url,
         request_options=_build_manifest_request_options(
-            site_profile,
-            credential_profile,
-            session_profile,
-            browser_fallback,
-            pagination,
-            media_filters,
-            source_governance,
-            workspace_id,
+            site_profile=site_profile,
+            credential_profile=credential_profile,
+            session_profile=session_profile,
+            browser_fallback=browser_fallback,
+            resolver_options=resolver_options,
+            pagination=pagination,
+            media_filters=media_filters,
+            source_governance=source_governance,
+            workspace_id=workspace_id,
         ),
         assets=assets,
         diagnostics=diagnostics,
@@ -1262,6 +1297,7 @@ async def create_crawl_batch(req: CrawlBatchRequest, request: Request):
                 credential_profile=item_req.credential_profile,
                 session_profile=item_req.session_profile,
                 browser_fallback=item_req.browser_fallback,
+                resolver_options=item_req.resolver_options,
                 pagination=item_req.pagination,
                 cookies=item_req.cookies,
                 dom_selectors=item_req.dom_selectors,
@@ -1315,6 +1351,7 @@ async def crawl_preflight(req: CrawlPreflightRequest, request: Request):
             credential_profile=req.credential_profile,
             session_profile=req.session_profile,
             browser_fallback=req.browser_fallback,
+            resolver_options=req.resolver_options,
             pagination=req.pagination,
             cookies=req.cookies,
             dom_selectors=req.dom_selectors,
@@ -1381,6 +1418,7 @@ async def crawl_discover(req: CrawlDiscoverRequest, request: Request):
             credential_profile=req.credential_profile,
             session_profile=req.session_profile,
             browser_fallback=req.browser_fallback,
+            resolver_options=req.resolver_options,
             pagination=req.pagination,
             cookies=req.cookies,
             dom_selectors=req.dom_selectors,
@@ -1492,6 +1530,7 @@ def _execute_image_crawl(
         credential_profile=req.credential_profile,
         session_profile=req.session_profile,
         browser_fallback=req.browser_fallback,
+        resolver_options=req.resolver_options,
         pagination=req.pagination,
         cookies=req.cookies,
         dom_selectors=req.dom_selectors,
@@ -1545,6 +1584,7 @@ def _execute_image_crawl(
         credential_profile=req.credential_profile,
         session_profile=req.session_profile,
         browser_fallback=req.browser_fallback,
+        resolver_options=req.resolver_options,
         pagination=req.pagination,
         media_filters=req.media_filters,
         source_governance=source_governance,
@@ -1589,6 +1629,7 @@ def _execute_video_crawl(
         credential_profile=req.credential_profile,
         session_profile=req.session_profile,
         browser_fallback=req.browser_fallback,
+        resolver_options=req.resolver_options,
         pagination=req.pagination,
         cookies=req.cookies,
         dom_selectors=req.dom_selectors,
@@ -1683,6 +1724,7 @@ def _execute_video_crawl(
         credential_profile=req.credential_profile,
         session_profile=req.session_profile,
         browser_fallback=req.browser_fallback,
+        resolver_options=req.resolver_options,
         pagination=req.pagination,
         media_filters=req.media_filters,
         source_governance=source_governance,

@@ -18,13 +18,16 @@ PROFILE_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 class BrowserFallbackProfileOptions(BaseModel):
     enabled: Optional[bool] = None
+    prefer_browser: Optional[bool] = None
     timeout_ms: Optional[int] = None
     wait_until: Optional[str] = None
     scroll_steps: Optional[int] = None
     scroll_pause_ms: Optional[int] = None
     stealth_mode: Optional[bool] = None
     auto_interact: Optional[bool] = None
+    include_frames: Optional[bool] = None
     response_sniff_enabled: Optional[bool] = None
+    max_candidate_attempts: Optional[int] = None
     click_steps: Optional[int] = None
     click_selectors: Optional[list[str]] = None
 
@@ -42,6 +45,29 @@ class MediaFilterProfileOptions(BaseModel):
     extensions: Optional[list[str]] = None
 
 
+class QualityFilterProfileOptions(BaseModel):
+    enabled: Optional[bool] = None
+    mode: Optional[str] = None
+    min_width: Optional[int] = None
+    min_height: Optional[int] = None
+    max_aspect_ratio: Optional[float] = None
+    blur_threshold: Optional[float] = None
+    entropy_threshold: Optional[float] = None
+
+
+class NetworkProfileOptions(BaseModel):
+    max_redirects: Optional[int] = None
+    max_html_bytes: Optional[int] = None
+    max_image_bytes: Optional[int] = None
+    max_video_bytes: Optional[int] = None
+
+
+class ArchiveProfileOptions(BaseModel):
+    metadata_enabled: Optional[bool] = None
+    prefer_smallest_video: Optional[bool] = None
+    max_candidate_files: Optional[int] = None
+
+
 class CrawlerSiteProfileUpsertRequest(BaseModel):
     id: str
     label: str
@@ -53,6 +79,9 @@ class CrawlerSiteProfileUpsertRequest(BaseModel):
     pagination: Optional[PaginationProfileOptions] = None
     dom_selectors: Optional[list[str]] = None
     media_filters: Optional[MediaFilterProfileOptions] = None
+    quality_filter: Optional[QualityFilterProfileOptions] = None
+    network: Optional[NetworkProfileOptions] = None
+    archive: Optional[ArchiveProfileOptions] = None
 
 
 class CrawlerSiteProfileUpdateRequest(BaseModel):
@@ -140,6 +169,15 @@ def _build_profile_config(payload: CrawlerSiteProfileUpsertRequest) -> dict:
     media_filters = _model_to_dict(payload.media_filters)
     if media_filters:
         config["media_filters"] = media_filters
+    quality_filter = _model_to_dict(payload.quality_filter)
+    if quality_filter:
+        config["quality_filter"] = quality_filter
+    network = _model_to_dict(payload.network)
+    if network:
+        config["network"] = network
+    archive = _model_to_dict(payload.archive)
+    if archive:
+        config["archive"] = archive
     return config
 
 

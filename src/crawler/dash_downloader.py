@@ -8,7 +8,9 @@ from dataclasses import dataclass
 from urllib.parse import urljoin
 
 from src.config.config_manager import ConfigManager
+from src.crawler.media_request_context import apply_media_referer
 from src.crawler.request_credentials import apply_request_credentials
+from src.crawler.url_redaction import redact_text_for_logs
 from src.security.http_client import (
     SafeHttpClient,
     close_response,
@@ -32,8 +34,13 @@ class DASHDownloader:
     instead of pretending that a playable video was produced.
     """
 
-    def __init__(self, config_manager: ConfigManager):
+    def __init__(
+        self,
+        config_manager: ConfigManager,
+        source_page_url: str | None = None,
+    ):
         self.config = config_manager
+        self.source_page_url = source_page_url
         self.max_workers = int(self.config.get("crawler.dash.max_workers", 4))
         self.segment_timeout = float(
             self.config.get("crawler.dash.segment_timeout_seconds", 10.0)
@@ -94,7 +101,7 @@ class DASHDownloader:
         try:
             root = ET.fromstring(manifest)
         except ET.ParseError as exc:
-            self.last_error = f"Invalid DASH MPD XML: {exc}"
+            self.last_error = f"Invalid DASH MPD XML: {redact_text_for_logs(exc)}"
             return DASHSegmentPlan([], self.output_extension)
 
         if root.get("type", "static").lower() == "dynamic":
@@ -179,7 +186,7 @@ class DASHDownloader:
             close_response(response)
             return manifest
         except Exception as exc:
-            self.last_error = f"Failed to fetch DASH MPD: {exc}"
+            self.last_error = f"Failed to fetch DASH MPD: {redact_text_for_logs(exc)}"
             return ""
 
     def _download_segment(self, segment_url: str, index: int, temp_dir: str) -> bool:
@@ -211,7 +218,10 @@ class DASHDownloader:
                     return True
                 close_response(response)
             except Exception as exc:
-                self.last_error = f"Failed to download DASH segment: {exc}"
+                self.last_error = (
+                    "Failed to download DASH segment: "
+                    f"{redact_text_for_logs(exc)}"
+                )
             if attempt < self.max_retries - 1:
                 time.sleep(self.retry_delay * (2.0**attempt))
         return False
@@ -228,7 +238,10 @@ class DASHDownloader:
                 try:
                     success_flags[index] = bool(future.result())
                 except Exception as exc:
-                    self.last_error = f"DASH segment worker failed: {exc}"
+                    self.last_error = (
+                        "DASH segment worker failed: "
+                        f"{redact_text_for_logs(exc)}"
+                    )
                     success_flags[index] = False
         return all(success_flags)
 
@@ -243,7 +256,9 @@ class DASHDownloader:
                         target.write(part.read())
             return True
         except Exception as exc:
-            self.last_error = f"Failed to merge DASH output: {exc}"
+            self.last_error = (
+                f"Failed to merge DASH output: {redact_text_for_logs(exc)}"
+            )
             return False
 
     def _select_video_representation(self, root):
@@ -339,6 +354,12 @@ class DASHDownloader:
             headers["User-Agent"] = random.choice(self.ua_pool)
         if url:
             apply_request_credentials(self.config, url, headers)
+            apply_media_referer(
+                self.config,
+                headers,
+                self.source_page_url,
+                url,
+            )
         return headers
 
     def _get_proxy(self) -> dict | None:

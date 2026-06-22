@@ -70,6 +70,12 @@ function Set-CommonEnvironment {
     )
 
     $dataDir = Join-Path $DataRoot "data"
+    $denoPath = Join-Path $AppRoot ".runtime\deno\deno.exe"
+    if (-not (Test-Path -LiteralPath $denoPath -PathType Leaf)) {
+        throw "The bundled Deno runtime is missing. Reinstall the platform."
+    }
+    $denoRoot = Split-Path -Parent $denoPath
+    $env:PATH = (@($denoRoot, $env:PATH) -join ";")
     $paths = @{
         "API_KEYS_PATH" = Join-Path $DataRoot "api_keys.yaml"
         "SERVER_HOST" = "127.0.0.1"
@@ -92,6 +98,7 @@ function Set-CommonEnvironment {
         "DATABASE_SHARED_MEMORY_LOCK_FILE" = Join-Path $dataDir "locks\shared_memory.lock"
         "PRELABEL_LOCK_FILE" = Join-Path $dataDir "locks\prelabel.lock"
         "SHUJICAIJI_DESKTOP_MODE" = "1"
+        "SHUJICAIJI_DENO_PATH" = $denoPath
     }
 
     foreach ($entry in $paths.GetEnumerator()) {
@@ -162,6 +169,11 @@ function Start-ServerAndOpen {
     )
 
     $python = Ensure-PythonRuntime -AppRoot $AppRoot
+    [Environment]::SetEnvironmentVariable(
+        "RUNTIME_ENVIRONMENT_PYTHON_EXECUTABLE_PATH",
+        $python,
+        "Process"
+    )
     $serverUrl = "http://127.0.0.1:$env:SERVER_PORT"
     $pidFile = Join-Path $DataRoot "server.pid"
     $serverProcess = $null

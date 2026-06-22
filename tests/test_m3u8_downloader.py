@@ -1,7 +1,5 @@
 import os
 import shutil
-import pytest
-from unittest.mock import patch, MagicMock
 from src.crawler.m3u8_downloader import M3U8Downloader
 from src.config.config_manager import ConfigManager
 
@@ -18,7 +16,16 @@ class MockResponse:
         for i in range(0, size, chunk_size):
             yield self.content[i:i+chunk_size]
 
-def mock_requests_get(url, *args, **kwargs):
+    def close(self):
+        return None
+
+
+class FakeSafeHttpClient:
+    def get(self, url, **_kwargs):
+        return mock_safe_http_get(url)
+
+
+def mock_safe_http_get(url):
     if ".m3u8" in url:
         m3u8_content = """#EXTM3U
 #EXT-X-VERSION:3
@@ -35,8 +42,8 @@ segment2.ts
         return MockResponse(text="", content=b"PART_2_BINARY_DATA", status_code=200)
     return MockResponse(text="", content=b"", status_code=404)
 
-@patch("src.crawler.m3u8_downloader.requests.get", side_effect=mock_requests_get)
-def test_m3u8_downloader_success(mock_get, tmp_path):
+
+def test_m3u8_downloader_success(tmp_path):
     config = ConfigManager()
     config.set("crawler.m3u8.max_workers", 2)
     config.set("crawler.m3u8.ts_timeout_seconds", 2.0)
@@ -48,6 +55,7 @@ def test_m3u8_downloader_success(mock_get, tmp_path):
 
     try:
         downloader = M3U8Downloader(config)
+        downloader.http_client = FakeSafeHttpClient()
         test_url = "http://example.com/playlist.m3u8"
 
         output_path = downloader.download(test_url, save_dir)
@@ -66,3 +74,54 @@ def test_m3u8_downloader_success(mock_get, tmp_path):
         # 清理临时测试文件
         if os.path.exists(save_dir):
             shutil.rmtree(save_dir)
+
+
+def test_m3u8_parser_includes_fragmented_mp4_initialization_segment():
+    manifest = b"""#EXTM3U
+#EXT-X-VERSION:7
+#EXT-X-MAP:URI=\"init.mp4\"
+#EXTINF:2.0,
+segment-1.m4s
+#EXTINF:2.0,
+segment-2.m4s
+#EXT-X-ENDLIST
+"""
+
+    class FragmentedClient:
+        def get(self, _url, **_kwargs):
+            return MockResponse(
+                text=manifest.decode("utf-8"),
+                content=manifest,
+                status_code=200,
+            )
+
+    downloader = M3U8Downloader(ConfigManager())
+    downloader.http_client = FragmentedClient()
+
+    urls = downloader._parse_m3u8("https://cdn.example.test/audio/playlist.m3u8")
+
+    assert urls == [
+        "https://cdn.example.test/audio/init.mp4",
+        "https://cdn.example.test/audio/segment-1.m4s",
+        "https://cdn.example.test/audio/segment-2.m4s",
+    ]
+
+
+def test_m3u8_logs_do_not_expose_signed_query_parameters(tmp_path, capsys):
+    class DeniedClient:
+        def get(self, _url, **_kwargs):
+            return MockResponse(text="", content=b"", status_code=403)
+
+    downloader = M3U8Downloader(ConfigManager())
+    downloader.http_client = DeniedClient()
+    signed_url = (
+        "https://cdn.example.test/playlist.m3u8"
+        "?token=super-secret&signature=private-signature"
+    )
+
+    assert downloader.download(signed_url, str(tmp_path)) == ""
+
+    output = capsys.readouterr().out
+    assert "https://cdn.example.test/playlist.m3u8" in output
+    assert "super-secret" not in output
+    assert "private-signature" not in output

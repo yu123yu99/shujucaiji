@@ -36,6 +36,7 @@ celery:
   worker_start_command: python -m celery -A src.runtime.celery_app worker --loglevel=info
   worker_prefetch_multiplier: 1
 crawler:
+  send_media_referer: true
   allowed_image_extensions:
   - .jpg
   - .jpeg
@@ -77,12 +78,68 @@ crawler:
   robots_fail_closed: false
   robots_user_agent: '*'
   site_profile_auto_apply: true
+  site_profiles:
+  - id: xkcd_illustration
+    label: xkcd 插画与漫画
+    description: 放宽公开漫画线稿的质量过滤阈值。
+    domain: xkcd.com
+    enabled: true
+    quality_filter:
+      mode: illustration
+  - id: archive_public_video
+    label: Archive.org 公共视频
+    description: 优先通过公共 metadata 文件列表选择较小视频。
+    domain: archive.org
+    enabled: true
+    archive:
+      metadata_enabled: true
+      prefer_smallest_video: true
+      max_candidate_files: 3
+    network:
+      max_redirects: 8
+      max_html_bytes: 25165824
+      max_video_bytes: 268435456
+  - id: videojs_browser_media
+    label: Video.js 动态媒体
+    description: 使用浏览器渲染、frame 与网络资源嗅探。
+    domain: videojs.com
+    enabled: true
+    browser_fallback:
+      enabled: true
+      prefer_browser: true
+      include_frames: true
+      response_sniff_enabled: true
+      max_candidate_attempts: 16
+    network:
+      max_redirects: 8
+  - id: mdn_browser_media
+    label: MDN 媒体文档
+    description: 检查渲染 DOM、frame 与浏览器网络响应中的公开媒体。
+    domain: developer.mozilla.org
+    enabled: true
+    browser_fallback:
+      enabled: true
+      prefer_browser: true
+      include_frames: true
+      response_sniff_enabled: true
+      max_candidate_attempts: 16
+  - id: picryl_standard_browser
+    label: PICRYL 标准浏览器采集
+    description: 使用标准浏览器请求；服务端拒绝时保留合规诊断。
+    domain: picryl.com
+    enabled: true
+    browser_fallback:
+      enabled: true
+      prefer_browser: true
+      include_frames: true
+      response_sniff_enabled: true
+      max_candidate_attempts: 12
   security:
     allow_private_networks: false
     allowed_ports:
     - 80
     - 443
-    max_html_bytes: 4194304
+    max_html_bytes: 12582912
     max_image_bytes: 52428800
     max_redirects: 3
     max_video_bytes: 2147483648
@@ -100,16 +157,78 @@ crawler:
   video_download_chunk_size: 1048576
   browser_fallback:
     enabled: false
+    prefer_browser: false
+    include_frames: false
+    channel: msedge
+    executable_path: ''
     candidate_preview_limit: 8
+    capture_embedded_images: true
+    capture_session_cookies: true
+    max_embedded_image_bytes: 10485760
+    max_embedded_images: 16
+    max_sniff_body_bytes: 1048576
+    max_candidate_attempts: 12
     stealth_mode: true
     scroll_pause_ms: 250
     scroll_steps: 3
     timeout_ms: 15000
     wait_until: networkidle
+  external_resolver:
+    enabled: true
+    provider: yt_dlp
+    mode: auto
+    default_quality: balanced
+    default_max_height: 1080
+    allow_separate_av: true
+    max_format_candidates: 50
+    socket_timeout_seconds: 15
+    temp_subdir: resolver_parts
+    output_prefix: resolved_
+    output_extension: .mp4
+    allowed_header_names:
+    - User-Agent
+    - Referer
+    - Origin
+    - Accept
+    - Accept-Language
+    - Cookie
+    - Authorization
+    js_runtime: deno
+    deno_executable_path: ''
+    deno_path_environment_variable: SHUJICAIJI_DENO_PATH
+    no_update: true
+  ffmpeg:
+    executable_path: ''
+    merge_timeout_seconds: 300
+  media_validation:
+    preview_bytes: 512
+    rejected_content_types:
+    - text/html
+    - application/json
+    - text/plain
+    - application/xml
+  archive:
+    metadata_enabled: false
+    allowed_hosts:
+    - archive.org
+    details_path_prefix: /details/
+    metadata_url_template: https://archive.org/metadata/{identifier}
+    download_url_template: https://archive.org/download/{identifier}/{filename}
+    allowed_video_extensions:
+    - .mp4
+    - .ogv
+    - .webm
+    - .m4v
+    prefer_smallest_video: true
+    max_candidate_files: 3
   pagination:
     enabled: false
     max_pages: 3
     max_allowed_pages: 25
+  content_hash_dedup:
+    enabled: false
+    chunk_size_bytes: 1048576
+  content_hash_index_path: ''
   cookies: {}
   dom_filters:
     default:
@@ -117,11 +236,17 @@ crawler:
       video_selectors: []
   quality_filter:
     enabled: true
+    mode: standard
     min_width: 100
     min_height: 100
     max_aspect_ratio: 5.0
     blur_threshold: 50.0
     entropy_threshold: 2.0
+    modes:
+      illustration:
+        max_aspect_ratio: 12.0
+        blur_threshold: 0.0
+        entropy_threshold: 0.25
   asset_catalog:
     auto_register: true
     source_type: crawler

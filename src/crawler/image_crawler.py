@@ -13,7 +13,10 @@ from src.crawler.browser_probe_diagnostics import (
     browser_probe_unavailable,
     build_browser_probe_diagnostics,
 )
-from src.crawler.browser_renderer import BrowserRendererUnavailable, PlaywrightBrowserRenderer
+from src.crawler.browser_renderer import BrowserRendererError, PlaywrightBrowserRenderer
+from src.crawler.browser_embedded_media import EmbeddedImageStore
+from src.crawler.crawl_execution import execute_crawl_strategy
+from src.crawler.failure_diagnostics import CrawlFailureTracker, refine_crawl_outcome
 from src.crawler.media_url_extractor import (
     collect_attr_urls,
     collect_css_urls,
@@ -28,6 +31,7 @@ from src.crawler.robots_policy import RobotsComplianceChecker
 from src.crawler.provenance import build_crawl_asset, summarize_crawl_assets
 from src.crawler.pagination import PaginationNavigator
 from src.crawler.request_credentials import apply_request_credentials
+from src.crawler.media_request_context import apply_media_referer
 from src.security.http_client import SafeHttpClient, iter_content_limited, read_text_limited
 from src.processor.quality_filter import ImageQualityFilter
 
@@ -50,11 +54,16 @@ class GeneralImageCrawler(BaseCrawler):
         self.http_client = SafeHttpClient(self.config)
         self.robots_checker = RobotsComplianceChecker(self.config, self.http_client)
         self.browser_renderer = PlaywrightBrowserRenderer(self.config)
+        self.failure_tracker = CrawlFailureTracker()
         self.max_html_bytes = int(self.config.get("crawler.security.max_html_bytes"))
         self.max_image_bytes = int(self.config.get("crawler.security.max_image_bytes"))
         self._download_metadata_by_url = {}
         self.max_images_to_download = int(self.config.get("crawler.max_images_to_download", 50))
         self.quality_filter = ImageQualityFilter(self.config)
+        self.embedded_image_store = EmbeddedImageStore(
+            self.config,
+            quality_checker=self._check_image_quality,
+        )
         
         # 允许的图片扩展名，从全局配置动态读取，消除硬编码
         self.allowed_extensions = set(self.config.get("crawler.allowed_image_extensions", ['.jpg', '.jpeg', '.png', '.webp', '.bmp']))
@@ -108,13 +117,17 @@ class GeneralImageCrawler(BaseCrawler):
             for img_url in self._extract_image_urls(page_url, html_content):
                 if img_url in seen_media_urls:
                     continue
-                if len(seen_media_urls) >= self.max_images_to_download:
+                if len(saved_paths) >= self.max_images_to_download:
                     break
                 if seen_media_urls:
                     self._delay_with_jitter()
                 seen_media_urls.add(img_url)
                 
-                local_path = self._download_image(img_url, save_dir)
+                local_path = self._download_image(
+                    img_url,
+                    save_dir,
+                    source_page_url=page_url,
+                )
                 if local_path:
                     if local_path not in saved_paths:
                         saved_paths.append(local_path)
@@ -127,7 +140,7 @@ class GeneralImageCrawler(BaseCrawler):
                     )
                     asset.update(self._download_metadata_by_url.get(img_url, {}))
                     self._last_crawl_assets.append(asset)
-            if len(seen_media_urls) >= self.max_images_to_download:
+            if len(saved_paths) >= self.max_images_to_download:
                 break
                 
         self._last_pagination_diagnostics = navigator.diagnostics()
@@ -161,14 +174,68 @@ class GeneralImageCrawler(BaseCrawler):
                 self.config.get("crawler.browser_fallback.candidate_preview_limit", 8)
             ),
         )
+        embedded_images = rendered.get("embedded_images", []) or []
+        self._last_browser_diagnostics["embedded_image_count"] = len(
+            embedded_images
+        )
+        self._last_browser_diagnostics["sniffed_body_count"] = int(
+            rendered.get("sniffed_body_count") or 0
+        )
+        self._last_browser_diagnostics["skipped_oversize_body_count"] = int(
+            rendered.get("skipped_oversize_body_count") or 0
+        )
         candidates = candidate_set.combined_candidates()
 
         saved_paths = []
         self._last_crawl_assets = []
+        max_candidate_attempts = int(
+            self.config.get("crawler.browser_fallback.max_candidate_attempts")
+        )
+        for embedded_image in embedded_images:
+            if len(saved_paths) >= self.max_images_to_download:
+                break
+            if not isinstance(embedded_image, dict):
+                continue
+            saved = self.embedded_image_store.save(
+                str(embedded_image.get("data_url") or ""),
+                save_dir,
+                source_page_url=url,
+            )
+            if not saved.path:
+                if saved.reason_code == "quality_filtered":
+                    self.failure_tracker.record_quality_filtered(url)
+                elif saved.reason_code:
+                    self.failure_tracker.record(
+                        saved.reason_code,
+                        stage="browser_embedded_image",
+                        message="Embedded browser image could not be saved.",
+                        source_url=url,
+                    )
+                continue
+            if saved.path not in saved_paths:
+                saved_paths.append(saved.path)
+            self._last_crawl_assets.append(
+                build_crawl_asset(
+                    media_type="image",
+                    source_page_url=url,
+                    source_url=saved.source_url,
+                    local_path=saved.path,
+                    discovery_stage="browser_embedded",
+                )
+            )
         for index, image_url in enumerate(unique_preserving_order(candidates)):
+            if (
+                index >= max_candidate_attempts
+                or len(saved_paths) >= self.max_images_to_download
+            ):
+                break
             if index > 0:
                 self._delay_with_jitter()
-            local_path = self._download_image(image_url, save_dir)
+            local_path = self._download_image(
+                image_url,
+                save_dir,
+                source_page_url=url,
+            )
             if local_path:
                 if local_path not in saved_paths:
                     saved_paths.append(local_path)
@@ -184,8 +251,15 @@ class GeneralImageCrawler(BaseCrawler):
         return saved_paths
 
     def crawl_with_diagnostics(self, url: str, save_dir: str = None) -> dict:
+        self.failure_tracker.reset()
         robots_result = self.robots_checker.evaluate(url)
         if not robots_result.get("allowed"):
+            self.failure_tracker.record(
+                "robots_disallowed",
+                stage=robots_result.get("stage", "robots"),
+                message=robots_result.get("message") or "robots.txt disallows this path",
+                source_url=url,
+            )
             return {
                 "saved_paths": [],
                 "assets": [],
@@ -195,27 +269,65 @@ class GeneralImageCrawler(BaseCrawler):
                     "message": robots_result.get("message"),
                     "robots_allowed": False,
                     "robots_url": robots_result.get("robots_url"),
+                    **self.failure_tracker.build(status="blocked"),
                 },
             }
 
-        saved_paths = self.crawl(url, save_dir)
-        browser_fallback_used = False
-        browser_error = None
-        if not saved_paths and self._browser_fallback_enabled():
+        def static_attempt():
             try:
-                saved_paths = self._crawl_browser_candidates(url, save_dir)
-                browser_fallback_used = True
-            except BrowserRendererUnavailable as exc:
-                browser_error = str(exc)
-                self._last_browser_diagnostics = browser_probe_unavailable(browser_error)
+                return self.crawl(url, save_dir)
+            except Exception as exc:
+                self.failure_tracker.record_exception(
+                    exc,
+                    stage="request",
+                    source_url=url,
+                )
+                self._last_crawl_assets = []
+                self._last_pagination_diagnostics = {
+                    "pagination_enabled": False,
+                    "pages_visited": 0,
+                    "page_urls": [],
+                    "pagination_blocked_count": 0,
+                }
+                raise
+
+        execution = execute_crawl_strategy(
+            static_attempt=static_attempt,
+            browser_attempt=lambda: self._crawl_browser_candidates(url, save_dir),
+            browser_enabled=self._browser_fallback_enabled(),
+            prefer_browser=bool(
+                self.config.get("crawler.browser_fallback.prefer_browser", False)
+            ),
+            browser_error_type=BrowserRendererError,
+        )
+        saved_paths = execution.saved_paths
+        crawl_error = execution.static_error
+        browser_error = execution.browser_error
+        browser_fallback_used = execution.browser_attempted
+        if browser_error:
+            self.failure_tracker.record_message(
+                browser_error,
+                stage="browser",
+                source_url=url,
+            )
+            self._last_browser_diagnostics = browser_probe_unavailable(browser_error)
         if saved_paths:
             status = "success"
             message = f"Downloaded {len(saved_paths)} image asset(s)."
-            stage = "browser" if browser_fallback_used else "download"
+            stage = execution.successful_stage or "download"
         else:
-            status = "empty"
-            message = browser_error or "No downloadable image assets were found in the static page response."
-            stage = "browser" if browser_error else "extract"
+            if crawl_error:
+                status = "error"
+                message = (
+                    f"{crawl_error}; Browser fallback failed: {browser_error}"
+                    if browser_error
+                    else crawl_error
+                )
+                stage = "browser" if browser_error else "request"
+            else:
+                status = "empty"
+                message = browser_error or "No downloadable image assets were found in the static page response."
+                stage = "browser" if browser_error else "extract"
 
         assets = list(getattr(self, "_last_crawl_assets", []))
         browser_probe = getattr(
@@ -233,6 +345,16 @@ class GeneralImageCrawler(BaseCrawler):
                 "pagination_blocked_count": 0,
             },
         )
+        failure_diagnostics = self.failure_tracker.build(status=status)
+        refined_outcome = refine_crawl_outcome(
+            status=status,
+            stage=stage,
+            message=message,
+            failure_diagnostics=failure_diagnostics,
+        )
+        status = refined_outcome["status"]
+        stage = refined_outcome["stage"]
+        message = refined_outcome["message"]
         return {
             "saved_paths": saved_paths,
             "assets": assets,
@@ -250,6 +372,7 @@ class GeneralImageCrawler(BaseCrawler):
                 ),
                 **pagination_diagnostics,
                 **summarize_crawl_assets(assets),
+                **failure_diagnostics,
             },
         }
 
@@ -353,8 +476,19 @@ class GeneralImageCrawler(BaseCrawler):
                         )
                     finally:
                         response.close()
+                self.failure_tracker.record_http_status(
+                    response.status_code,
+                    stage="request",
+                    source_url=url,
+                )
+                response.close()
                 print(f"Failed to fetch {url}, status code: {response.status_code}")
             except requests.RequestException as e:
+                self.failure_tracker.record_exception(
+                    e,
+                    stage="request",
+                    source_url=url,
+                )
                 print(f"Attempt {attempt + 1} failed for {url}: {e}")
                 if attempt < self.max_retries - 1:
                     sleep_time = self.retry_initial_delay * (self.retry_backoff_factor ** attempt)
@@ -365,7 +499,13 @@ class GeneralImageCrawler(BaseCrawler):
 
     def _extract_image_urls(self, base_url: str, html: str) -> List[str]:
         nodes = self._get_dom_filtered_soup_nodes(base_url, html, "image")
-        img_urls = set()
+        img_urls = []
+        seen_img_urls = set()
+
+        def add_image_url(url):
+            if url and url not in seen_img_urls:
+                seen_img_urls.add(url)
+                img_urls.append(url)
 
         def process_img_node(img):
             src = img.get('src') or img.get('data-src') or img.get('data-original') or img.get('data-original-src')
@@ -373,15 +513,15 @@ class GeneralImageCrawler(BaseCrawler):
                 full_url = urljoin(base_url, src)
                 parsed = urlparse(full_url)
                 if parsed.scheme in ('http', 'https'):
-                    img_urls.add(full_url)
+                    add_image_url(full_url)
             for url in collect_attr_urls(base_url, img, ("data-lazy-src",)):
-                img_urls.add(url)
+                add_image_url(url)
             for url in collect_srcset_urls(
                 base_url,
                 img,
                 ("srcset", "data-srcset", "data-lazy-srcset"),
             ):
-                img_urls.add(url)
+                add_image_url(url)
 
         def process_background_node(element):
             for url in collect_css_urls(
@@ -395,24 +535,24 @@ class GeneralImageCrawler(BaseCrawler):
                     "data-lazy-background",
                 ),
             ):
-                img_urls.add(url)
+                add_image_url(url)
 
         def process_video_node(video):
             for url in collect_attr_urls(base_url, video, ("poster", "data-poster")):
-                img_urls.add(url)
+                add_image_url(url)
 
         def process_source_node(source):
             for url in collect_attr_urls(base_url, source, ("src", "data-src")):
-                img_urls.add(url)
+                add_image_url(url)
             for url in collect_srcset_urls(base_url, source, ("srcset", "data-srcset")):
-                img_urls.add(url)
+                add_image_url(url)
 
         def process_meta_node(meta):
             key = (meta.get("property") or meta.get("name") or "").lower()
             if key in {"og:image", "og:image:url", "og:image:secure_url", "twitter:image"}:
                 url = to_http_url(base_url, meta.get("content"))
                 if url:
-                    img_urls.add(url)
+                    add_image_url(url)
 
         def process_link_node(link):
             rel = link.get("rel") or []
@@ -420,7 +560,7 @@ class GeneralImageCrawler(BaseCrawler):
             if "image_src" in rel_values:
                 url = to_http_url(base_url, link.get("href"))
                 if url:
-                    img_urls.add(url)
+                    add_image_url(url)
 
         for node in nodes:
             if node.name == 'img':
@@ -450,19 +590,24 @@ class GeneralImageCrawler(BaseCrawler):
                 process_background_node(element)
 
         for url in collect_structured_media_urls(base_url, BeautifulSoup(html, 'html.parser'), "image"):
-            img_urls.add(url)
+            add_image_url(url)
         for script in BeautifulSoup(html, 'html.parser').find_all("script"):
             for url in collect_embedded_media_urls(
                 base_url,
                 script.string or script.get_text("", strip=True),
                 self.allowed_extensions,
             ):
-                img_urls.add(url)
+                add_image_url(url)
 
-        return unique_preserving_order(img_urls)
+        return img_urls
 
 
-    def _download_image(self, img_url: str, save_dir: str) -> str:
+    def _download_image(
+        self,
+        img_url: str,
+        save_dir: str,
+        source_page_url: str | None = None,
+    ) -> str:
         import random
         import numpy as np
         import cv2
@@ -513,6 +658,12 @@ class GeneralImageCrawler(BaseCrawler):
                 headers = self._get_random_headers()
                 self._inject_cookies_into_headers(img_url, headers)
                 apply_request_credentials(self.config, img_url, headers)
+                apply_media_referer(
+                    self.config,
+                    headers,
+                    source_page_url,
+                    img_url,
+                )
                 proxies = self._get_random_proxy()
                 
                 # 开启 stream=True 进行流式下载，支持部分读取熔断
@@ -582,6 +733,7 @@ class GeneralImageCrawler(BaseCrawler):
 
                     # 4. 前置数据质量初筛：尺寸、宽高比、模糊度、纯色图(信息熵)
                     if not self._check_image_quality(local_path):
+                        self.failure_tracker.record_quality_filtered(img_url)
                         response.close()
                         if os.path.exists(local_path):
                             os.remove(local_path)
@@ -590,7 +742,18 @@ class GeneralImageCrawler(BaseCrawler):
 
                     response.close()
                     return local_path
-            except (requests.RequestException, ValueError):
+                self.failure_tracker.record_http_status(
+                    response.status_code,
+                    stage="download",
+                    source_url=img_url,
+                )
+                response.close()
+            except (requests.RequestException, ValueError) as exc:
+                self.failure_tracker.record_exception(
+                    exc,
+                    stage="download",
+                    source_url=img_url,
+                )
                 if attempt < self.max_retries - 1:
                     sleep_time = self.retry_initial_delay * (self.retry_backoff_factor ** attempt)
                     sleep_time = sleep_time * (0.9 + 0.2 * random.random())

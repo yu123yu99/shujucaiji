@@ -7,7 +7,7 @@ SetCompressor /SOLID lzma
 !include "nsDialogs.nsh"
 
 !ifndef APP_VERSION
-!define APP_VERSION "1.0.4"
+!define APP_VERSION "1.1.0"
 !endif
 
 !ifndef STAGING_DIR

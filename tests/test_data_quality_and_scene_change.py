@@ -33,7 +33,11 @@ class TestDataQualityAndSceneChange(unittest.TestCase):
             "crawler.quality_filter.min_height": 100,
             "crawler.quality_filter.max_aspect_ratio": 5.0,
             "crawler.quality_filter.blur_threshold": 50.0,
-            "crawler.quality_filter.entropy_threshold": 2.0
+            "crawler.quality_filter.entropy_threshold": 2.0,
+            "crawler.quality_filter.mode": "standard",
+            "crawler.quality_filter.modes.illustration.max_aspect_ratio": 12.0,
+            "crawler.quality_filter.modes.illustration.blur_threshold": 0.0,
+            "crawler.quality_filter.modes.illustration.entropy_threshold": 0.25,
         }
         self.mock_config = MagicMock(spec=ConfigManager)
         self.mock_config.get.side_effect = lambda key, default=None: self.config_data.get(key, default)
@@ -85,6 +89,26 @@ class TestDataQualityAndSceneChange(unittest.TestCase):
         solid_path = os.path.join(self.test_dir.name, "solid.png")
         cv2.imwrite(solid_path, solid_img)
         self.assertFalse(crawler._check_image_quality(solid_path))
+
+    def test_illustration_quality_mode_allows_low_entropy_line_art(self):
+        line_art = np.ones((200, 200, 3), dtype=np.uint8) * 255
+        cv2.rectangle(line_art, (40, 40), (160, 160), (0, 0, 0), 3)
+        cv2.line(line_art, (50, 120), (150, 80), (0, 0, 0), 2)
+        line_art_path = os.path.join(self.test_dir.name, "line_art.png")
+        cv2.imwrite(line_art_path, line_art)
+
+        default_crawler = GeneralImageCrawler(self.mock_config)
+        self.assertFalse(default_crawler._check_image_quality(line_art_path))
+
+        illustration_config_data = dict(self.config_data)
+        illustration_config_data["crawler.quality_filter.mode"] = "illustration"
+        illustration_config = MagicMock(spec=ConfigManager)
+        illustration_config.get.side_effect = (
+            lambda key, default=None: illustration_config_data.get(key, default)
+        )
+
+        illustration_crawler = GeneralImageCrawler(illustration_config)
+        self.assertTrue(illustration_crawler._check_image_quality(line_art_path))
 
     @patch("cv2.VideoCapture")
     def test_scene_change_extraction(self, mock_vc):

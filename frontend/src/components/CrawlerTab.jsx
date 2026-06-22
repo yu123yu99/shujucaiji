@@ -8,6 +8,7 @@ import CrawlerJobList from './CrawlerJobList';
 import AssetGallery from './AssetGallery';
 import { useWorkflowTargetFocus } from '../hooks/useWorkflowTargetFocus';
 import { queryAnimationTargets } from '../utils/animationTargets';
+import { buildCrawlerResolverOptions } from '../utils/crawlerResolverOptions';
 import './CrawlerTab.css';
 
 function buildCrawlDiagnostics(response) {
@@ -84,6 +85,10 @@ export default function CrawlerTab({
   const [crawlBrowserScrollSteps, setCrawlBrowserScrollSteps] = useState(3);
   const [crawlBrowserAutoInteract, setCrawlBrowserAutoInteract] = useState(true);
   const [crawlBrowserSniffEnabled, setCrawlBrowserSniffEnabled] = useState(true);
+  const [crawlResolverEnabled, setCrawlResolverEnabled] = useState(true);
+  const [crawlResolverQuality, setCrawlResolverQuality] = useState('balanced');
+  const [crawlResolverMaxHeight, setCrawlResolverMaxHeight] = useState(1080);
+  const [crawlResolverAllowSeparateAv, setCrawlResolverAllowSeparateAv] = useState(true);
   const [crawlPaginationEnabled, setCrawlPaginationEnabled] = useState(false);
   const [crawlPaginationMaxPages, setCrawlPaginationMaxPages] = useState(3);
   const [crawlDomSelectorsText, setCrawlDomSelectorsText] = useState('');
@@ -270,6 +275,14 @@ export default function CrawlerTab({
       auto_interact: crawlBrowserAutoInteract,
       response_sniff_enabled: crawlBrowserSniffEnabled
     },
+    resolver_options: crawlMode === 'video'
+      ? buildCrawlerResolverOptions({
+        enabled: crawlResolverEnabled,
+        quality: crawlResolverQuality,
+        maxHeight: crawlResolverMaxHeight,
+        allowSeparateAv: crawlResolverAllowSeparateAv
+      })
+      : undefined,
     pagination: {
       enabled: crawlPaginationEnabled,
       max_pages: crawlPaginationMaxPages
@@ -295,6 +308,11 @@ export default function CrawlerTab({
     crawlMediaFilters,
     crawlPaginationEnabled,
     crawlPaginationMaxPages,
+    crawlResolverAllowSeparateAv,
+    crawlResolverEnabled,
+    crawlResolverMaxHeight,
+    crawlResolverQuality,
+    crawlMode,
     crawlSessionProfile,
     crawlSiteProfile,
     crawlTermsUrl,
@@ -485,6 +503,10 @@ export default function CrawlerTab({
       setCrawlBrowserScrollSteps(Number(options.browser_fallback?.scroll_steps || 3));
       setCrawlBrowserAutoInteract(options.browser_fallback?.auto_interact !== false);
       setCrawlBrowserSniffEnabled(options.browser_fallback?.response_sniff_enabled !== false);
+      setCrawlResolverEnabled(options.resolver_options?.mode !== 'off');
+      setCrawlResolverQuality(options.resolver_options?.quality || 'balanced');
+      setCrawlResolverMaxHeight(Number(options.resolver_options?.max_height || 1080));
+      setCrawlResolverAllowSeparateAv(options.resolver_options?.allow_separate_av !== false);
       setCrawlPaginationEnabled(!!options.pagination?.enabled);
       setCrawlPaginationMaxPages(Number(options.pagination?.max_pages || 3));
       setCrawlMediaFilters(options.media_filters || null);
@@ -1055,6 +1077,14 @@ export default function CrawlerTab({
                 setCrawlBrowserAutoInteract={setCrawlBrowserAutoInteract}
                 crawlBrowserSniffEnabled={crawlBrowserSniffEnabled}
                 setCrawlBrowserSniffEnabled={setCrawlBrowserSniffEnabled}
+                crawlResolverEnabled={crawlResolverEnabled}
+                setCrawlResolverEnabled={setCrawlResolverEnabled}
+                crawlResolverQuality={crawlResolverQuality}
+                setCrawlResolverQuality={setCrawlResolverQuality}
+                crawlResolverMaxHeight={crawlResolverMaxHeight}
+                setCrawlResolverMaxHeight={setCrawlResolverMaxHeight}
+                crawlResolverAllowSeparateAv={crawlResolverAllowSeparateAv}
+                setCrawlResolverAllowSeparateAv={setCrawlResolverAllowSeparateAv}
                 crawlPaginationEnabled={crawlPaginationEnabled}
                 setCrawlPaginationEnabled={setCrawlPaginationEnabled}
                 crawlPaginationMaxPages={crawlPaginationMaxPages}

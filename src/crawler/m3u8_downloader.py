@@ -1,6 +1,7 @@
 import os
 import uuid
 import hashlib
+import re
 import requests
 import time
 import shutil
@@ -8,7 +9,9 @@ import subprocess
 from urllib.parse import urljoin, urlparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from src.config.config_manager import ConfigManager
+from src.crawler.media_request_context import apply_media_referer
 from src.crawler.request_credentials import apply_request_credentials
+from src.crawler.url_redaction import redact_text_for_logs, redact_url_for_logs
 from src.security.http_client import SafeHttpClient, close_response, iter_content_limited, read_text_limited
 
 class M3U8Downloader:
@@ -17,8 +20,13 @@ class M3U8Downloader:
     支持嵌套 M3U8 递归解析、多线程并发异步下载、指数退避重试、以及自适应二进制/FFmpeg 降级拼装合并。
     所有参数（如并发数、超时、FFmpeg 路径等）均从全局 config.yaml 读取，严禁硬编码。
     """
-    def __init__(self, config_manager: ConfigManager):
+    def __init__(
+        self,
+        config_manager: ConfigManager,
+        source_page_url: str | None = None,
+    ):
         self.config = config_manager
+        self.source_page_url = source_page_url
 
         # M3U8 专用配置读取
         self.max_workers = int(self.config.get("crawler.m3u8.max_workers", 4))
@@ -43,6 +51,12 @@ class M3U8Downloader:
             headers["User-Agent"] = random.choice(self.ua_pool)
         if url:
             apply_request_credentials(self.config, url, headers)
+            apply_media_referer(
+                self.config,
+                headers,
+                self.source_page_url,
+                url,
+            )
         return headers
 
     def _get_proxy(self) -> dict:
@@ -62,7 +76,10 @@ class M3U8Downloader:
         # 1. 递归解析并获取真实的 TS 链接列表
         ts_urls = self._parse_m3u8(m3u8_url)
         if not ts_urls:
-            print(f"[M3U8Downloader] 错误: 解析 {m3u8_url} 失败，未发现有效分片。")
+            print(
+                "[M3U8Downloader] 错误: 解析 "
+                f"{redact_url_for_logs(m3u8_url)} 失败，未发现有效分片。"
+            )
             return ""
 
         print(f"[M3U8Downloader] 成功解析，发现 {len(ts_urls)} 个 TS 视频分片，并发并发线程数: {self.max_workers}")
@@ -135,17 +152,28 @@ class M3U8Downloader:
                     break
 
             if sub_playlist:
-                print(f"[M3U8Downloader] 检测到多码率 Master Playlist，递归向下抓取子流: {sub_playlist}")
+                print(
+                    "[M3U8Downloader] 检测到多码率 Master Playlist，"
+                    f"递归向下抓取子流: {redact_url_for_logs(sub_playlist)}"
+                )
                 return self._parse_m3u8(sub_playlist)
 
-            # 解析真正的 TS 分片地址
+            # 解析真正的媒体分片地址；fMP4 播放列表必须先写入 EXT-X-MAP 初始化分片。
             ts_urls = []
             for line in lines:
-                if not line.startswith("#"):
+                if line.startswith("#EXT-X-MAP:"):
+                    match = re.search(r'URI=(?:"([^"]+)"|([^,]+))', line)
+                    map_uri = (match.group(1) or match.group(2)).strip() if match else ""
+                    if map_uri:
+                        ts_urls.append(urljoin(url, map_uri))
+                elif not line.startswith("#"):
                     ts_urls.append(urljoin(url, line))
             return ts_urls
         except Exception as e:
-            print(f"[M3U8Downloader] 获取 m3u8 发生异常: {e}")
+            print(
+                "[M3U8Downloader] 获取 m3u8 发生异常: "
+                f"{redact_text_for_logs(e)}"
+            )
             return []
 
     def _download_segment(self, segment_url: str, index: int, temp_dir: str) -> bool:
@@ -206,7 +234,10 @@ class M3U8Downloader:
                     ok = future.result()
                     success_flags[index] = ok
                 except Exception as exc:
-                    print(f"[M3U8Downloader] 切片 {index} 下载抛出未捕获异常: {exc}")
+                    print(
+                        f"[M3U8Downloader] 切片 {index} 下载抛出未捕获异常: "
+                        f"{redact_text_for_logs(exc)}"
+                    )
                     success_flags[index] = False
 
         return all(success_flags)
@@ -254,7 +285,10 @@ class M3U8Downloader:
                 else:
                     print(f"[M3U8Downloader] FFmpeg 拼接失败，错误代码 {proc.returncode}，退避至纯二进制合并。")
             except Exception as ffmpeg_err:
-                print(f"[M3U8Downloader] 调用 FFmpeg 异常: {ffmpeg_err}，退避至纯二进制合并。")
+                print(
+                    "[M3U8Downloader] 调用 FFmpeg 异常: "
+                    f"{redact_text_for_logs(ffmpeg_err)}，退避至纯二进制合并。"
+                )
 
         # 2. 降级：纯二进制无损拼接（极速且绝对无外部依赖）
         try:
@@ -267,5 +301,8 @@ class M3U8Downloader:
                         target_file.write(pf.read())
             return True
         except Exception as binary_err:
-            print(f"[M3U8Downloader] 纯二进制无损合并异常: {binary_err}")
+            print(
+                "[M3U8Downloader] 纯二进制无损合并异常: "
+                f"{redact_text_for_logs(binary_err)}"
+            )
             return False

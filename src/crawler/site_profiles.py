@@ -18,6 +18,9 @@ PUBLIC_PROFILE_CONFIG_FIELDS = (
     "pagination",
     "dom_selectors",
     "media_filters",
+    "network",
+    "quality_filter",
+    "archive",
     "source_page_url",
     "preflight_summary",
 )
@@ -162,13 +165,16 @@ def build_site_profile_overrides(profile: dict[str, Any]) -> dict[str, Any]:
     if isinstance(browser_fallback, dict):
         fb_field_to_config_key = {
             "enabled": "crawler.browser_fallback.enabled",
+            "prefer_browser": "crawler.browser_fallback.prefer_browser",
             "timeout_ms": "crawler.browser_fallback.timeout_ms",
             "wait_until": "crawler.browser_fallback.wait_until",
             "scroll_steps": "crawler.browser_fallback.scroll_steps",
             "scroll_pause_ms": "crawler.browser_fallback.scroll_pause_ms",
             "stealth_mode": "crawler.browser_fallback.stealth_mode",
             "auto_interact": "crawler.browser_fallback.auto_interact",
+            "include_frames": "crawler.browser_fallback.include_frames",
             "response_sniff_enabled": "crawler.browser_fallback.response_sniff_enabled",
+            "max_candidate_attempts": "crawler.browser_fallback.max_candidate_attempts",
             "click_steps": "crawler.browser_fallback.click_steps",
             "click_selectors": "crawler.browser_fallback.click_selectors",
         }
@@ -192,5 +198,43 @@ def build_site_profile_overrides(profile: dict[str, Any]) -> dict[str, Any]:
         overrides["crawler.request_dom_selectors"] = profile.get("dom_selectors") or []
     if "media_filters" in profile:
         overrides["crawler.request_media_filters"] = profile.get("media_filters") or []
+
+    network = profile.get("network")
+    if isinstance(network, dict):
+        network_field_to_config_key = {
+            "max_redirects": "crawler.security.max_redirects",
+            "max_html_bytes": "crawler.security.max_html_bytes",
+            "max_image_bytes": "crawler.security.max_image_bytes",
+            "max_video_bytes": "crawler.security.max_video_bytes",
+        }
+        for field_name, config_key in network_field_to_config_key.items():
+            if field_name in network:
+                overrides[config_key] = network[field_name]
+
+    quality_filter = profile.get("quality_filter")
+    if isinstance(quality_filter, dict):
+        quality_field_to_config_key = {
+            "enabled": "crawler.quality_filter.enabled",
+            "mode": "crawler.quality_filter.mode",
+            "min_width": "crawler.quality_filter.min_width",
+            "min_height": "crawler.quality_filter.min_height",
+            "max_aspect_ratio": "crawler.quality_filter.max_aspect_ratio",
+            "blur_threshold": "crawler.quality_filter.blur_threshold",
+            "entropy_threshold": "crawler.quality_filter.entropy_threshold",
+        }
+        for field_name, config_key in quality_field_to_config_key.items():
+            if field_name in quality_filter:
+                overrides[config_key] = quality_filter[field_name]
+
+    archive = profile.get("archive")
+    if isinstance(archive, dict):
+        archive_field_to_config_key = {
+            "metadata_enabled": "crawler.archive.metadata_enabled",
+            "prefer_smallest_video": "crawler.archive.prefer_smallest_video",
+            "max_candidate_files": "crawler.archive.max_candidate_files",
+        }
+        for field_name, config_key in archive_field_to_config_key.items():
+            if field_name in archive:
+                overrides[config_key] = archive[field_name]
 
     return overrides

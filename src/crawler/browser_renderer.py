@@ -20,7 +20,15 @@ def _as_bool(value, default: bool) -> bool:
     return bool(value)
 
 
-class BrowserRendererUnavailable(RuntimeError):
+class BrowserRendererError(RuntimeError):
+    pass
+
+
+class BrowserRendererUnavailable(BrowserRendererError):
+    pass
+
+
+class BrowserRendererFailed(BrowserRendererError):
     pass
 
 
@@ -49,9 +57,136 @@ def _media_type_from_content_type(content_type: str) -> str | None:
 class PlaywrightBrowserRenderer:
     def __init__(self, config):
         self.config = config
+        self._ephemeral_cookies: list[dict] = []
 
     def is_enabled(self) -> bool:
         return _as_bool(self.config.get("crawler.browser_fallback.enabled"), False)
+
+    def ephemeral_cookies(self) -> list[dict]:
+        return [dict(cookie) for cookie in self._ephemeral_cookies]
+
+    def _capture_ephemeral_cookies(self, context, url: str) -> None:
+        if not _as_bool(
+            self.config.get("crawler.browser_fallback.capture_session_cookies"),
+            True,
+        ):
+            self._ephemeral_cookies = []
+            return
+        cookie_reader = getattr(context, "cookies", None)
+        if not callable(cookie_reader):
+            self._ephemeral_cookies = []
+            return
+        try:
+            self._ephemeral_cookies = [
+                dict(cookie) for cookie in (cookie_reader([url]) or [])
+                if isinstance(cookie, dict)
+            ]
+        except Exception:
+            self._ephemeral_cookies = []
+
+    @staticmethod
+    def _bounded_response_text(response, max_bytes: int) -> tuple[str | None, bool]:
+        raw_content_length = response.headers.get("content-length")
+        if raw_content_length:
+            try:
+                if int(raw_content_length) > max_bytes:
+                    return None, True
+            except (TypeError, ValueError):
+                pass
+        text_content = response.text()
+        if len(text_content.encode("utf-8")) > max_bytes:
+            return None, True
+        return text_content, False
+
+    def _capture_embedded_images(self, page) -> list[dict[str, str]]:
+        if not _as_bool(
+            self.config.get("crawler.browser_fallback.capture_embedded_images"),
+            True,
+        ):
+            return []
+        max_bytes = int(
+            self.config.get(
+                "crawler.browser_fallback.max_embedded_image_bytes",
+                10485760,
+            )
+        )
+        max_items = int(
+            self.config.get("crawler.browser_fallback.max_embedded_images", 16)
+        )
+        try:
+            captured = page.evaluate(
+                """async ({ maxBytes, maxItems }) => {
+                    const sources = Array.from(document.images)
+                        .map((image) => image.currentSrc || image.src || '')
+                        .filter((source) => source.startsWith('data:image/') || source.startsWith('blob:'));
+                    const results = [];
+                    for (const source of sources) {
+                        if (results.length >= maxItems) break;
+                        if (source.startsWith('data:image/')) {
+                            if (source.length <= (maxBytes * 2) + 512) {
+                                results.push({ source_url: source.slice(0, 128), data_url: source });
+                            }
+                            continue;
+                        }
+                        try {
+                            const response = await fetch(source);
+                            const blob = await response.blob();
+                            if (!blob.type.startsWith('image/') || blob.size > maxBytes) continue;
+                            const dataUrl = await new Promise((resolve, reject) => {
+                                const reader = new FileReader();
+                                reader.onload = () => resolve(reader.result);
+                                reader.onerror = reject;
+                                reader.readAsDataURL(blob);
+                            });
+                            if (typeof dataUrl === 'string' && dataUrl.length <= (maxBytes * 2) + 512) {
+                                results.push({ source_url: source, data_url: dataUrl });
+                            }
+                        } catch (_) {}
+                    }
+                    return results;
+                }""",
+                {"maxBytes": max_bytes, "maxItems": max_items},
+            )
+        except Exception:
+            return []
+
+        results = []
+        max_encoded_length = (max_bytes * 2) + 512
+        for item in captured or []:
+            if len(results) >= max_items or not isinstance(item, dict):
+                break
+            data_url = str(item.get("data_url") or "")
+            if not data_url.startswith("data:image/"):
+                continue
+            if len(data_url) > max_encoded_length:
+                continue
+            results.append(
+                {
+                    "source_url": str(item.get("source_url") or "embedded"),
+                    "data_url": data_url,
+                }
+            )
+        return results
+
+    def _merge_frame_html(self, page, main_html: str) -> str:
+        if not _as_bool(
+            self.config.get("crawler.browser_fallback.include_frames"),
+            False,
+        ):
+            return main_html
+
+        fragments = [main_html]
+        main_frame = getattr(page, "main_frame", None)
+        for frame in getattr(page, "frames", []) or []:
+            if frame is main_frame:
+                continue
+            try:
+                frame_html = frame.content()
+            except Exception:
+                continue
+            if frame_html:
+                fragments.append(frame_html)
+        return "\n".join(fragments)
 
     def _inject_playwright_cookies(self, context, url: str):
         playwright_cookies = playwright_cookie_objects(self.config, url)
@@ -152,6 +287,7 @@ class PlaywrightBrowserRenderer:
     def render(self, url: str) -> dict:
         if not self.is_enabled():
             raise BrowserRendererUnavailable("Browser fallback is disabled by configuration.")
+        self._ephemeral_cookies = []
 
         try:
             from playwright.sync_api import sync_playwright
@@ -163,12 +299,7 @@ class PlaywrightBrowserRenderer:
         scroll_steps = int(self.config.get("crawler.browser_fallback.scroll_steps", 3))
         scroll_pause_ms = int(self.config.get("crawler.browser_fallback.scroll_pause_ms", 250))
         user_agent = (self.config.get("crawler.headers", {}) or {}).get("User-Agent")
-        launch_args = [
-            "--disable-dev-shm-usage",
-            "--no-sandbox",
-            "--disable-blink-features=AutomationControlled",
-            "--excludeSwitches=enable-automation"
-        ]
+        launch_options = self._build_launch_options()
 
         # 智能真机交互与拦截嗅探参数，从全局配置动态读取
         auto_interact = _as_bool(self.config.get("crawler.browser_fallback.auto_interact"), True)
@@ -176,6 +307,9 @@ class PlaywrightBrowserRenderer:
         click_selectors = self.config.get("crawler.browser_fallback.click_selectors", [])
         response_sniff_enabled = _as_bool(self.config.get("crawler.browser_fallback.response_sniff_enabled"), True)
         sniff_mime_types = self.config.get("crawler.browser_fallback.sniff_mime_types", ["application/json", "text/plain", "application/javascript"])
+        max_sniff_body_bytes = int(
+            self.config.get("crawler.browser_fallback.max_sniff_body_bytes", 1048576)
+        )
 
         url_pattern = re.compile(r'https?://[^\s"\',;<>\\{}|\[\]\^`]+')
         media_extensions = _media_extensions(self.config)
@@ -184,8 +318,11 @@ class PlaywrightBrowserRenderer:
         media_urls = {"image": [], "video": []}
         unique_resources = set()
         unique_media = {"image": set(), "video": set()}
+        sniffed_body_count = 0
+        skipped_oversize_body_count = 0
 
         def handle_response(response):
+            nonlocal sniffed_body_count, skipped_oversize_body_count
             try:
                 resp_url = response.url
                 if resp_url not in unique_resources:
@@ -200,8 +337,15 @@ class PlaywrightBrowserRenderer:
                         unique_media[media_type].add(resp_url)
                         media_urls[media_type].append(resp_url)
                     if any(mime in content_type for mime in sniff_mime_types):
-                        text_content = response.text()
+                        text_content, was_oversize = self._bounded_response_text(
+                            response,
+                            max_sniff_body_bytes,
+                        )
+                        if was_oversize:
+                            skipped_oversize_body_count += 1
+                            return
                         if text_content:
+                            sniffed_body_count += 1
                             for link in url_pattern.findall(text_content):
                                 cleaned = link.strip().rstrip(".)},]\\'\"")
                                 if cleaned not in unique_resources:
@@ -262,31 +406,61 @@ class PlaywrightBrowserRenderer:
                     except Exception:
                         time.sleep(max(0, scroll_pause_ms) / 1000)
 
-        with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(headless=True, args=launch_args)
-            try:
-                context_kwargs = self._build_context_options(url, user_agent)
-                context = browser.new_context(**context_kwargs)
-                self._inject_playwright_cookies(context, url)
-                page = context.new_page()
-                self._install_scoped_request_headers(page)
-                self._apply_stealth(page)
+        try:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(**launch_options)
+                try:
+                    context_kwargs = self._build_context_options(url, user_agent)
+                    context = browser.new_context(**context_kwargs)
+                    self._inject_playwright_cookies(context, url)
+                    page = context.new_page()
+                    self._install_scoped_request_headers(page)
+                    self._apply_stealth(page)
 
-                page.on("response", handle_response)
-                page.goto(url, wait_until=wait_until, timeout=timeout_ms)
+                    page.on("response", handle_response)
+                    page.goto(url, wait_until=wait_until, timeout=timeout_ms)
 
-                for _ in range(max(0, scroll_steps)):
-                    page.evaluate("window.scrollBy(0, Math.max(document.body.scrollHeight, window.innerHeight))")
-                    time.sleep(max(0, scroll_pause_ms) / 1000)
-                    run_interactions(page)
+                    for _ in range(max(0, scroll_steps)):
+                        page.evaluate("window.scrollBy(0, Math.max(document.body.scrollHeight, window.innerHeight))")
+                        time.sleep(max(0, scroll_pause_ms) / 1000)
+                        run_interactions(page)
 
-                html = page.content()
-                context.close()
-            finally:
-                browser.close()
+                    html = self._merge_frame_html(page, page.content())
+                    embedded_images = self._capture_embedded_images(page)
+                    self._capture_ephemeral_cookies(context, url)
+                    context.close()
+                finally:
+                    browser.close()
+        except BrowserRendererError:
+            raise
+        except Exception as exc:
+            raise BrowserRendererFailed(str(exc)) from exc
 
         return {
             "html": html,
             "resource_urls": resource_urls,
             "media_urls": media_urls,
+            "embedded_images": embedded_images,
+            "sniffed_body_count": sniffed_body_count,
+            "skipped_oversize_body_count": skipped_oversize_body_count,
         }
+
+    def _build_launch_options(self) -> dict:
+        options = {
+            "headless": True,
+            "args": [
+                "--disable-dev-shm-usage",
+                "--no-sandbox",
+                "--disable-blink-features=AutomationControlled",
+                "--excludeSwitches=enable-automation",
+            ],
+        }
+        executable_path = self.config.get(
+            "crawler.browser_fallback.executable_path"
+        )
+        channel = self.config.get("crawler.browser_fallback.channel")
+        if executable_path:
+            options["executable_path"] = executable_path
+        elif channel:
+            options["channel"] = channel
+        return options

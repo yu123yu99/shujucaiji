@@ -1,3 +1,6 @@
+import { buildCrawlerFailureSummary } from '../utils/crawlerDiagnostics';
+import { buildCrawlerResolverSummary } from '../utils/crawlerResolverOptions';
+
 const STATUS_LABELS = {
   success: '已完成',
   empty: '未发现媒体',
@@ -10,6 +13,8 @@ const STAGE_LABELS = {
   fetch: '网页请求',
   extract: '媒体提取',
   browser: '浏览器渲染',
+  metadata: '公共元数据',
+  quality_filter: '质量过滤',
   download: '下载入库',
   source_governance: '来源授权检查'
 };
@@ -61,7 +66,7 @@ function formatRobotsStatus(robotsAllowed) {
 }
 
 function formatBrowserFallback(browserFallbackUsed) {
-  return browserFallbackUsed ? '已启用兜底' : '未使用';
+  return browserFallbackUsed ? '已使用浏览器' : '未使用';
 }
 
 function formatSourceGovernance(sourceGovernance) {
@@ -109,6 +114,9 @@ export default function CrawlerDiagnosticsPanel({ diagnostics }) {
     : [];
   const appliedSiteProfile = diagnostics.applied_site_profile;
   const assetCatalog = diagnostics.asset_catalog;
+  const failureSummary = buildCrawlerFailureSummary(diagnostics);
+  const archiveMetadata = diagnostics.archive_metadata;
+  const resolverSummary = buildCrawlerResolverSummary(diagnostics);
 
   return (
     <section className={`crawler-diagnostics-panel ${statusClass}`} aria-live="polite">
@@ -123,6 +131,22 @@ export default function CrawlerDiagnosticsPanel({ diagnostics }) {
       <p className="crawler-diagnostics-message">
         {diagnostics.message || '后端未返回详细说明。'}
       </p>
+
+      {failureSummary && (
+        <div className="crawler-failure-guidance" data-reason-code={failureSummary.code}>
+          <div>
+            <span>主要原因</span>
+            <strong>{failureSummary.label}</strong>
+          </div>
+          {failureSummary.nextAction && <p>{failureSummary.nextAction}</p>}
+          <dl>
+            <dt>失败事件</dt>
+            <dd>{failureSummary.eventCount}</dd>
+            <dt>质量过滤</dt>
+            <dd>{failureSummary.qualityFilteredCount}</dd>
+          </dl>
+        </div>
+      )}
 
       {appliedSiteProfile && (
         <div className="crawler-applied-profile">
@@ -187,6 +211,41 @@ export default function CrawlerDiagnosticsPanel({ diagnostics }) {
             <dd>{toFiniteNumber(assetCatalog.linked_count)} 项</dd>
             <dt>工作空间</dt>
             <dd>{assetCatalog.workspace_id || '统一资产池'}</dd>
+          </dl>
+        </div>
+      )}
+
+      {archiveMetadata?.attempted && (
+        <div className="crawler-archive-metadata">
+          <div>
+            <span>公共媒体文件表</span>
+            <strong>{toFiniteNumber(archiveMetadata.candidate_count)} 个候选</strong>
+          </div>
+          <dl>
+            <dt>超限文件</dt>
+            <dd>{toFiniteNumber(archiveMetadata.skipped_oversize_count)}</dd>
+            <dt>解析状态</dt>
+            <dd>{archiveMetadata.error ? '未完成' : '已完成'}</dd>
+          </dl>
+          {archiveMetadata.error && (
+            <p className="crawler-diagnostics-note">{archiveMetadata.error}</p>
+          )}
+        </div>
+      )}
+
+      {resolverSummary && (
+        <div className="crawler-resolver-diagnostics">
+          <div className="crawler-resolver-diagnostics-header">
+            <span>自动视频解析</span>
+            <strong>{resolverSummary.provider}</strong>
+          </div>
+          <dl>
+            <dt>传输协议</dt>
+            <dd>{resolverSummary.protocol}</dd>
+            <dt>选择格式</dt>
+            <dd>{resolverSummary.format}</dd>
+            <dt>音视频合并</dt>
+            <dd>{resolverSummary.ffmpegUsed ? '已使用 FFmpeg' : '无需合并'}</dd>
           </dl>
         </div>
       )}

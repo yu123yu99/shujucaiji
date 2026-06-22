@@ -56,6 +56,14 @@ export default function CrawlerForm({
   setCrawlBrowserAutoInteract = () => {},
   crawlBrowserSniffEnabled = true,
   setCrawlBrowserSniffEnabled = () => {},
+  crawlResolverEnabled = true,
+  setCrawlResolverEnabled = () => {},
+  crawlResolverQuality = 'balanced',
+  setCrawlResolverQuality = () => {},
+  crawlResolverMaxHeight = 1080,
+  setCrawlResolverMaxHeight = () => {},
+  crawlResolverAllowSeparateAv = true,
+  setCrawlResolverAllowSeparateAv = () => {},
   crawlPaginationEnabled = false,
   setCrawlPaginationEnabled = () => {},
   crawlPaginationMaxPages = 3,
@@ -1216,6 +1224,69 @@ export default function CrawlerForm({
         </div>
 
         <div className="crawler-advanced-crawl-card">
+          {crawlMode === 'video' && (
+            <div className="crawler-resolver-panel">
+              <div className="crawler-resolver-header">
+                <div>
+                  <span className="crawler-advanced-kicker">视频兼容</span>
+                  <strong>自动解析兜底</strong>
+                </div>
+                <label className="crawler-advanced-toggle">
+                  <input
+                    type="checkbox"
+                    checked={crawlResolverEnabled}
+                    onChange={(event) => setCrawlResolverEnabled(event.target.checked)}
+                    disabled={loading}
+                  />
+                  <span>{crawlResolverEnabled ? '已启用' : '已关闭'}</span>
+                </label>
+              </div>
+              <p className="crawler-desc-sm">
+                常规采集未发现公开视频时再自动尝试，不绕过登录、DRM、验证码或付费限制。
+              </p>
+              {crawlResolverEnabled && (
+                <div className="crawler-resolver-grid">
+                  <label>
+                    <span>质量档位</span>
+                    <select
+                      className="crawler-select-field"
+                      value={crawlResolverQuality}
+                      onChange={(event) => setCrawlResolverQuality(event.target.value)}
+                      disabled={loading}
+                    >
+                      <option value="balanced">均衡（推荐）</option>
+                      <option value="best">较高质量</option>
+                      <option value="compact">节省空间</option>
+                    </select>
+                  </label>
+                  <label>
+                    <span>最高分辨率</span>
+                    <select
+                      className="crawler-select-field"
+                      value={crawlResolverMaxHeight}
+                      onChange={(event) => setCrawlResolverMaxHeight(Number(event.target.value))}
+                      disabled={loading}
+                    >
+                      <option value={480}>480p</option>
+                      <option value={720}>720p</option>
+                      <option value={1080}>1080p</option>
+                      <option value={1440}>1440p</option>
+                      <option value={2160}>2160p</option>
+                    </select>
+                  </label>
+                  <label className="crawler-resolver-separate-av">
+                    <input
+                      type="checkbox"
+                      checked={crawlResolverAllowSeparateAv}
+                      onChange={(event) => setCrawlResolverAllowSeparateAv(event.target.checked)}
+                      disabled={loading}
+                    />
+                    <span>允许合并分离的音频与视频</span>
+                  </label>
+                </div>
+              )}
+            </div>
+          )}
           <div className="crawler-advanced-crawl-header">
             <div>
               <span className="crawler-advanced-kicker">高级采集</span>

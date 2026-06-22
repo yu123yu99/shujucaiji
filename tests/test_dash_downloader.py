@@ -119,7 +119,8 @@ def test_video_crawler_downloads_basic_dash_manifest(tmp_path, monkeypatch):
     manifest_url = "https://cdn.example.test/dash/manifest.mpd"
 
     class FakeDASHDownloader:
-        def __init__(self, _config):
+        def __init__(self, _config, source_page_url=None):
+            assert source_page_url is None
             self.last_error = ""
 
         def download(self, url, save_dir):

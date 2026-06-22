@@ -48,6 +48,8 @@ def test_windows_desktop_launcher_uses_bundled_python_runtime_without_first_laun
     assert "pip install" not in source
     assert "python.org" not in source.lower()
     assert "| Out-Host" in launcher
+    assert "SHUJICAIJI_DENO_PATH" in launcher
+    assert r".runtime\deno\deno.exe" in launcher
 
 
 def test_windows_desktop_includes_tray_start_stop_controller():
@@ -187,6 +189,30 @@ def test_windows_installer_build_script_bundles_offline_runtime_and_icon():
     assert "pip install" not in source
 
 
+def test_windows_installer_bundles_pinned_media_resolver_runtime_with_hash_manifest():
+    requirements = _read("requirements.txt")
+    build_script = _read("packaging/windows/build_installer.ps1")
+    installer = _read("packaging/windows/installer.nsi")
+    notices = _read("THIRD_PARTY_NOTICES.md")
+
+    assert "yt-dlp[default,curl-cffi]==2026.6.9" in requirements
+    assert "yt-dlp-ejs==0.8.0" in requirements
+    assert "imageio-ffmpeg==0.6.0" in requirements
+    assert '$fallbackVersion = "1.1.0"' in build_script
+    assert '!define APP_VERSION "1.1.0"' in installer
+    assert "DenoSource" in build_script
+    assert "2.8.3" in build_script
+    assert ".runtime\\deno\\deno.exe" in build_script
+    assert "Get-FileHash" in build_script
+    assert "runtime-manifest.json" in build_script
+    assert "yt_dlp" in build_script
+    assert "yt_dlp_ejs" in build_script
+    assert "imageio_ffmpeg" in build_script
+    assert "Deno" in notices
+    assert "FFmpeg" in notices
+    assert "source" in notices.lower() or "源码" in notices
+
+
 def test_windows_installer_build_script_calculates_installed_size_for_windows_apps():
     source = _read("packaging/windows/build_installer.ps1")
 
@@ -201,6 +227,17 @@ def test_windows_installer_entrypoint_uses_powershell_launcher():
     assert "Shujucaiji-Tray.ps1" in source
     assert "ExecutionPolicy Bypass" in source
     assert "%~dp0" in source
+
+
+def test_windows_launcher_reports_the_bundled_python_as_runtime_environment():
+    source = _read("packaging/windows/tools/Start-Shujucaiji.ps1")
+
+    runtime_key = '"RUNTIME_ENVIRONMENT_PYTHON_EXECUTABLE_PATH"'
+    assert runtime_key in source
+    assert '$python,' in source[source.index(runtime_key):]
+    assert source.index(runtime_key) < source.index(
+        '$serverProcess = Start-Process'
+    )
 
 
 def test_windows_installer_powershell_scripts_parse_in_windows_powershell():

@@ -3,6 +3,7 @@ param(
     [string]$Version = "",
     [string]$MakensisPath = "",
     [string]$RuntimeSource = "",
+    [string]$DenoSource = "",
     [string]$IconSource = "",
     [bool]$BundleOfflineRuntime = $true,
     [switch]$SkipFrontendBuild,
@@ -15,9 +16,10 @@ $ProjectRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..")
 $BuildRoot = Join-Path $ProjectRoot "build\windows-installer"
 $StagingDir = Join-Path $BuildRoot "staging"
 $OutputDir = Join-Path $ProjectRoot "dist"
+$ExpectedDenoVersion = "2.8.3"
 
 function Resolve-Version {
-    $fallbackVersion = "1.0.6"
+    $fallbackVersion = "1.1.0"
 
     if (-not [string]::IsNullOrWhiteSpace($Version)) {
         return $Version
@@ -93,6 +95,44 @@ function Resolve-OfflineRuntimeSource {
         throw "Offline runtime source does not contain python.exe: $resolvedSource"
     }
     return $resolvedSource
+}
+
+function Resolve-DenoRuntimeSource {
+    $configuredSource = $DenoSource
+    if ([string]::IsNullOrWhiteSpace($configuredSource)) {
+        $configuredSource = $env:SHUJICAIJI_DENO_SOURCE
+    }
+    if ([string]::IsNullOrWhiteSpace($configuredSource)) {
+        throw "Deno $ExpectedDenoVersion source was not provided. Pass -DenoSource or set SHUJICAIJI_DENO_SOURCE."
+    }
+    if (-not (Test-Path -LiteralPath $configuredSource -PathType Leaf)) {
+        throw "Deno runtime source was not found: $configuredSource"
+    }
+    return (Resolve-Path -LiteralPath $configuredSource).Path
+}
+
+function Copy-DenoRuntime {
+    param(
+        [Parameter(Mandatory = $true)][string]$Source,
+        [Parameter(Mandatory = $true)][string]$Destination
+    )
+
+    New-Item -ItemType Directory -Force -Path $Destination | Out-Null
+    if ([System.IO.Path]::GetExtension($Source).ToLowerInvariant() -eq ".zip") {
+        Expand-Archive -LiteralPath $Source -DestinationPath $Destination -Force
+    } else {
+        Copy-Item -LiteralPath $Source -Destination (Join-Path $Destination "deno.exe") -Force
+    }
+
+    $denoExecutable = Join-Path $Destination "deno.exe"
+    if (-not (Test-Path -LiteralPath $denoExecutable -PathType Leaf)) {
+        throw "Bundled Deno executable is missing: .runtime\deno\deno.exe"
+    }
+    $versionOutput = (& $denoExecutable --version | Select-Object -First 1)
+    if ($LASTEXITCODE -ne 0 -or $versionOutput -notmatch "deno $([regex]::Escape($ExpectedDenoVersion))") {
+        throw "Bundled Deno version mismatch. Expected $ExpectedDenoVersion, received: $versionOutput"
+    }
+    return $denoExecutable
 }
 
 function Resolve-ApplicationIconSource {
@@ -232,9 +272,15 @@ expected = pathlib.Path(sys.argv[1]).resolve()
 actual = pathlib.Path(sys.prefix).resolve()
 assert actual == expected, f'runtime prefix mismatch: {actual} != {expected}'
 import yaml, fastapi, uvicorn, websockets, pydantic, requests, httpx, jsonschema
-import bs4, pypdf, cv2, numpy, PIL, sqlalchemy, alembic, psycopg2
+import bs4, playwright, pypdf, cv2, numpy, PIL, sqlalchemy, alembic, psycopg2
 import onnxruntime, torch, torchvision, multipart, psutil, redis, celery
 import boto3, ultralytics, peft, cryptography
+import importlib.metadata as metadata
+import imageio_ffmpeg, yt_dlp, yt_dlp_ejs
+assert metadata.version('yt-dlp') == '2026.6.9'
+assert metadata.version('yt-dlp-ejs') == '0.8.0'
+assert metadata.version('imageio-ffmpeg') == '0.6.0'
+assert pathlib.Path(imageio_ffmpeg.get_ffmpeg_exe()).is_file()
 print('offline runtime dependency smoke passed')
 "@
         & $python -c $smokeCode $RuntimeRoot
@@ -246,6 +292,93 @@ print('offline runtime dependency smoke passed')
         $env:CONDA_PREFIX = $oldPrefix
         $env:PYTHONNOUSERSITE = $oldNoUserSite
     }
+}
+
+function Copy-ThirdPartyNotices {
+    param([Parameter(Mandatory = $true)][string]$RuntimeRoot)
+
+    $licenseRoot = Join-Path $StagingDir "licenses"
+    New-Item -ItemType Directory -Force -Path $licenseRoot | Out-Null
+    Copy-Item -LiteralPath (Join-Path $ProjectRoot "THIRD_PARTY_NOTICES.md") -Destination $licenseRoot -Force
+    $bundledLicenseRoot = Join-Path $ProjectRoot "packaging\windows\licenses"
+    if (Test-Path -LiteralPath $bundledLicenseRoot) {
+        Copy-Item -Path (Join-Path $bundledLicenseRoot "*") -Destination $licenseRoot -Recurse -Force
+    }
+
+    $sitePackages = Join-Path $RuntimeRoot "Lib\site-packages"
+    foreach ($pattern in @("yt_dlp-*.dist-info", "yt_dlp_ejs-*.dist-info", "imageio_ffmpeg-*.dist-info")) {
+        $packageInfo = Get-ChildItem -LiteralPath $sitePackages -Directory -Filter $pattern -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+        if ($null -eq $packageInfo) {
+            throw "Third-party package metadata is missing: $pattern"
+        }
+        $packageLicenseDestination = Join-Path $licenseRoot $packageInfo.Name
+        New-Item -ItemType Directory -Force -Path $packageLicenseDestination | Out-Null
+        Get-ChildItem -LiteralPath $packageInfo.FullName -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match '^(LICENSE|COPYING|NOTICE)' } |
+            Copy-Item -Destination $packageLicenseDestination -Force
+        $nestedLicenses = Join-Path $packageInfo.FullName "licenses"
+        if (Test-Path -LiteralPath $nestedLicenses) {
+            Copy-Item -LiteralPath $nestedLicenses -Destination $packageLicenseDestination -Recurse -Force
+        }
+    }
+}
+
+function Write-MediaRuntimeManifest {
+    param(
+        [Parameter(Mandatory = $true)][string]$RuntimeRoot,
+        [Parameter(Mandatory = $true)][string]$DenoExecutable
+    )
+
+    $python = Join-Path $RuntimeRoot "python.exe"
+    $metadataCode = @"
+import importlib.metadata as metadata
+import imageio_ffmpeg
+import json
+print(json.dumps({
+    'yt_dlp': metadata.version('yt-dlp'),
+    'yt_dlp_ejs': metadata.version('yt-dlp-ejs'),
+    'imageio_ffmpeg': metadata.version('imageio-ffmpeg'),
+    'ffmpeg_path': imageio_ffmpeg.get_ffmpeg_exe(),
+}))
+"@
+    $metadataJson = (& $python -c $metadataCode)
+    if ($LASTEXITCODE -ne 0) {
+        throw "Unable to inspect bundled media resolver runtime."
+    }
+    $metadata = $metadataJson | ConvertFrom-Json
+    $ffmpegPath = [string]$metadata.ffmpeg_path
+    if (-not (Test-Path -LiteralPath $ffmpegPath -PathType Leaf)) {
+        throw "Bundled FFmpeg executable was not found: $ffmpegPath"
+    }
+    $ffmpegOutput = @(& $ffmpegPath -version 2>&1)
+    $ffmpegExitCode = $LASTEXITCODE
+    $ffmpegVersion = ($ffmpegOutput | Select-Object -First 1)
+    if ($ffmpegExitCode -ne 0) {
+        throw "Bundled FFmpeg version check failed with exit code $ffmpegExitCode. Output: $ffmpegVersion"
+    }
+
+    $manifest = [ordered]@{
+        schema_version = 1
+        application_version = $resolvedVersion
+        generated_utc = [DateTime]::UtcNow.ToString("o")
+        components = [ordered]@{
+            yt_dlp = [ordered]@{ version = [string]$metadata.yt_dlp }
+            yt_dlp_ejs = [ordered]@{ version = [string]$metadata.yt_dlp_ejs }
+            imageio_ffmpeg = [ordered]@{ version = [string]$metadata.imageio_ffmpeg }
+            deno = [ordered]@{
+                version = $ExpectedDenoVersion
+                path = ".runtime/deno/deno.exe"
+                sha256 = (Get-FileHash -LiteralPath $DenoExecutable -Algorithm SHA256).Hash.ToLowerInvariant()
+            }
+            ffmpeg = [ordered]@{
+                version = [string]$ffmpegVersion
+                path = $ffmpegPath.Substring($StagingDir.Length).TrimStart("\").Replace("\", "/")
+                sha256 = (Get-FileHash -LiteralPath $ffmpegPath -Algorithm SHA256).Hash.ToLowerInvariant()
+            }
+        }
+    }
+    $manifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $StagingDir "runtime-manifest.json") -Encoding UTF8
 }
 
 function Get-StagingSizeKilobytes {
@@ -321,6 +454,11 @@ if ($BundleOfflineRuntime) {
     $runtimeDestination = Join-Path $StagingDir ".runtime\python"
     Copy-OfflinePythonRuntime -Source $runtimeSourcePath -Destination $runtimeDestination
     Test-OfflinePythonRuntime -RuntimeRoot $runtimeDestination
+    $denoSourcePath = Resolve-DenoRuntimeSource
+    $denoDestination = Join-Path $StagingDir ".runtime\deno"
+    $denoExecutable = Copy-DenoRuntime -Source $denoSourcePath -Destination $denoDestination
+    Copy-ThirdPartyNotices -RuntimeRoot $runtimeDestination
+    Write-MediaRuntimeManifest -RuntimeRoot $runtimeDestination -DenoExecutable $denoExecutable
 }
 
 if ($NoCompile) {

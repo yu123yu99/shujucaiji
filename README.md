@@ -37,9 +37,9 @@ flowchart TB
     Web <-->|"REST API / WebSocket 状态"| API["FastAPI API 与流程编排层"]
 
     subgraph Domain["领域服务层"]
-        Crawl["采集服务\n静态解析 / Playwright / Archive / HLS / DASH / yt-dlp"]
-        Asset["资产目录与工作区\n状态 / 血缘 / 完整性"]
-        Process["质量检查与预处理\n本地任务 / Celery 队列"]
+        Crawl["采集服务静态解析 / Playwright / Archive / HLS / DASH / yt-dlp"]
+        Asset["资产目录与工作区状态 / 血缘 / 完整性"]
+        Process["质量检查与预处理本地任务 / Celery 队列"]
         Annotate["人工标注与可选 AI 预标注"]
         Version["版本固化、格式转换与导出"]
     end
